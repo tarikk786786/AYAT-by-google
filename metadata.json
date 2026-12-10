@@ -1,0 +1,6 @@
+{
+  "name": "AYAT Studio — Unified Personal AI Control Console",
+  "description": "Dark-first visual control environment, multi-provider API capability router, voice laboratory, and 92-phase implementation tracker for the AYAT personal AI runtime.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
