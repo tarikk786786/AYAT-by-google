@@ -30,7 +30,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 7)
+        self.assertEqual(self.rt.db.current_schema_version(), 8)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -370,7 +370,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 7)
+        self.assertEqual(arch["schemaVersion"], 8)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -547,7 +547,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
         from bridge_cli import _handle
 
-        # 1. Schema v7 tables and persisted HMAC signing key survive restart on same SQLite DB
+        # 1. Schema v8 tables and persisted HMAC signing key survive restart on same SQLite DB
         tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
         self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
 
@@ -868,6 +868,81 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         failed_result = self.rt.brain.get_task(str(failed["id"]))
         self.assertEqual(failed_result["state"], "failed")
         self.assertLess(failed_result["progress"], 100)
+
+
+    def test_20_stale_worker_leases_requeue_tasks_and_exhausted_attempts_fail(self) -> None:
+        task = self.rt.brain.create_task("Recover interrupted task", "Run real system health diagnostics")
+        exhausted = self.rt.brain.create_task("Stop retrying exhausted task", "Run health diagnostics")
+        stale = "2020-01-01T00:00:00+00:00"
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET state = 'running', progress = 45, attempt_count = 1,
+                    max_attempts = 3, lease_owner = 'dead-worker',
+                    lease_expires_at = ?, checkpoint = 'Worker vanished'
+                WHERE id = ?
+                """,
+                (stale, task["id"]),
+            )
+            conn.execute(
+                """
+                UPDATE tasks
+                SET state = 'planning', progress = 5, attempt_count = 3,
+                    max_attempts = 3, lease_owner = 'dead-worker',
+                    lease_expires_at = ?, checkpoint = 'Worker vanished again'
+                WHERE id = ?
+                """,
+                (stale, exhausted["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered_count = self.rt.worker.recover_stale_tasks()
+        self.assertEqual(recovered_count, 2)
+        recovered = self.rt.brain.get_task(str(task["id"]))
+        stopped = self.rt.brain.get_task(str(exhausted["id"]))
+        self.assertEqual(recovered["state"], "queued")
+        self.assertIsNone(recovered["leaseExpiresAt"])
+        self.assertEqual(recovered["attemptCount"], 1)
+        self.assertEqual(stopped["state"], "failed")
+        self.assertEqual(stopped["attemptCount"], 3)
+        self.assertIn("maximum crash-recovery attempts exhausted", str(stopped["lastError"]))
+
+        self.assertEqual(self.rt.worker.recover_stale_tasks(), 0)
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        finished = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(finished["state"], "completed")
+        self.assertEqual(finished["attemptCount"], 2)
+
+    def test_21_task_claim_is_atomic_across_worker_instances(self) -> None:
+        from ayat.automation.task_worker import PersistentTaskWorker
+
+        task = self.rt.brain.create_task("One owner only", "Do not duplicate this task")
+        second_worker = PersistentTaskWorker(
+            self.rt.db,
+            execute_tool=lambda _name, _args: {"ok": True, "verified": True},
+            plan_task=lambda _title, _objective: {
+                "ok": True,
+                "plan": {"steps": [{"tool": "system.health", "arguments": {}}]},
+            },
+            control_plane=self.rt.control_plane,
+        )
+
+        first_claim = self.rt.worker._claim_next_task()
+        second_claim = second_worker._claim_next_task()
+        self.assertIsNotNone(first_claim)
+        self.assertEqual(first_claim["id"], task["id"])
+        self.assertIsNone(second_claim)
+
+        persisted = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(persisted["state"], "planning")
+        self.assertEqual(persisted["attemptCount"], 1)
+        self.assertEqual(persisted["leaseOwner"], self.rt.worker.worker_id)
+        self.assertIsNotNone(persisted["leaseExpiresAt"])
+
 
 if __name__ == "__main__":
     unittest.main()
