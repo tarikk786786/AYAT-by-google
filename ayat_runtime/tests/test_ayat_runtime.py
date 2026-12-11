@@ -1307,7 +1307,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertTrue(status["noAutomaticDownloads"])
 
         missing = service.transcribe_base64(
-            audio_base64="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=",
+            audio_base64=__import__("base64").b64encode(b"R" * 512).decode("ascii"),
             mime_type="audio/wav",
             spoken_language="hinglish",
         )
@@ -1320,7 +1320,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             spoken_language="hinglish",
         )
         self.assertFalse(invalid["ok"])
-        self.assertEqual(invalid["status"], "not_configured")
+        self.assertEqual(invalid["status"], "invalid_audio")
 
     def test_28_local_faster_whisper_uses_only_configured_model_path_and_cleans_audio(self) -> None:
         import base64
