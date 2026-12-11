@@ -280,9 +280,16 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         conn = self.rt.db.connect()
         try:
-            row = conn.execute("SELECT last_run_at, next_run_at FROM schedules WHERE id = 'sched-due-1'").fetchone()
+            row = conn.execute(
+                "SELECT last_run_at, next_run_at, last_status, last_error, lease_owner, lease_expires_at "
+                "FROM schedules WHERE id = 'sched-due-1'"
+            ).fetchone()
             self.assertIsNotNone(row["last_run_at"])
             self.assertGreater(str(row["next_run_at"]), "2020-01-01T00:00:00+00:00")
+            self.assertEqual(row["last_status"], "completed")
+            self.assertIsNone(row["last_error"])
+            self.assertIsNone(row["lease_owner"])
+            self.assertIsNone(row["lease_expires_at"])
             aud = conn.execute("SELECT type FROM audit_events WHERE session_id = 'scheduler' ORDER BY timestamp DESC LIMIT 1").fetchone()
             self.assertIsNotNone(aud)
             self.assertEqual(aud["type"], "schedule.executed")
