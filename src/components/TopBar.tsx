@@ -6,11 +6,9 @@ interface TopBarProps {
   activeScreen: ScreenId;
   connectionMode: ConnectionMode;
   connectionStatus: ConnectionStatus;
-  realtimeTransport: 'ws_connected' | 'sse_fallback' | 'reconnecting';
+  realtimeTransport: 'ws_connected' | 'sse_connected' | 'reconnecting' | 'disconnected';
   uiDirection: 'ltr' | 'rtl' | 'auto';
   onCycleUiDirection: () => void;
-  sampleDataEnabled: boolean;
-  onToggleSampleData: () => void;
   onOpenConnectionModal: () => void;
   onOpenCommandPalette: () => void;
   onOpenMobileNav: () => void;
@@ -27,8 +25,6 @@ export function TopBar({
   realtimeTransport,
   uiDirection,
   onCycleUiDirection,
-  sampleDataEnabled,
-  onToggleSampleData,
   onOpenConnectionModal,
   onOpenCommandPalette,
   onOpenMobileNav,
@@ -44,13 +40,15 @@ export function TopBar({
       ? 'MODE A · LOCAL'
       : connectionMode === 'paired_remote'
         ? 'MODE B · PAIRED'
-        : 'MODE C · PREVIEW';
+        : 'MODE C · DISCONNECTED';
   const transportLabel =
     realtimeTransport === 'ws_connected'
-      ? 'WS LIVE'
-      : realtimeTransport === 'reconnecting'
-        ? 'WS RECONNECTING'
-        : 'SSE LIVE';
+      ? 'WS CONNECTED'
+      : realtimeTransport === 'sse_connected'
+        ? 'SSE CONNECTED'
+        : realtimeTransport === 'reconnecting'
+          ? 'RECONNECTING'
+          : 'DISCONNECTED';
 
   return (
     <header className="sticky top-0 z-30 shrink-0 bg-[#0E1117]/95 backdrop-blur-md border-b border-white/[0.08]">
@@ -74,7 +72,7 @@ export function TopBar({
               <span>·</span>
               <span
                 className={
-                  realtimeTransport === 'ws_connected' ? 'text-emerald-400/90' : 'text-cyan-400/90'
+                  realtimeTransport === 'ws_connected' || realtimeTransport === 'sse_connected' ? 'text-emerald-400/90' : 'text-rose-300'
                 }
               >
                 {transportLabel}
@@ -115,20 +113,6 @@ export function TopBar({
           >
             {isConnected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
             <span>{isConnected ? 'CONNECTED' : 'DISCONNECTED'}</span>
-          </button>
-
-          {/* Explicit Sample Preview Toggle (desktop/tablet) */}
-          <button
-            type="button"
-            onClick={onToggleSampleData}
-            aria-pressed={sampleDataEnabled}
-            className={`hidden sm:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-mono font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              sampleDataEnabled
-                ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35'
-                : 'bg-white/[0.04] text-slate-400 ring-1 ring-white/[0.08] hover:text-slate-200'
-            }`}
-          >
-            <span>{sampleDataEnabled ? 'SAMPLE: ON' : 'SAMPLE: OFF'}</span>
           </button>
 
           {/* Pending Approvals Quick Jump */}
@@ -181,19 +165,6 @@ export function TopBar({
         >
           {isConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
           <span>{isConnected ? 'CONNECTED' : 'DISCONNECTED'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleSampleData}
-          aria-pressed={sampleDataEnabled}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-mono font-medium cursor-pointer ${
-            sampleDataEnabled
-              ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35'
-              : 'bg-white/[0.04] text-slate-400 ring-1 ring-white/[0.08]'
-          }`}
-        >
-          <span>{sampleDataEnabled ? 'SAMPLE: ON' : 'SAMPLE: OFF'}</span>
         </button>
       </div>
     </header>
