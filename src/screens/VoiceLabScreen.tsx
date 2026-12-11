@@ -28,7 +28,6 @@ import {
   streamChatMessage,
   synthesizeLocalSpeech,
   transcribeLocalSpeech,
-  transitionVoiceState,
   updateVoiceConfig,
   validateGatewayConfig,
   validateVadSettings,
@@ -402,6 +401,18 @@ export function VoiceLabScreen({
         `STT · ${result.recognitionLanguage ?? spokenLanguageRef.current} · ${result.audioBytes ?? audio.size} bytes`,
         ...prev,
       ].slice(0, 8));
+
+      // Wake phrase gating is performed on the local transcript; no cloud hotword service is used.
+      const wakePhrase = vad.wakeWordPhrase.trim();
+      if (
+        vad.wakeWordEnabled &&
+        wakePhrase &&
+        !result.transcript.toLocaleLowerCase().includes(wakePhrase.toLocaleLowerCase())
+      ) {
+        setVoiceConversationStatus('Wake phrase not detected in local transcript · listening again');
+        setBargeLog((prev) => ['WAKE PHRASE · ignored utterance without configured phrase', ...prev].slice(0, 8));
+        return;
+      }
       await sendTranscriptToBrain(result.transcript);
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -881,7 +892,7 @@ export function VoiceLabScreen({
             title="Speech Adapter Readiness (STT & TTS)"
             action={
               <span className="text-[11px] font-mono text-slate-400">
-                Wake Word:{' '}
+                Wake Phrase Gate (Local Whisper):{' '}
                 {adapters.wakeWordEnabled
                   ? `ON ("${adapters.wakeWordPhrase}")`
                   : `OFF ("${adapters.wakeWordPhrase}")`}
@@ -1156,7 +1167,7 @@ export function VoiceLabScreen({
               </label>
 
               <label className="flex items-center justify-between rounded-lg bg-[#0E1315] border border-white/[0.08] px-3 py-2 self-end cursor-pointer">
-                <span className="text-slate-200">Wake Word Detection</span>
+                <span className="text-slate-200">Wake Phrase Gate (Local Whisper)</span>
                 <input
                   type="checkbox"
                   checked={vad.wakeWordEnabled}
