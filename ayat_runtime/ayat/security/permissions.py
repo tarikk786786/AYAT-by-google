@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -90,6 +91,21 @@ class PermissionEngine:
         if tier == "reversible":
             return "allow"
         return "ask_every_time"
+
+    def fingerprint_arguments(self, arguments: Dict[str, object]) -> str:
+        """Create a keyed, non-reversible fingerprint binding approval to exact JSON arguments."""
+        canonical = json.dumps(
+            arguments,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        return hmac.new(
+            self._signing_key,
+            b"AYAT_APPROVAL_ARGUMENTS_V1:" + canonical,
+            hashlib.sha256,
+        ).hexdigest()
 
     def issue_approval_token(self, action_id: str, ttl_seconds: int = 180) -> ApprovalToken:
         expiry_epoch = int(time.time()) + max(1, int(ttl_seconds))
