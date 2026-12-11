@@ -43,3 +43,25 @@ jobs:
 
       - name: Production build
         run: bun run build
+
+  backend:
+    name: Python runtime compile and regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python runtime
+        run: python -m compileall -q ayat_runtime
+
+      - name: Python backend unit and regression tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/ayat_runtime
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m unittest discover -s ayat_runtime/tests -v
