@@ -307,6 +307,8 @@
   letter-spacing: .08em;
   text-transform: uppercase;
 }
+.mood-attentive .ayat-portrait-brow,
+.mood-warm .ayat-portrait-brow,
 .mood-happy .ayat-portrait-brow,
 .mood-affectionate .ayat-portrait-brow,
 .mood-caring .ayat-portrait-brow,
@@ -318,8 +320,11 @@
 .mood-apologetic .ayat-portrait-brow,
 .mood-empathetic .ayat-portrait-brow { transform: translateY(2px) rotate(-4deg); }
 .mood-focused .ayat-portrait-eyes,
+.mood-thinking .ayat-portrait-eyes,
 .mood-thoughtful .ayat-portrait-eyes { transform: translateY(2px) scaleY(.88); }
 .voice-listening .ayat-portrait-head { animation-duration: 3.8s; }
+.voice-listening .ayat-portrait-eyes { transform: translateY(-1px) scaleY(1.04); }
+.voice-speaking .ayat-portrait-brow { transform: translateY(-1px); }
 .voice-thinking .ayat-portrait-head { animation-name: ayat-portrait-thoughtful; }
 .voice-speaking .ayat-portrait-head { animation-duration: 4.4s; }
 .voice-offline .ayat-portrait-aura { opacity: .25; animation: none; }

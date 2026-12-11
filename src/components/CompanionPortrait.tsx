@@ -10,6 +10,9 @@ interface CompanionPortraitProps {
 }
 
 const MOOD_LABELS: Record<string, string> = {
+  attentive: 'Attentive',
+  thinking: 'Thoughtful',
+  warm: 'Warm',
   happy: 'Warm and happy',
   excited: 'Excited',
   affectionate: 'Affectionate',
@@ -43,7 +46,7 @@ export function CompanionPortrait({
   const safeMood = MOOD_LABELS[mood.toLowerCase()] ? mood.toLowerCase() : 'neutral';
   const speaking = voiceState === 'speaking';
   const mouthOpen = speaking ? 2.5 + Math.max(0, Math.min(audioLevel, 1)) * 8 : 0;
-  const smiling = ['happy', 'affectionate', 'caring', 'playful', 'comforting', 'reassuring', 'proud'].includes(safeMood);
+  const smiling = ['happy', 'affectionate', 'caring', 'warm', 'playful', 'comforting', 'reassuring', 'proud'].includes(safeMood);
   const mouthPath = smiling ? 'M137 207 Q160 222 183 207' : 'M143 211 Q160 214 177 211';
 
   return (
