@@ -369,15 +369,32 @@ class AyatBrainOrchestrator:
             logs.append(f"{datetime.now(timezone.utc).isoformat()}: {redact_secrets(log_entry)}")
 
         now = datetime.now(timezone.utc).isoformat()
+        terminal = new_state in ("completed", "failed", "cancelled", "paused", "waiting_permission")
+        lease_owner = None if terminal else existing.get("leaseOwner")
+        lease_expires_at = None if terminal else existing.get("leaseExpiresAt")
+        last_error = redact_secrets(log_entry)[:1_000] if new_state == "failed" and log_entry else (
+            existing.get("lastError") if new_state not in ("completed", "planning", "running") else None
+        )
         conn = self.db.connect()
         try:
             conn.execute(
                 """
                 UPDATE tasks
-                SET state = ?, progress = ?, checkpoint = ?, logs_json = ?, updated_at = ?
+                SET state = ?, progress = ?, checkpoint = ?, logs_json = ?, updated_at = ?,
+                    lease_owner = ?, lease_expires_at = ?, last_error = ?
                 WHERE id = ?
                 """,
-                (new_state, new_progress, new_checkpoint, json.dumps(logs), now, task_id),
+                (
+                    new_state,
+                    new_progress,
+                    new_checkpoint,
+                    json.dumps(logs, ensure_ascii=False),
+                    now,
+                    lease_owner,
+                    lease_expires_at,
+                    last_error,
+                    task_id,
+                ),
             )
             conn.commit()
         finally:
