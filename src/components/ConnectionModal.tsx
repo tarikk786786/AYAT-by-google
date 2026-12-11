@@ -10,14 +10,12 @@ interface ConnectionModalProps {
   connectionStatus: ConnectionStatus;
   localUrl: string;
   pairedUrl: string;
-  sampleDataEnabled: boolean;
   runtimeNotice: string;
   onUpdateConnection: (update: {
     mode: ConnectionMode;
     status: ConnectionStatus;
     localUrl?: string;
     pairedUrl?: string;
-    sampleDataEnabled?: boolean;
     message?: string;
   }) => void;
 }
@@ -29,7 +27,6 @@ export function ConnectionModal({
   connectionStatus,
   localUrl,
   pairedUrl,
-  sampleDataEnabled,
   runtimeNotice,
   onUpdateConnection,
 }: ConnectionModalProps) {
@@ -171,27 +168,14 @@ export function ConnectionModal({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-amber-300" />
               <span className="text-sm font-medium text-slate-100">
-                Mode C — Preview / Disconnected Mode
+                Mode C — Disconnected Mode
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Clearly labelled DISCONNECTED state with optional SAMPLE preview fixtures. No sample
-              action executes real OS or external account commands.
+              No local AYAT runtime is currently attached. Windows automation, local voice devices,
+              and host-only actions remain unavailable until the authenticated local runtime connects.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateConnection({
-                mode: 'preview',
-                status: 'disconnected',
-                sampleDataEnabled: !sampleDataEnabled,
-              })
-            }
-            className="shrink-0 rounded-md px-3 py-1.5 text-xs font-mono bg-amber-500/15 text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-500/25 cursor-pointer"
-          >
-            {sampleDataEnabled ? 'Disable SAMPLE Data' : 'Enable SAMPLE Data'}
-          </button>
         </div>
 
         {probeFeedback && (
