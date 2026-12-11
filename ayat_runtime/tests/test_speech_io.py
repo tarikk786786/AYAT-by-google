@@ -58,6 +58,7 @@ class SpeechIOServiceTests(unittest.TestCase):
             whisper_model_path=model_dir,
         )
         fake_module = types.ModuleType("faster_whisper")
+        test_case = self
 
         class FakeWhisperModel:
             def __init__(self, path: str, device: str, compute_type: str) -> None:
@@ -67,7 +68,7 @@ class SpeechIOServiceTests(unittest.TestCase):
 
             def transcribe(self, path: str, **kwargs: object):
                 self.assert_audio_exists(path)
-                self.assertEqual(kwargs["language"], "ur")
+                test_case.assertEqual(kwargs["language"], "ur")
                 return iter([SimpleNamespace(text="السلام علیکم")]), SimpleNamespace(language="ur")
 
             @staticmethod
