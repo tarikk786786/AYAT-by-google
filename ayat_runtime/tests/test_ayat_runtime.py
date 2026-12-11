@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from ayat.api.app import AyatRuntimeContainer
 from ayat.automation.computer_use import AutomationAction
@@ -30,7 +30,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 7)
+        self.assertEqual(self.rt.db.current_schema_version(), 11)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -280,9 +280,16 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         conn = self.rt.db.connect()
         try:
-            row = conn.execute("SELECT last_run_at, next_run_at FROM schedules WHERE id = 'sched-due-1'").fetchone()
+            row = conn.execute(
+                "SELECT last_run_at, next_run_at, last_status, last_error, lease_owner, lease_expires_at "
+                "FROM schedules WHERE id = 'sched-due-1'"
+            ).fetchone()
             self.assertIsNotNone(row["last_run_at"])
             self.assertGreater(str(row["next_run_at"]), "2020-01-01T00:00:00+00:00")
+            self.assertEqual(row["last_status"], "completed")
+            self.assertIsNone(row["last_error"])
+            self.assertIsNone(row["lease_owner"])
+            self.assertIsNone(row["lease_expires_at"])
             aud = conn.execute("SELECT type FROM audit_events WHERE session_id = 'scheduler' ORDER BY timestamp DESC LIMIT 1").fetchone()
             self.assertIsNotNone(aud)
             self.assertEqual(aud["type"], "schedule.executed")
@@ -370,7 +377,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 7)
+        self.assertEqual(arch["schemaVersion"], 11)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -547,7 +554,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
         from bridge_cli import _handle
 
-        # 1. Schema v7 tables and persisted HMAC signing key survive restart on same SQLite DB
+        # 1. Schema v11 tables and persisted HMAC signing key survive restart on same SQLite DB
         tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
         self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
 
@@ -829,9 +836,10 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertFalse(denied_tool["ok"])
         self.assertEqual(denied_tool["status"], "invalid_plan")
 
-        write_tool = {"steps": [{"tool": "memory.store", "arguments": {"summary": "not approved"}}]}
-        denied_write = validate_task_plan(write_tool, available)
-        self.assertFalse(denied_write["ok"])
+        write_tool = {"steps": [{"tool": "memory.store", "arguments": {"summary": "owner-approved memory"}}]}
+        planned_write = validate_task_plan(write_tool, available)
+        self.assertTrue(planned_write["ok"])
+        self.assertEqual(planned_write["plan"]["steps"][0]["permissionTier"], "reversible")
 
         bad_argument = {"steps": [{"tool": "memory.search", "arguments": {"query": 123}}]}
         denied_argument = validate_task_plan(bad_argument, available)
@@ -868,6 +876,423 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         failed_result = self.rt.brain.get_task(str(failed["id"]))
         self.assertEqual(failed_result["state"], "failed")
         self.assertLess(failed_result["progress"], 100)
+
+
+    def test_20_stale_worker_leases_requeue_tasks_and_exhausted_attempts_fail(self) -> None:
+        task = self.rt.brain.create_task("Recover interrupted task", "Run real system health diagnostics")
+        exhausted = self.rt.brain.create_task("Stop retrying exhausted task", "Run health diagnostics")
+        stale = "2020-01-01T00:00:00+00:00"
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET state = 'running', progress = 45, attempt_count = 1,
+                    max_attempts = 3, lease_owner = 'dead-worker',
+                    lease_expires_at = ?, checkpoint = 'Worker vanished'
+                WHERE id = ?
+                """,
+                (stale, task["id"]),
+            )
+            conn.execute(
+                """
+                UPDATE tasks
+                SET state = 'planning', progress = 5, attempt_count = 3,
+                    max_attempts = 3, lease_owner = 'dead-worker',
+                    lease_expires_at = ?, checkpoint = 'Worker vanished again'
+                WHERE id = ?
+                """,
+                (stale, exhausted["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered_count = self.rt.worker.recover_stale_tasks()
+        self.assertEqual(recovered_count, 2)
+        recovered = self.rt.brain.get_task(str(task["id"]))
+        stopped = self.rt.brain.get_task(str(exhausted["id"]))
+        self.assertEqual(recovered["state"], "queued")
+        self.assertIsNone(recovered["leaseExpiresAt"])
+        self.assertEqual(recovered["attemptCount"], 1)
+        self.assertEqual(stopped["state"], "failed")
+        self.assertEqual(stopped["attemptCount"], 3)
+        self.assertIn("maximum crash-recovery attempts exhausted", str(stopped["lastError"]))
+
+        self.assertEqual(self.rt.worker.recover_stale_tasks(), 0)
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        finished = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(finished["state"], "completed")
+        self.assertEqual(finished["attemptCount"], 2)
+
+    def test_21_task_claim_is_atomic_across_worker_instances(self) -> None:
+        from ayat.automation.task_worker import PersistentTaskWorker
+
+        task = self.rt.brain.create_task("One owner only", "Do not duplicate this task")
+        second_worker = PersistentTaskWorker(
+            self.rt.db,
+            execute_tool=lambda _name, _args: {"ok": True, "verified": True},
+            plan_task=lambda _title, _objective: {
+                "ok": True,
+                "plan": {"steps": [{"tool": "system.health", "arguments": {}}]},
+            },
+            control_plane=self.rt.control_plane,
+        )
+
+        first_claim = self.rt.worker._claim_next_task()
+        second_claim = second_worker._claim_next_task()
+        self.assertIsNotNone(first_claim)
+        self.assertEqual(first_claim["id"], task["id"])
+        self.assertIsNone(second_claim)
+
+        persisted = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(persisted["state"], "planning")
+        self.assertEqual(persisted["attemptCount"], 1)
+        self.assertEqual(persisted["leaseOwner"], self.rt.worker.worker_id)
+        self.assertIsNotNone(persisted["leaseExpiresAt"])
+
+        # Emergency stop releases the lease and the old worker recognizes the pause.
+        paused_count = self.rt.worker.pause_all_active_tasks("Test emergency stop")
+        self.assertEqual(paused_count, 1)
+        paused = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(paused["state"], "paused")
+        self.assertIsNone(paused["leaseOwner"])
+        self.assertIsNone(paused["leaseExpiresAt"])
+        self.assertTrue(self.rt.worker._is_cancelled(str(task["id"])))
+
+
+    def test_22_hacker_news_repository_candidates_require_real_github_spdx_verification(self) -> None:
+        from unittest.mock import patch
+
+        hn = {
+            "hits": [
+                {
+                    "objectID": "hn-verified",
+                    "title": "Verified open source tool",
+                    "url": "https://github.com/example/verified-tool",
+                    "points": 150,
+                    "num_comments": 25,
+                },
+                {
+                    "objectID": "hn-no-license",
+                    "title": "Unknown license project",
+                    "url": "https://github.com/example/no-license",
+                    "points": 220,
+                    "num_comments": 40,
+                },
+            ]
+        }
+        verified_repo = {
+            "id": 301,
+            "full_name": "example/verified-tool",
+            "html_url": "https://github.com/example/verified-tool",
+            "description": "Local-first integration utility",
+            "stargazers_count": 1200,
+            "language": "Python",
+            "archived": False,
+            "private": False,
+            "license": {"spdx_id": "MIT"},
+            "pushed_at": "2026-12-01T00:00:00Z",
+        }
+        unknown_license_repo = {
+            "id": 302,
+            "full_name": "example/no-license",
+            "html_url": "https://github.com/example/no-license",
+            "description": "Unknown license project",
+            "stargazers_count": 5000,
+            "language": "Python",
+            "archived": False,
+            "private": False,
+            "license": {"spdx_id": "NOASSERTION"},
+        }
+
+        with patch.object(
+            self.rt.research,
+            "_fetch_json",
+            side_effect=[{"items": []}, hn, verified_repo, unknown_license_repo],
+        ):
+            result = self.rt.research.discover("local AI integration")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["discoveredCount"], 1)
+        candidate = result["newDiscoveries"][0]
+        self.assertEqual(candidate["title"], "example/verified-tool")
+        self.assertEqual(candidate["license"], "MIT")
+        self.assertIn("HN signal", candidate["benchmarkNote"])
+        self.assertIn("Last push 2026-12-01", candidate["benchmarkNote"])
+        self.assertTrue(any("no approved SPDX license" in warning for warning in result["warnings"]))
+
+    def test_23_task_worker_pauses_for_owner_approval_then_executes_once_with_consumed_grant(self) -> None:
+        from bridge_cli import _handle
+        from ayat.tools.registry import ToolDefinition
+
+        calls = {"count": 0}
+
+        def protected_handler(_args: Dict[str, Any]) -> Dict[str, Any]:
+            calls["count"] += 1
+            return {"ok": True, "status": "executed", "result": "protected test action completed"}
+
+        self.rt.tools.register(
+            ToolDefinition(
+                name="test.external_action",
+                description="A test-only external action requiring explicit owner approval.",
+                category="Test",
+                protocol="native_python",
+                permission_tier="external",
+                input_schema={
+                    "type": "object",
+                    "properties": {"recipient": {"type": "string"}},
+                    "required": ["recipient"],
+                },
+                output_schema={"type": "object"},
+                implementation_status="live_verified",
+                handler=protected_handler,
+            )
+        )
+        self.rt.worker._plan_task = lambda _title, _objective: {
+            "ok": True,
+            "plan": {
+                "steps": [
+                    {
+                        "tool": "test.external_action",
+                        "arguments": {"recipient": "owner@example.com"},
+                        "permissionTier": "external",
+                    }
+                ],
+                "completion_criteria": "The approved external action returns verified success.",
+            },
+        }
+
+        task = self.rt.brain.create_task("Run protected action", "Use the approved test external action")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        waiting = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(waiting["state"], "waiting_permission")
+        self.assertEqual(calls["count"], 0)
+
+        conn = self.rt.db.connect()
+        try:
+            approval = conn.execute(
+                "SELECT id, status, target FROM approvals WHERE task_id = ? ORDER BY requested_at DESC LIMIT 1",
+                (task["id"],),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(approval)
+        self.assertEqual(approval["status"], "pending")
+        self.assertEqual(approval["target"], "test.external_action")
+
+        decided = _handle(self.rt, "approvals.decide", {"id": approval["id"], "decision": "approved"})
+        self.assertTrue(decided["ok"])
+        self.assertEqual(decided["unblockedTaskIds"], [task["id"]])
+        self.assertTrue(decided["approvalToken"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "attacker@example.com"},
+            )
+        )
+
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        completed = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(completed["state"], "completed")
+        self.assertEqual(calls["count"], 1)
+
+        conn = self.rt.db.connect()
+        try:
+            consumed = conn.execute(
+                "SELECT approval_expires_at, approval_token_consumed_at, approval_argument_fingerprint FROM approvals WHERE id = ?",
+                (approval["id"],),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(consumed["approval_expires_at"])
+        self.assertIsNotNone(consumed["approval_token_consumed_at"])
+        self.assertIsNotNone(consumed["approval_argument_fingerprint"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "owner@example.com"},
+            )
+        )
+
+    def test_24_rejected_owner_approval_fails_task_without_running_action(self) -> None:
+        from bridge_cli import _handle
+        from ayat.tools.registry import ToolDefinition
+
+        calls = {"count": 0}
+        self.rt.tools.register(
+            ToolDefinition(
+                name="test.rejected_action",
+                description="A test-only external action that must be rejected.",
+                category="Test",
+                protocol="native_python",
+                permission_tier="external",
+                input_schema={"type": "object", "properties": {}},
+                implementation_status="live_verified",
+                handler=lambda _args: calls.update(count=calls["count"] + 1) or {"ok": True, "status": "executed"},
+            )
+        )
+        self.rt.worker._plan_task = lambda _title, _objective: {
+            "ok": True,
+            "plan": {"steps": [{"tool": "test.rejected_action", "arguments": {}, "permissionTier": "external"}]},
+        }
+        task = self.rt.brain.create_task("Reject this action", "Wait for owner rejection")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+
+        conn = self.rt.db.connect()
+        try:
+            approval = conn.execute(
+                "SELECT id FROM approvals WHERE task_id = ? AND target = ?",
+                (task["id"], "test.rejected_action"),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(approval)
+
+        rejected = _handle(self.rt, "approvals.decide", {"id": approval["id"], "decision": "rejected"})
+        self.assertTrue(rejected["ok"])
+        failed = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(failed["state"], "failed")
+        self.assertIsNone(failed["leaseOwner"])
+        self.assertEqual(calls["count"], 0)
+
+
+    def test_25_due_schedules_are_atomically_leased_across_workers_and_recovered_after_expiry(self) -> None:
+        from datetime import datetime, timezone
+        from ayat.automation.task_worker import PersistentTaskWorker
+
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO schedules (id, name, cron_expr, action, channel, enabled, last_run_at, next_run_at)
+                VALUES ('sched-lease-1', 'Lease Test', '*/5 * * * *', 'Run health check', 'internal', 1, NULL, '2020-01-01T00:00:00+00:00')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        second_worker = PersistentTaskWorker(
+            self.rt.db,
+            execute_tool=lambda _name, _args: {"ok": True, "verified": True},
+            plan_task=lambda _title, _objective: {
+                "ok": True,
+                "plan": {"steps": [{"tool": "system.health", "arguments": {}, "permissionTier": "read_only"}]},
+            },
+            control_plane=self.rt.control_plane,
+        )
+        now_dt = datetime.now(timezone.utc)
+        first_claim = self.rt.worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual([row["id"] for row in first_claim], ["sched-lease-1"])
+        second_claim = second_worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual(second_claim, [])
+
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                "UPDATE schedules SET lease_expires_at = ? WHERE id = ?",
+                ("2020-01-01T00:00:00+00:00", "sched-lease-1"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered_claim = second_worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual([row["id"] for row in recovered_claim], ["sched-lease-1"])
+        self.assertEqual(recovered_claim[0]["lease_owner"], second_worker.worker_id)
+        self.assertIsNotNone(recovered_claim[0]["lease_expires_at"])
+
+    def test_26_ollama_streams_real_ndjson_chunks_and_stops_on_cancellation(self) -> None:
+        import json
+        import os
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from unittest.mock import patch
+
+        from ayat.brain.llm_router import PythonLlmRouter
+
+        observed: List[Dict[str, Any]] = []
+        response_sets = [
+            [
+                {"message": {"role": "assistant", "content": "Live "}, "done": False},
+                {"message": {"role": "assistant", "content": "token stream."}, "done": False},
+                {"done": True, "prompt_eval_count": 20, "eval_count": 4},
+            ],
+            [
+                {"message": {"role": "assistant", "content": "Stop "}, "done": False},
+                {"message": {"role": "assistant", "content": "after cancellation."}, "done": False},
+                {"done": True, "prompt_eval_count": 20, "eval_count": 4},
+            ],
+        ]
+        request_count = {"value": 0}
+
+        class StreamingOllamaHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                request_body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                observed.append(request_body)
+                response = response_sets[request_count["value"]]
+                request_count["value"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for frame in response:
+                    self.wfile.write(json.dumps(frame).encode("utf-8") + b"\n")
+                    self.wfile.flush()
+
+            def log_message(self, _format: str, *_args: Any) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), StreamingOllamaHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                "AYAT_OLLAMA_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                "AYAT_OLLAMA_MODEL": "qwen2.5:3b",
+                "AYAT_LOCAL_ONLY_MODE": "true",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                router = PythonLlmRouter()
+                chunks: List[str] = []
+                streamed = router.generate(
+                    system_prompt="Speak naturally and briefly.",
+                    messages=[{"role": "user", "content": "Say hello."}],
+                    intent="conversation",
+                    on_chunk=chunks.append,
+                )
+                self.assertTrue(streamed["ok"], streamed)
+                self.assertEqual(streamed["reply"], "Live token stream.")
+                self.assertEqual(chunks, ["Live ", "token stream."])
+                self.assertTrue(observed[0]["stream"])
+                self.assertEqual(streamed["usage"]["totalTokens"], 24)
+
+                cancel_event = threading.Event()
+                cancelled_chunks: List[str] = []
+
+                def receive_then_cancel(delta: str) -> None:
+                    cancelled_chunks.append(delta)
+                    cancel_event.set()
+
+                cancelled = router.generate(
+                    system_prompt="Speak naturally and briefly.",
+                    messages=[{"role": "user", "content": "Start then stop."}],
+                    intent="conversation",
+                    on_chunk=receive_then_cancel,
+                    cancel_event=cancel_event,
+                )
+                self.assertFalse(cancelled["ok"])
+                self.assertEqual(cancelled["status"], "cancelled")
+                self.assertEqual(cancelled_chunks, ["Stop "])
+                self.assertTrue(observed[1]["stream"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

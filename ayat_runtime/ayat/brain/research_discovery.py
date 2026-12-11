@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -129,10 +130,52 @@ class ResearchDiscoveryService:
         if any(marker in lower_desc for marker in PAID_OR_PROPRIETARY_MARKERS):
             return None
 
-        stars = int(repo.get("stargazers_count") or 0)
-        score = min(99, max(65, 68 + min(25, stars // 250) + (6 if spdx in ("MIT", "Apache-2.0") else 3)))
-        full_name = str(repo.get("full_name") or repo.get("name") or "unknown/repo")
         html_url = str(repo.get("html_url") or "")
+        try:
+            parsed_url = urllib.parse.urlparse(html_url)
+        except ValueError:
+            return None
+        if (
+            parsed_url.scheme != "https"
+            or parsed_url.hostname != "github.com"
+            or parsed_url.username
+            or parsed_url.password
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
+            return None
+
+        stars = int(repo.get("stargazers_count") or 0)
+        activity_bonus = 0
+        activity_note = "GitHub activity date unavailable"
+        pushed_at = str(repo.get("pushed_at") or "").strip()
+        if pushed_at:
+            try:
+                pushed_dt = datetime.fromisoformat(pushed_at.replace("Z", "+00:00"))
+                if pushed_dt.tzinfo is None:
+                    pushed_dt = pushed_dt.replace(tzinfo=timezone.utc)
+                days_since_push = max(0, (datetime.now(timezone.utc) - pushed_dt.astimezone(timezone.utc)).days)
+                activity_note = f"Last push {pushed_dt.date().isoformat()}"
+                if days_since_push <= 365:
+                    activity_bonus = 6
+                elif days_since_push <= 730:
+                    activity_bonus = 2
+                else:
+                    activity_bonus = -5
+            except ValueError:
+                activity_note = "GitHub activity date could not be parsed"
+
+        score = min(
+            99,
+            max(
+                55,
+                68
+                + min(25, stars // 250)
+                + (6 if spdx in ("MIT", "Apache-2.0") else 3)
+                + activity_bonus,
+            ),
+        )
+        full_name = str(repo.get("full_name") or repo.get("name") or "unknown/repo")
         lang = str(repo.get("language") or "Multi-language")
         now = datetime.now(timezone.utc).isoformat()
 
@@ -144,8 +187,12 @@ class ResearchDiscoveryService:
             "score": score,
             "license": spdx,
             "costPolicy": "free_open_source",
-            "summary": desc or f"Open-source {lang} repository matching topic '{topic}'.",
-            "benchmarkNote": f"GitHub ★ {stars:,} · Language: {lang} · Zero-cost {spdx} license",
+            "summary": desc or f"GitHub repository matching topic '{topic}'. SPDX license verified: {spdx}.",
+            "benchmarkNote": (
+                f"GitHub ★ {stars:,} · Language: {lang} · SPDX verified: {spdx} · {activity_note}. "
+                "Repository license does not certify the cost or license of hosted services, model weights, "
+                "datasets, or transitive dependencies."
+            ),
             "decision": "pending",
             "topic": topic,
             "createdAt": now,
@@ -187,31 +234,77 @@ class ResearchDiscoveryService:
                 f"https://hn.algolia.com/api/v1/search?query={hq}&tags=story&hitsPerPage=5",
                 headers={"User-Agent": "AYAT-Discovery/1.0"},
             )
+            known_ids = {str(item["id"]) for item in items}
             for hit in hn_data.get("hits") or []:
                 if not isinstance(hit, dict):
                     continue
                 url = str(hit.get("url") or "")
                 title = str(hit.get("title") or "").strip()
-                if not url.startswith("https://github.com/") or not title:
+                if not title:
                     continue
-                points = int(hit.get("points") or 0)
-                items.append(
-                    {
-                        "id": f"disc-hn-{hit.get('objectID', uuid.uuid4().hex[:8])}",
-                        "title": title,
-                        "category": "repository",
-                        "sourceUrl": url,
-                        "score": min(96, 70 + min(26, points // 15)),
-                        "license": "OSS (Verify repo SPDX)",
-                        "costPolicy": "free_open_source",
-                        "summary": f"Community open-source engineering thread linked to GitHub ({points} HN points).",
-                        "benchmarkNote": f"HN Algolia · {points} pts · {hit.get('num_comments', 0)} comments",
-                        "decision": "pending",
-                        "topic": clean_topic,
-                        "createdAt": now,
-                        "updatedAt": now,
-                    }
+
+                try:
+                    parsed = urllib.parse.urlparse(url)
+                    path_parts = [part for part in parsed.path.strip("/").split("/") if part]
+                except ValueError:
+                    continue
+                if (
+                    parsed.scheme != "https"
+                    or parsed.hostname != "github.com"
+                    or parsed.username
+                    or parsed.password
+                    or parsed.query
+                    or parsed.fragment
+                    or len(path_parts) < 2
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]+", path_parts[0])
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]+", path_parts[1].removesuffix(".git"))
+                    or path_parts[0] in (".", "..")
+                    or path_parts[1] in (".", "..")
+                ):
+                    continue
+
+                owner = path_parts[0]
+                repository = path_parts[1].removesuffix(".git")
+                repo_api_url = (
+                    "https://api.github.com/repos/"
+                    + urllib.parse.quote(owner, safe="")
+                    + "/"
+                    + urllib.parse.quote(repository, safe="")
                 )
+                try:
+                    repo_data = self._fetch_json(repo_api_url, headers=gh_headers)
+                except Exception as exc:  # noqa: BLE001
+                    source_errors.append(
+                        f"Skipped HN GitHub candidate {owner}/{repository}: "
+                        f"repository metadata/license check failed ({redact_secrets(str(exc))})."
+                    )
+                    continue
+
+                # HN is only a discovery signal. The real GitHub repository record must
+                # independently pass the same SPDX, public, non-archived and cost-marker filters.
+                verified = self._score_and_filter_repo(repo_data, clean_topic)
+                if not verified:
+                    source_errors.append(
+                        f"Skipped HN GitHub candidate {owner}/{repository}: "
+                        "repository is private/archived, has no approved SPDX license, or failed the free-code filter."
+                    )
+                    continue
+
+                points = int(hit.get("points") or 0)
+                verified["benchmarkNote"] += (
+                    f" · HN signal: {points} points / {int(hit.get('num_comments') or 0)} comments. "
+                    "HN popularity is not a substitute for license or maintenance verification."
+                )
+                if verified["id"] in known_ids:
+                    for existing in items:
+                        if existing["id"] == verified["id"]:
+                            existing["benchmarkNote"] = verified["benchmarkNote"]
+                            existing["score"] = max(int(existing["score"]), int(verified["score"]))
+                            break
+                    continue
+
+                items.append(verified)
+                known_ids.add(verified["id"])
         except Exception as exc:  # noqa: BLE001
             source_errors.append(f"HN Algolia: {redact_secrets(str(exc))}")
 

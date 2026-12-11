@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.parse
+import uuid
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +30,7 @@ from ayat.security.permissions import PermissionEngine, redact_secrets
 from ayat.tools.mcp_client import McpClientManager
 from ayat.tools.registry import ToolDefinition, ToolRegistry
 from ayat.voice.pipeline import TrueBargeInController, VadConfig
+from ayat.voice.speech_io import SpeechIOService
 
 
 class AyatRuntimeContainer:
@@ -57,6 +60,7 @@ class AyatRuntimeContainer:
             )
         )
         self._load_persisted_voice_config()
+        self.speech = SpeechIOService(self.config)
         self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
         self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
@@ -71,8 +75,15 @@ class AyatRuntimeContainer:
         )
         self.worker = PersistentTaskWorker(
             self.db,
-            execute_tool=lambda name, args: self.tools.execute(name, args),
+            execute_tool=lambda name, args, action_id=None, approval_token=None: self.tools.execute(
+                name,
+                args,
+                action_id=action_id,
+                approval_token=approval_token,
+            ),
             plan_task=self.brain.plan_task,
+            request_approval=self.request_task_approval,
+            get_approval=self.consume_task_approval,
             on_maintenance=self.evolve.background_maintenance_tick,
             control_plane=self.control_plane,
         )
@@ -113,6 +124,187 @@ class AyatRuntimeContainer:
     def shutdown(self) -> None:
         self.worker.stop()
         self.mcp.shutdown_all()
+
+    def request_task_approval(
+        self,
+        task_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        risk_tier: str,
+    ) -> Dict[str, Any]:
+        """Persist a scoped approval request for one task/tool pair without storing argument values."""
+        task = self.brain.get_task(task_id)
+        if not task or task.get("state") != "running":
+            return {"ok": False, "error": "Task is not in a state that can request an action approval."}
+
+        now = datetime.now(timezone.utc).isoformat()
+        argument_names = sorted(str(key)[:80] for key in arguments.keys())[:30]
+        argument_fingerprint = self.permissions.fingerprint_arguments(arguments)
+
+        sensitive_markers = ("password", "secret", "token", "api_key", "apikey", "authorization", "cookie", "credential", "private_key")
+        def safe_value(value: Any) -> Any:
+            if isinstance(value, dict):
+                safe: Dict[str, Any] = {}
+                for key, nested in value.items():
+                    clean_key = str(key)
+                    normalized_key = clean_key.lower().replace("-", "_")
+                    safe[clean_key] = "[REDACTED]" if any(marker in normalized_key for marker in sensitive_markers) else safe_value(nested)
+                return safe
+            if isinstance(value, list):
+                return [safe_value(item) for item in value[:50]]
+            if isinstance(value, str):
+                return redact_secrets(value[:1_000])
+            if value is None or isinstance(value, (bool, int, float)):
+                return value
+            return f"[UNSUPPORTED {type(value).__name__}]"
+
+        safe_arguments_json = redact_secrets(json.dumps(safe_value(arguments), ensure_ascii=False, sort_keys=True))
+        if len(safe_arguments_json) > 1_400:
+            safe_arguments_json = safe_arguments_json[:1_400] + "… [truncated]"
+        apr_id = f"apr-{uuid.uuid4().hex[:12]}"
+        action_type = "tool_execution"
+        conn = self.db.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = conn.execute(
+                """
+                SELECT id FROM approvals
+                WHERE task_id = ? AND target = ? AND status = 'pending'
+                  AND approval_argument_fingerprint = ?
+                ORDER BY requested_at DESC LIMIT 1
+                """,
+                (task_id, tool_name, argument_fingerprint),
+            ).fetchone()
+            if pending:
+                conn.commit()
+                return {"ok": True, "id": str(pending["id"]), "existing": True}
+
+            conn.execute(
+                """
+                INSERT INTO approvals (
+                    id, action_type, title, description, target, risk_tier,
+                    requested_by, status, requested_at, decided_at, task_id,
+                    approval_argument_fingerprint
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?)
+                """,
+                (
+                    apr_id,
+                    action_type,
+                    f"Approve AYAT tool action: {tool_name}",
+                    (
+                        f"Task: {task.get('title', task_id)}. AYAT requests permission to execute "
+                        f"the registered tool '{tool_name}' (risk tier: {risk_tier}). "
+                        f"Argument field names: {', '.join(argument_names) or 'none'}. "
+                        f"Safe-to-display argument summary: {safe_arguments_json}. "
+                        "Sensitive fields are redacted before being shown to the owner."
+                    )[:2_000],
+                    tool_name,
+                    risk_tier,
+                    "AYAT Task Worker",
+                    now,
+                    task_id,
+                    argument_fingerprint,
+                ),
+            )
+            event_id = f"aud-{uuid.uuid4().hex[:10]}"
+            correlation_id = f"corr-{uuid.uuid4().hex[:8]}"
+            event_payload = json.dumps(
+                {"approvalId": apr_id, "tool": tool_name, "riskTier": risk_tier, "taskId": task_id},
+                ensure_ascii=False,
+            )
+            conn.execute(
+                """
+                INSERT INTO audit_events (
+                    event_id, timestamp, session_id, task_id, source,
+                    type, schema_version, correlation_id, payload_json
+                ) VALUES (?, ?, 'task_worker', ?, 'ayat_runtime', 'approval.requested', '1.0', ?, ?)
+                """,
+                (event_id, now, task_id, correlation_id, event_payload),
+            )
+            conn.commit()
+            return {"ok": True, "id": apr_id, "existing": False}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def consume_task_approval(
+        self,
+        task_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Consume a grant only if the current arguments match the owner-approved fingerprint."""
+        argument_fingerprint = self.permissions.fingerprint_arguments(arguments)
+        conn = self.db.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """
+                SELECT id, approval_expires_at
+                FROM approvals
+                WHERE task_id = ? AND target = ? AND status = 'approved'
+                  AND approval_argument_fingerprint = ?
+                  AND approval_expires_at IS NOT NULL
+                  AND approval_expires_at > ?
+                  AND approval_token_consumed_at IS NULL
+                ORDER BY decided_at DESC
+                LIMIT 1
+                """,
+                (task_id, tool_name, argument_fingerprint, int(time.time())),
+            ).fetchone()
+            if not row:
+                conn.commit()
+                return None
+
+            approval_id = str(row["id"])
+            expiry = int(row["approval_expires_at"])
+            try:
+                token = self.permissions.issue_approval_token_until(approval_id, expiry)
+            except ValueError:
+                conn.commit()
+                return None
+
+            consumed_at = time.time()
+            updated = conn.execute(
+                """
+                UPDATE approvals
+                SET approval_token_consumed_at = ?
+                WHERE id = ? AND status = 'approved'
+                  AND approval_token_consumed_at IS NULL
+                  AND approval_expires_at = ?
+                """,
+                (consumed_at, approval_id, expiry),
+            )
+            if updated.rowcount != 1:
+                conn.rollback()
+                return None
+
+            event_id = f"aud-{uuid.uuid4().hex[:10]}"
+            correlation_id = f"corr-{uuid.uuid4().hex[:8]}"
+            conn.execute(
+                """
+                INSERT INTO audit_events (
+                    event_id, timestamp, session_id, task_id, source,
+                    type, schema_version, correlation_id, payload_json
+                ) VALUES (?, ?, 'task_worker', ?, 'ayat_runtime', 'approval.grant_consumed', '1.0', ?, ?)
+                """,
+                (
+                    event_id,
+                    datetime.now(timezone.utc).isoformat(),
+                    task_id,
+                    correlation_id,
+                    json.dumps({"approvalId": approval_id, "tool": tool_name}, ensure_ascii=False),
+                ),
+            )
+            conn.commit()
+            return {"actionId": approval_id, "token": token.token}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _github_list_issues(self, args: Dict[str, Any]) -> Dict[str, Any]:
         token = os.environ.get("GITHUB_TOKEN", "").strip()

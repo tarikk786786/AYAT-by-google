@@ -412,6 +412,50 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        8,
+        "task_worker_leases_and_retry_metadata",
+        """
+        ALTER TABLE tasks ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE tasks ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3;
+        ALTER TABLE tasks ADD COLUMN started_at TEXT;
+        ALTER TABLE tasks ADD COLUMN lease_owner TEXT;
+        ALTER TABLE tasks ADD COLUMN lease_expires_at TEXT;
+        ALTER TABLE tasks ADD COLUMN last_error TEXT;
+        CREATE INDEX IF NOT EXISTS idx_tasks_state_created ON tasks (state, created_at);
+        """,
+    ),
+    (
+        9,
+        "persisted_single_use_task_approval_grants",
+        """
+        ALTER TABLE approvals ADD COLUMN approval_expires_at INTEGER;
+        ALTER TABLE approvals ADD COLUMN approval_token_consumed_at REAL;
+        CREATE INDEX IF NOT EXISTS idx_approvals_task_target_status
+            ON approvals (task_id, target, status);
+        """,
+    ),
+    (
+        10,
+        "approval_argument_fingerprints",
+        """
+        ALTER TABLE approvals ADD COLUMN approval_argument_fingerprint TEXT;
+        CREATE INDEX IF NOT EXISTS idx_approvals_task_target_fingerprint
+            ON approvals (task_id, target, approval_argument_fingerprint, status);
+        """,
+    ),
+    (
+        11,
+        "persistent_schedule_worker_leases",
+        """
+        ALTER TABLE schedules ADD COLUMN lease_owner TEXT;
+        ALTER TABLE schedules ADD COLUMN lease_expires_at TEXT;
+        ALTER TABLE schedules ADD COLUMN last_status TEXT;
+        ALTER TABLE schedules ADD COLUMN last_error TEXT;
+        CREATE INDEX IF NOT EXISTS idx_schedules_enabled_next_run
+            ON schedules (enabled, next_run_at, lease_expires_at);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {
