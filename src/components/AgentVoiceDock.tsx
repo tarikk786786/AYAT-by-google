@@ -88,7 +88,7 @@ export function AgentVoiceDock({
               onClick={onToggleMic}
             >
               {micActive ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              <span>{micActive ? 'Mute Mic' : 'Enable Mic'}</span>
+              <span>{micActive ? 'Stop Voice' : 'Start Voice'}</span>
             </Button>
           )}
           <Button variant="secondary" size="sm" onClick={onTriggerBargeIn}>
