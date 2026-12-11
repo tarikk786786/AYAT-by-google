@@ -1180,6 +1180,8 @@ async function startServer() {
       const speech = (health.speech ?? {}) as Record<string, unknown>;
       const sttReady = speech.sttReady === true;
       const tts = (speech.tts ?? {}) as Record<string, unknown>;
+      const piperVoiceModels = (speech.piperVoiceModels ?? {}) as Record<string, unknown>;
+      const piperVoiceConfigured = piperVoiceModels.hinglish === true || piperVoiceModels.urdu === true;
       res.json({
         defaultTtsProvider: cfg.defaultTtsProvider,
         defaultLanguageMode: cfg.defaultLanguageMode,
@@ -1189,7 +1191,7 @@ async function startServer() {
           { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperModelConfigured === true, ready: sttReady, mode: 'Local CPU/GPU' },
         ],
         ttsAdapters: [
-          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true && (speech.piperVoiceModels as Record<string, unknown> | undefined) !== undefined, ready: tts.ready === true, mode: 'Local voice models', modes: tts },
+          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true && piperVoiceConfigured, ready: tts.ready === true, mode: 'Local voice models', modes: tts },
         ],
       });
     } catch (err) {
