@@ -35,10 +35,22 @@ class ProviderSpec:
     default_model: str
     context_window: int
     capabilities: Tuple[str, ...]
-    protocol: str  # "gemini" | "openai_compat" | "huggingface"
+    protocol: str  # "gemini" | "openai_compat" | "huggingface" | "ollama"
 
 
 PROVIDER_SPECS: Dict[str, ProviderSpec] = {
+    "ollama": ProviderSpec(
+        provider_id="ollama",
+        label="Ollama (Local)",
+        env_vars=(),
+        base_url_env="AYAT_OLLAMA_BASE_URL",
+        default_base_url="http://127.0.0.1:11434",
+        allowed_hosts=("127.0.0.1", "localhost", "::1"),
+        default_model="qwen2.5:3b",
+        context_window=32_768,
+        capabilities=("chat", "reasoning", "tools", "offline", "local_only"),
+        protocol="ollama",
+    ),
     "gemini": ProviderSpec(
         provider_id="gemini",
         label="Google Gemini",
@@ -138,6 +150,29 @@ PROVIDER_SPECS: Dict[str, ProviderSpec] = {
 }
 
 
+def validate_ollama_url(url: str) -> Tuple[bool, str]:
+    """Allow plain HTTP only to an explicit loopback Ollama endpoint; reject redirects and remote hosts."""
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return False, "Malformed local Ollama URL"
+
+    if parsed.scheme != "http":
+        return False, "Local Ollama must use HTTP on loopback; remote HTTPS endpoints are not accepted here."
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return False, "Ollama endpoint must resolve to an explicit loopback hostname."
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return False, "Ollama URL must not contain credentials, query parameters, or fragments."
+    if parsed.path not in ("", "/"):
+        return False, "Ollama base URL must not contain an API path."
+    if port is not None and not (1 <= port <= 65535):
+        return False, "Ollama port is outside the valid TCP range."
+    url_host = f"[{host}]" if ":" in host else host
+    return True, f"http://{url_host}{':' + str(port) if port else ''}"
+
+
 def validate_provider_url(url: str, allowed_hosts: Tuple[str, ...]) -> Tuple[bool, str]:
     """Strict HTTPS & host allowlist check preventing SSRF to loopback/private/metadata IPs."""
     try:
@@ -203,17 +238,33 @@ class PythonLlmRouter:
     def _get_base_url(self, spec: ProviderSpec) -> Tuple[bool, str]:
         raw = os.environ.get(spec.base_url_env, "").strip() if spec.base_url_env else ""
         candidate = raw or spec.default_base_url
+        if spec.protocol == "ollama":
+            return validate_ollama_url(candidate)
         return validate_provider_url(candidate, spec.allowed_hosts)
 
+    @staticmethod
+    def _local_only_mode() -> bool:
+        return os.environ.get("AYAT_LOCAL_ONLY_MODE", "true").strip().lower() not in ("0", "false", "no", "off")
+
     def configured_providers(self) -> List[str]:
-        return [pid for pid, spec in PROVIDER_SPECS.items() if self._get_api_key(spec)]
+        local_enabled = os.environ.get("AYAT_OLLAMA_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+        ollama_url_ok, _ = self._get_base_url(PROVIDER_SPECS["ollama"])
+        ollama_ready = local_enabled and ollama_url_ok
+        if self._local_only_mode():
+            return ["ollama"] if ollama_ready else []
+        configured: List[str] = ["ollama"] if ollama_ready else []
+        configured.extend(
+            pid for pid, spec in PROVIDER_SPECS.items()
+            if pid != "ollama" and self._get_api_key(spec)
+        )
+        return configured
 
     def provider_summary(self) -> List[Dict[str, Any]]:
         now = time.time()
         out: List[Dict[str, Any]] = []
         for pid, spec in PROVIDER_SPECS.items():
             stats = self._circuits[pid]
-            configured = self._get_api_key(spec) is not None
+            configured = pid in self.configured_providers()
             url_ok, url_val = self._get_base_url(spec)
             circuit_state = "open" if stats.open_until > now else "closed"
             out.append(
@@ -248,10 +299,10 @@ class PythonLlmRouter:
             return []
 
         intent_priority = {
-            "research": ["gemini", "openrouter", "deepseek", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
-            "task_planning": ["gemini", "deepseek", "openrouter", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
-            "conversation": ["gemini", "groq", "openrouter", "deepseek", "nvidia_nim", "sarvam", "aimlapi", "huggingface"],
-        }.get(intent, ["gemini", "openrouter", "groq", "deepseek", "nvidia_nim", "aimlapi", "huggingface", "sarvam"])
+            "research": ["ollama", "gemini", "openrouter", "deepseek", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
+            "task_planning": ["ollama", "gemini", "deepseek", "openrouter", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
+            "conversation": ["ollama", "gemini", "groq", "openrouter", "deepseek", "nvidia_nim", "sarvam", "aimlapi", "huggingface"],
+        }.get(intent, ["ollama", "gemini", "openrouter", "groq", "deepseek", "nvidia_nim", "aimlapi", "huggingface", "sarvam"])
 
         chain: List[str] = []
         if preferred_provider and preferred_provider in configured:
@@ -287,10 +338,15 @@ class PythonLlmRouter:
 
         chain = self.select_failover_chain(preferred_provider=preferred_provider, intent=intent)
         if not chain:
+            local_only = self._local_only_mode()
             return {
                 "ok": False,
-                "status": "blocked_by_external_credentials",
-                "error": "No LLM provider API key configured in server environment.",
+                "status": "local_provider_unavailable" if local_only else "blocked_by_external_credentials",
+                "error": (
+                    "Local-only mode is enabled but Ollama is disabled or its loopback URL is invalid."
+                    if local_only
+                    else "No configured LLM provider credentials were found."
+                ),
                 "attemptedProviders": [],
             }
 
@@ -308,7 +364,10 @@ class PythonLlmRouter:
 
             spec = PROVIDER_SPECS[pid]
             api_key = self._get_api_key(spec)
-            if not api_key:
+            if spec.protocol == "ollama":
+                if os.environ.get("AYAT_OLLAMA_ENABLED", "true").strip().lower() in ("0", "false", "no", "off"):
+                    continue
+            elif not api_key:
                 continue
 
             url_ok, base_url = self._get_base_url(spec)
@@ -316,17 +375,22 @@ class PythonLlmRouter:
                 errors.append(f"{pid}: {base_url}")
                 continue
 
-            model = preferred_model if (preferred_model and pid == preferred_provider) else spec.default_model
+            if pid == "ollama":
+                model = preferred_model if (preferred_model and preferred_provider == pid) else os.environ.get("AYAT_OLLAMA_MODEL", spec.default_model).strip()
+            else:
+                model = preferred_model if (preferred_model and pid == preferred_provider) else spec.default_model
             attempted.append(pid)
             stats = self._circuits[pid]
             stats.requests_total += 1
             t0 = time.perf_counter()
 
             try:
-                if spec.protocol == "gemini":
-                    res = self._call_gemini(base_url, api_key, model, system_prompt, messages, timeout_s)
+                if spec.protocol == "ollama":
+                    res = self._call_ollama(base_url, model, system_prompt, messages, timeout_s)
+                elif spec.protocol == "gemini":
+                    res = self._call_gemini(base_url, api_key or "", model, system_prompt, messages, timeout_s)
                 else:
-                    res = self._call_openai_compat(base_url, api_key, model, system_prompt, messages, timeout_s, pid)
+                    res = self._call_openai_compat(base_url, api_key or "", model, system_prompt, messages, timeout_s, pid)
 
                 latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 stats.requests_succeeded += 1
@@ -395,6 +459,56 @@ class PythonLlmRouter:
             "status": "all_providers_failed",
             "error": "; ".join(errors) or "All configured providers failed.",
             "attemptedProviders": attempted,
+        }
+
+    def _call_ollama(
+        self,
+        base_url: str,
+        model: str,
+        system_prompt: str,
+        messages: List[Dict[str, str]],
+        timeout_s: float,
+    ) -> Dict[str, Any]:
+        """Call Ollama's local, non-streaming chat endpoint without any API credential."""
+        endpoint = f"{base_url}/api/chat"
+        chat_messages = [{"role": "system", "content": system_prompt}] + [
+            {
+                "role": "assistant" if m.get("role") == "assistant" else "user",
+                "content": str(m.get("content", "")),
+            }
+            for m in messages[-12:]
+        ]
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps({
+                "model": model,
+                "messages": chat_messages,
+                "stream": False,
+                "options": {"temperature": 0.1},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self._opener.open(req, timeout=timeout_s) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+
+        message = raw.get("message") or {}
+        reply = str(message.get("content", "")).strip()
+        if not reply:
+            raise RuntimeError("Local Ollama returned an empty assistant message.")
+        prompt_tokens = raw.get("prompt_eval_count")
+        completion_tokens = raw.get("eval_count")
+        total_tokens = (
+            int(prompt_tokens or 0) + int(completion_tokens or 0)
+            if prompt_tokens is not None or completion_tokens is not None
+            else None
+        )
+        return {
+            "reply": reply,
+            "promptTokens": prompt_tokens,
+            "completionTokens": completion_tokens,
+            "totalTokens": total_tokens,
+            "measuredByProvider": prompt_tokens is not None or completion_tokens is not None,
         }
 
     def _call_gemini(

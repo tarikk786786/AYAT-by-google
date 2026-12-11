@@ -15,7 +15,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ayat.db.database import AyatDatabase
 from ayat.security.permissions import redact_secrets
@@ -67,12 +67,14 @@ class PersistentTaskWorker:
         self,
         db: AyatDatabase,
         execute_tool: Callable[[str, Dict[str, Any]], Dict[str, Any]],
+        plan_task: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         poll_interval_s: float = 2.0,
         on_maintenance: Optional[Callable[[], Any]] = None,
         control_plane: Optional["AyatControlPlane"] = None,
     ) -> None:
         self.db = db
         self._execute_tool = execute_tool
+        self._plan_task = plan_task
         self.poll_interval_s = poll_interval_s
         self._on_maintenance = on_maintenance
         self.control_plane = control_plane
@@ -83,6 +85,7 @@ class PersistentTaskWorker:
         self._processed_schedules = 0
         self._last_tick_at: Optional[str] = None
         self._active_task_id: Optional[str] = None
+        self._last_error: Optional[str] = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -129,6 +132,7 @@ class PersistentTaskWorker:
             "processed": self._processed_tasks + self._processed_schedules,
             "activeTaskId": self._active_task_id,
             "lastTickAt": self._last_tick_at,
+            "lastError": self._last_error,
             "pollIntervalSeconds": self.poll_interval_s,
             "emergencyLocked": self.control_plane.is_emergency_locked() if self.control_plane else False,
         }
@@ -139,6 +143,7 @@ class PersistentTaskWorker:
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
         self._last_tick_at = now_iso
+        self._last_error = None
 
         if self.control_plane and self.control_plane.is_emergency_locked():
             return 0
@@ -149,8 +154,8 @@ class PersistentTaskWorker:
         if self._on_maintenance and self._ticks % 30 == 1:
             try:
                 self._on_maintenance()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = redact_secrets(f"Background maintenance failed: {exc}")
         return total_processed
 
     def _process_next_task(self) -> int:
@@ -180,33 +185,88 @@ class PersistentTaskWorker:
         try:
             self._update_task(
                 task_id,
-                state="running",
-                progress=25,
-                checkpoint="Checkpoint 1/3 · Worker claimed task from SQLite queue",
+                state="planning",
+                progress=5,
+                checkpoint="Checkpoint 1/3 · Planning objective against live registered tools",
                 log_entry=f"Persistent worker picked up task '{title}'",
             )
 
-            lower = f"{title} {objective}".lower()
-            if "memory" in lower or "recall" in lower:
-                tool_name = "memory.search"
-                tool_args = {"query": title.split()[0] if title.split() else "AYAT"}
-            elif "discover" in lower or "research" in lower:
-                tool_name = "research.discover"
-                tool_args = {"topic": title}
-            else:
-                tool_name = "system.health"
-                tool_args = {}
-
-            res = self._execute_tool(tool_name, tool_args)
-            if not res.get("ok"):
+            if self._plan_task is None:
                 self._update_task(
                     task_id,
-                    state="waiting_permission" if res.get("status") == "approval_required" else "failed",
-                    progress=50,
-                    checkpoint=f"Checkpoint 2/3 · Blocked/failed on tool {tool_name}",
-                    log_entry=f"Tool '{tool_name}' did not succeed: {redact_secrets(str(res.get('error', 'unknown')))}",
+                    state="failed",
+                    progress=5,
+                    checkpoint="Task planner unavailable",
+                    log_entry="No task planner is connected; no action was executed.",
                 )
                 return 1
+
+            try:
+                planned = self._plan_task(title, objective)
+            except Exception as exc:  # noqa: BLE001
+                planned = {"ok": False, "status": "planning_error", "error": redact_secrets(str(exc))}
+            if not planned.get("ok") or not isinstance(planned.get("plan"), dict):
+                status = str(planned.get("status", "planning_failed"))
+                error = redact_secrets(str(planned.get("error", "AYAT could not create a verified action plan.")))
+                self._update_task(
+                    task_id,
+                    state="failed",
+                    progress=5,
+                    checkpoint=f"Planning failed · {status}",
+                    log_entry=f"Task planning failed ({status}): {error}",
+                )
+                return 1
+
+            steps = planned["plan"].get("steps")
+            if not isinstance(steps, list) or not steps or len(steps) > 5:
+                self._update_task(
+                    task_id,
+                    state="failed",
+                    progress=5,
+                    checkpoint="Planning failed · Invalid plan shape",
+                    log_entry="Task planner returned no executable steps or exceeded the five-step limit.",
+                )
+                return 1
+
+            self._update_task(
+                task_id,
+                state="running",
+                progress=20,
+                checkpoint=f"Checkpoint 2/3 · Executing validated {len(steps)}-step plan",
+                log_entry="Validated plan: " + " → ".join(str(step.get("tool", "unknown")) for step in steps),
+            )
+
+            for index, step in enumerate(steps):
+                if self._is_cancelled(task_id):
+                    return 1
+                tool_name = str(step["tool"])
+                tool_args = dict(step["arguments"])
+                try:
+                    res = self._execute_tool(tool_name, tool_args)
+                except Exception as exc:  # noqa: BLE001
+                    res = {"ok": False, "verified": False, "status": "execution_error", "error": redact_secrets(str(exc))}
+
+                verified = bool(res.get("ok")) and bool(res.get("verified"))
+                if not verified:
+                    status = str(res.get("status", "failed"))
+                    error = redact_secrets(str(res.get("error", "Tool result was not verified.")))
+                    self._update_task(
+                        task_id,
+                        state="waiting_permission" if status == "approval_required" else "failed",
+                        progress=20 + int((index / len(steps)) * 70),
+                        checkpoint=f"Execution blocked · {tool_name} · {status}",
+                        log_entry=f"Step {index + 1}/{len(steps)} was not verified: {error}",
+                    )
+                    return 1
+
+                progress = 20 + int(((index + 1) / len(steps)) * 70)
+                self._update_task(
+                    task_id,
+                    state="running",
+                    progress=progress,
+                    checkpoint=f"Checkpoint 2/3 · Verified step {index + 1}/{len(steps)} ({tool_name})",
+                    log_entry=f"Verified step {index + 1}/{len(steps)} with tool '{tool_name}'.",
+                )
 
             if self._is_cancelled(task_id):
                 return 1
@@ -215,8 +275,8 @@ class PersistentTaskWorker:
                 task_id,
                 state="completed",
                 progress=100,
-                checkpoint=f"Checkpoint 3/3 · Verified tool '{tool_name}' execution",
-                log_entry=f"Verified result from '{tool_name}' and persisted completion checkpoint.",
+                checkpoint="Checkpoint 3/3 · Every planned step verified",
+                log_entry=f"Task completed after {len(steps)} individually verified tool executions.",
             )
             self._processed_tasks += 1
             return 1
@@ -259,19 +319,55 @@ class PersistentTaskWorker:
             name = str(row["name"])
             action = str(row["action"])
             cron_expr = str(row["cron_expr"])
-            lower = f"{name} {action}".lower()
-
-            if "memory" in lower:
-                tool_name = "memory.search"
-                tool_args: Dict[str, Any] = {"query": "AYAT"}
-            elif "discover" in lower or "scout" in lower or "research" in lower:
-                tool_name = "research.discover"
-                tool_args = {"topic": action}
+            plan_result: Dict[str, Any]
+            if self._plan_task is None:
+                plan_result = {
+                    "ok": False,
+                    "status": "planner_unavailable",
+                    "error": "No AYAT task planner is connected.",
+                }
             else:
-                tool_name = "system.health"
-                tool_args = {}
+                try:
+                    plan_result = self._plan_task(name, action)
+                except Exception as exc:  # noqa: BLE001
+                    plan_result = {
+                        "ok": False,
+                        "status": "planning_error",
+                        "error": redact_secrets(str(exc)),
+                    }
 
-            res = self._execute_tool(tool_name, tool_args)
+            step_results: List[Dict[str, Any]] = []
+            if plan_result.get("ok") and isinstance(plan_result.get("plan"), dict):
+                steps = plan_result["plan"].get("steps")
+                if isinstance(steps, list) and 0 < len(steps) <= 5:
+                    for step in steps:
+                        try:
+                            res = self._execute_tool(str(step["tool"]), dict(step["arguments"]))
+                        except Exception as exc:  # noqa: BLE001
+                            res = {"ok": False, "verified": False, "status": "execution_error", "error": redact_secrets(str(exc))}
+                        step_results.append(res)
+                        if not res.get("ok") or not res.get("verified"):
+                            break
+                else:
+                    plan_result = {"ok": False, "status": "invalid_plan", "error": "Plan has no steps or exceeds five steps."}
+            else:
+                plan_result = {
+                    "ok": False,
+                    "status": plan_result.get("status", "planning_failed"),
+                    "error": redact_secrets(str(plan_result.get("error", "No verified plan was produced."))),
+                }
+
+            all_verified = bool(step_results) and len(step_results) == len(plan_result.get("plan", {}).get("steps", [])) and all(
+                bool(item.get("ok")) and bool(item.get("verified")) for item in step_results
+            )
+            res = {
+                "ok": all_verified,
+                "status": "completed" if all_verified else str(
+                    next((item.get("status") for item in step_results if not item.get("ok") or not item.get("verified")), plan_result.get("status", "failed"))
+                ),
+                "error": next((item.get("error") for item in step_results if item.get("error")), plan_result.get("error")),
+            }
+            tool_names = [str(step.get("tool")) for step in plan_result.get("plan", {}).get("steps", [])] if plan_result.get("ok") else []
             next_iso = compute_next_run(cron_expr, now_dt)
 
             conn = self.db.connect()
@@ -287,7 +383,9 @@ class PersistentTaskWorker:
                         {
                             "scheduleId": sched_id,
                             "name": name,
-                            "tool": tool_name,
+                            "tools": tool_names,
+                            "status": res.get("status", "completed" if res.get("ok") else "failed"),
+                            "error": redact_secrets(str(res.get("error", ""))) if res.get("error") else None,
                             "ok": bool(res.get("ok")),
                             "nextRunAt": next_iso,
                         },
@@ -343,6 +441,6 @@ class PersistentTaskWorker:
         while not self._stop_event.is_set():
             try:
                 self.run_once()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = redact_secrets(f"Worker tick failed: {exc}")
             self._stop_event.wait(self.poll_interval_s)

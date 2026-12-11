@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ayat.brain.companion import CompanionStateService
 from ayat.brain.llm_router import PythonLlmRouter
+from ayat.brain.task_planner import AyatTaskPlanner
 from ayat.config import AyatConfig, validate_spoken_language
 from ayat.db.database import AyatDatabase
 from ayat.memory.service import MemoryService
@@ -46,6 +47,11 @@ class AyatBrainOrchestrator:
         self.llm = llm_router or PythonLlmRouter()
         self.companion = companion or CompanionStateService(db)
         self.control_plane = control_plane
+        self.task_planner = AyatTaskPlanner(self.tools, self.llm, self.config)
+
+    def plan_task(self, title: str, objective: str) -> Dict[str, Any]:
+        """Create a validated, permission-scoped plan through AYAT's single local-first brain."""
+        return self.task_planner.plan(title=title, objective=objective)
 
     def ensure_session(self, session_id: str, title: str = "Primary AYAT Thread", language: str = "hinglish") -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -226,8 +232,8 @@ class AyatBrainOrchestrator:
         llm_res = self.llm.generate(
             system_prompt=system_prompt,
             messages=history,
-            preferred_provider=preferred_provider,
-            preferred_model=preferred_model,
+            preferred_provider=preferred_provider or self.config.default_llm_provider,
+            preferred_model=preferred_model or self.config.default_llm_model,
             intent=intent,
             timeout_s=timeout_s,
             on_chunk=on_chunk,
