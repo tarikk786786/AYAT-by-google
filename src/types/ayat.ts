@@ -267,7 +267,7 @@ export interface IntegrationConnector {
   id: string;
   name: string;
   protocol: string;
-  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected';
+  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected' | 'configured_unverified';
   scopes: string[];
   policyNotice: string;
   writeRequiresConfirmation: boolean;
