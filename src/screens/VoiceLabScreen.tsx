@@ -1,20 +1,8 @@
-import {
-  CheckCircle2,
-  Headphones,
-  Mic,
-  MicOff,
-  Play,
-  RefreshCw,
-  ShieldAlert,
-  Square,
-  Volume2,
-} from 'lucide-react';
+import { CheckCircle2, Mic, MicOff, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { BidiText } from '../components/BidiText.tsx';
 import { computeRms } from '../lib/audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
-  transitionVoiceState,
   validateVadSettings,
 } from '../lib/ayatClient.ts';
 import type { DynamicAppConfig } from '../lib/providerEngine.ts';
@@ -22,9 +10,7 @@ import type { SpokenLanguage, VadSettings, VoiceState } from '../types/ayat.ts';
 
 interface VoiceLabScreenProps {
   voiceState: VoiceState;
-  onSetVoiceState: (next: VoiceState) => void;
   onAudioLevelChange: (level: number) => void;
-  sampleDataEnabled: boolean;
   runtimeConfig?: DynamicAppConfig | null;
 }
 
@@ -37,32 +23,9 @@ interface SpeechAdapterInfo {
   wakeWordPhrase: string;
 }
 
-const TEST_PHRASES: { id: string; language: SpokenLanguage; label: string; text: string }[] = [
-  {
-    id: 'p1',
-    language: 'hinglish',
-    label: 'Hinglish · Natural Code-Switch',
-    text: 'AYAT, aaj ki meeting notes check karo aur pending tasks ka short summary banao.',
-  },
-  {
-    id: 'p2',
-    language: 'urdu',
-    label: 'Urdu Script · Piper ur_PK Test',
-    text: 'آیت، آج کے موسم اور میرے شیڈول کی مختصر رپورٹ بتائیں۔',
-  },
-  {
-    id: 'p3',
-    language: 'urdu',
-    label: 'Roman Urdu · Conversational Barge-In',
-    text: 'Ruko Ayat, pehle mera calendar check karo phir agla step batana.',
-  },
-];
-
 export function VoiceLabScreen({
   voiceState,
-  onSetVoiceState,
   onAudioLevelChange,
-  sampleDataEnabled,
   runtimeConfig,
 }: VoiceLabScreenProps) {
   const [vad, setVad] = useState<VadSettings>(() => ({
@@ -75,26 +38,17 @@ export function VoiceLabScreen({
   const [micLevel, setMicLevel] = useState(0);
   const [rmsDb, setRmsDb] = useState<number | null>(null);
   const [sampleRate, setSampleRate] = useState<number | null>(null);
-  const [vadHits, setVadHits] = useState(0);
+  const [thresholdCrossings, setThresholdCrossings] = useState(0);
   const [micError, setMicError] = useState<string | null>(null);
   const [validationStatus, setValidationStatus] = useState<string | null>(null);
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
-  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState<string>('');
-  const [selectedSpeakerId, setSelectedSpeakerId] = useState<string>('');
   const [adapters, setAdapters] = useState<SpeechAdapterInfo | null>(null);
-  const [ttsStatus, setTtsStatus] = useState<string | null>(null);
-  const [ttsRunning, setTtsRunning] = useState(false);
-  const [speakingPreview, setSpeakingPreview] = useState(false);
-  const [bargeLog, setBargeLog] = useState<string[]>([
-    'State machine ready · IDLE -> LISTENING -> THINKING -> SPEAKING -> INTERRUPTING -> LISTENING',
-  ]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
   const vadThresholdRef = useRef<number>(vad.threshold);
-  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     vadThresholdRef.current = vad.threshold;
@@ -117,7 +71,6 @@ export function VoiceLabScreen({
       const inputs = all.filter((d) => d.kind === 'audioinput');
       const outputs = all.filter((d) => d.kind === 'audiooutput');
       setAudioInputs(inputs);
-      setAudioOutputs(outputs);
     } catch {
       // Device enumeration may require permissions
     }
@@ -145,29 +98,9 @@ export function VoiceLabScreen({
     onAudioLevelChange(0);
   };
 
-  const cancelPlayback = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-      currentAudioRef.current.currentTime = 0;
-      currentAudioRef.current = null;
-    }
-    setSpeakingPreview(false);
-    if (voiceState === 'speaking') {
-      const next = transitionVoiceState(voiceState, 'interrupting');
-      if (next.ok) {
-        onSetVoiceState('interrupting');
-        setBargeLog((prev) => ['SPEAKING -> INTERRUPTING (playback cancelled)', ...prev].slice(0, 6));
-      }
-    }
-  };
-
   useEffect(
     () => () => {
       stopMic();
-      cancelPlayback();
     },
     [],
   );
@@ -178,7 +111,7 @@ export function VoiceLabScreen({
       return;
     }
     setMicError(null);
-    setVadHits(0);
+    setThresholdCrossings(0);
     try {
       const audioConstraint: MediaTrackConstraints | boolean = selectedMicId
         ? { deviceId: { exact: selectedMicId } }
@@ -209,7 +142,7 @@ export function VoiceLabScreen({
         if (normalized >= vadThresholdRef.current) {
           aboveCount += 1;
           if (aboveCount % 8 === 1) {
-            setVadHits((h) => h + 1);
+            setThresholdCrossings((h) => h + 1);
           }
         }
         rafRef.current = requestAnimationFrame(tick);
@@ -244,77 +177,6 @@ export function VoiceLabScreen({
       );
     } catch {
       setValidationStatus('Local client check passed; gateway unreachable.');
-    }
-  };
-
-  const stepBargeIn = (next: VoiceState) => {
-    if (next === 'interrupting') {
-      cancelPlayback();
-    }
-    const result = transitionVoiceState(voiceState, next);
-    if (result.ok) {
-      onSetVoiceState(result.state);
-      setBargeLog((prev) => [`${voiceState.toUpperCase()} -> ${next.toUpperCase()} (accepted)`, ...prev].slice(0, 6));
-    } else {
-      setBargeLog((prev) => [`Blocked invalid jump: ${result.reason}`, ...prev].slice(0, 6));
-    }
-  };
-
-  const playBrowserSpeechPreview = (phrase: { text: string; language: SpokenLanguage }) => {
-    cancelPlayback();
-    onSetVoiceState('speaking');
-    setBargeLog((prev) => [`Browser TTS preview started (${phrase.language})`, ...prev].slice(0, 6));
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const utter = new SpeechSynthesisUtterance(phrase.text);
-      utter.lang = phrase.language === 'urdu' ? 'ur-PK' : 'en-IN';
-      utter.onstart = () => setSpeakingPreview(true);
-      utter.onend = () => {
-        setSpeakingPreview(false);
-        onSetVoiceState('completed');
-      };
-      utter.onerror = () => {
-        setSpeakingPreview(false);
-        onSetVoiceState('idle');
-      };
-      window.speechSynthesis.speak(utter);
-    }
-  };
-
-  const testSarvamTts = async (text: string, language: SpokenLanguage) => {
-    setTtsRunning(true);
-    setTtsStatus(null);
-    try {
-      const res = await fetch('/api/speech/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language }),
-      });
-      const data = (await res.json()) as {
-        ok: boolean;
-        configured?: boolean;
-        audioBase64?: string;
-        mimeType?: string;
-        latencyMs?: number;
-        error?: string;
-      };
-      if (data.ok && data.audioBase64) {
-        const audio = new Audio(`data:${data.mimeType ?? 'audio/wav'};base64,${data.audioBase64}`);
-        currentAudioRef.current = audio;
-        onSetVoiceState('speaking');
-        setSpeakingPreview(true);
-        audio.onended = () => {
-          setSpeakingPreview(false);
-          onSetVoiceState('completed');
-        };
-        audio.play().catch(() => {});
-        setTtsStatus(`Sarvam Bulbul TTS synthesized audio in ${data.latencyMs}ms.`);
-      } else {
-        setTtsStatus(data.error ?? 'Sarvam TTS unavailable (SARVAM_API_KEY not configured).');
-      }
-    } catch {
-      setTtsStatus('Failed to reach /api/speech/tts.');
-    } finally {
-      setTtsRunning(false);
     }
   };
 
@@ -422,24 +284,6 @@ export function VoiceLabScreen({
               </select>
             </label>
 
-            <label className="space-y-1 block">
-              <span className="text-slate-400 flex items-center gap-1.5">
-                <Headphones className="h-3.5 w-3.5 text-violet-400" />
-                <span>Speaker / Output ({audioOutputs.length || 'default'})</span>
-              </span>
-              <select
-                value={selectedSpeakerId}
-                onChange={(e) => setSelectedSpeakerId(e.target.value)}
-                className="w-full rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-200"
-              >
-                <option value="">System Default Speaker</option>
-                {audioOutputs.map((d, i) => (
-                  <option key={d.deviceId || i} value={d.deviceId}>
-                    {d.label || `Speaker Output ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
 
           <div className="space-y-2">
@@ -452,11 +296,11 @@ export function VoiceLabScreen({
             <div className="grid grid-cols-3 gap-2 text-[11px] font-mono text-slate-400 tabular-nums">
               <span>RMS: {Math.round(micLevel * 100)}%</span>
               <span>Level: {rmsDb !== null ? `${rmsDb} dB` : '--'}</span>
-              <span>VAD Hits: {vadHits}</span>
+              <span>Threshold Crossings: {thresholdCrossings}</span>
             </div>
             {sampleRate && (
               <div className="text-[10px] font-mono text-slate-500">
-                Browser AudioContext: {sampleRate} Hz · Output ID: {selectedSpeakerId || 'default'}
+                Browser AudioContext input sample rate: {sampleRate} Hz
               </div>
             )}
           </div>
@@ -475,18 +319,7 @@ export function VoiceLabScreen({
               <span>{micActive ? 'Stop Mic' : 'Start Mic Meter'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={cancelPlayback}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer ${
-                speakingPreview || voiceState === 'speaking'
-                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
-                  : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.1]'
-              }`}
-            >
-              <Square className="h-3.5 w-3.5" />
-              <span>Stop / Barge-In</span>
-            </button>
+
           </div>
 
           {micError && (
@@ -495,39 +328,10 @@ export function VoiceLabScreen({
             </div>
           )}
 
-          {/* Barge-In State Machine Lab */}
-          <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200">
-                True Barge-In State Machine (UI Verification)
-              </span>
-              <span className="font-mono text-[11px] text-cyan-300 uppercase">{voiceState}</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(['idle', 'listening', 'thinking', 'speaking', 'interrupting', 'completed'] as VoiceState[]).map(
-                (st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => stepBargeIn(st)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase cursor-pointer ${
-                      voiceState === st
-                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/35'
-                        : 'bg-[#0E1117] text-slate-400 border border-white/[0.08] hover:text-slate-100'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ),
-              )}
-            </div>
-            <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 space-y-1 font-mono text-[11px] text-slate-400 max-h-28 overflow-y-auto">
-              {bargeLog.map((line, i) => (
-                <div key={i} className="truncate">
-                  {line}
-                </div>
-              ))}
-            </div>
+          <div className="pt-3 border-t border-white/[0.08] text-xs text-slate-400">
+            This page currently measures browser microphone input and validates configuration only.
+            It does not perform speech recognition, wake-word detection, assistant playback, or acoustic barge-in.
+            Those capabilities remain unavailable until the local AYAT voice runtime reports them ready.
           </div>
         </section>
 
@@ -535,7 +339,7 @@ export function VoiceLabScreen({
         <section className="lg:col-span-7 rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-100">
-              Silero VAD, Wake Word &amp; Hinglish/Urdu Pipeline
+              Voice Configuration Validator
             </h2>
             <button
               type="button"
@@ -669,69 +473,7 @@ export function VoiceLabScreen({
             </div>
           )}
 
-          {ttsStatus && (
-            <div className="rounded-lg bg-[#0E1117] border border-amber-400/25 px-3 py-2 text-xs font-mono text-amber-200">
-              {ttsStatus}
-            </div>
-          )}
-
-          {/* Hinglish & Urdu Test Phrase Deck */}
-          <div className="pt-2 border-t border-white/[0.08] space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                <Volume2 className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Hinglish &amp; Urdu Verification Phrases</span>
-              </span>
-              {sampleDataEnabled && (
-                <span className="text-[10px] font-mono text-amber-300">
-                  SAMPLE LATENCY TARGET: &lt;900ms LOCAL
-                </span>
-              )}
-            </div>
-            <div className="space-y-2">
-              {TEST_PHRASES.map((phrase) => (
-                <div
-                  key={phrase.id}
-                  className="rounded-lg bg-[#0E1117] border border-white/[0.06] px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-mono text-slate-400">{phrase.label}</div>
-                    <BidiText
-                      text={phrase.text}
-                      languageHint={phrase.language}
-                      as="div"
-                      className="text-xs text-slate-100 mt-0.5"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => playBrowserSpeechPreview(phrase)}
-                      className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer"
-                    >
-                      <Play className="h-3 w-3 text-cyan-400" />
-                      <span>Preview</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ttsRunning}
-                      onClick={() => testSarvamTts(phrase.text, phrase.language)}
-                      className="inline-flex items-center gap-1 rounded-md bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/25 px-2.5 py-1.5 text-[11px] cursor-pointer disabled:opacity-50"
-                    >
-                      <span>Sarvam TTS</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-500 pt-1">
-              <ShieldAlert className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-              <span>
-                Hindi-only, English-only, and Odia spoken modes are intentionally blocked by AYAT
-                voice contract tests.
-              </span>
-            </div>
-          </div>
+          
         </section>
       </div>
     </div>
