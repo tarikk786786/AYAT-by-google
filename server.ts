@@ -1186,10 +1186,10 @@ async function startServer() {
         wakeWordEnabled: cfg.wakeWordEnabled,
         wakeWordPhrase: cfg.wakeWordPhrase,
         sttAdapters: [
-          { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperInstalled === true, ready: sttReady, mode: 'Local CPU/GPU' },
+          { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperModelConfigured === true, ready: sttReady, mode: 'Local CPU/GPU' },
         ],
         ttsAdapters: [
-          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true, ready: tts.ready === true, modes: tts },
+          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true && (speech.piperVoiceModels as Record<string, unknown> | undefined) !== undefined, ready: tts.ready === true, mode: 'Local voice models', modes: tts },
         ],
       });
     } catch (err) {
@@ -2250,36 +2250,42 @@ async function startServer() {
     }
   });
 
-  app.post('/api/voice/transcribe', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    const { audioBase64, mimeType = 'audio/webm', language = 'hinglish' } = (req.body ?? {}) as {
-      audioBase64?: unknown;
-      mimeType?: unknown;
-      language?: unknown;
-    };
-    if (typeof audioBase64 !== 'string' || !audioBase64.trim() || audioBase64.length > 16_777_216) {
-      res.status(400).json({ ok: false, status: 'invalid_audio', error: 'Provide a base64 audio payload within the 12 MiB decoded audio limit.' });
-      return;
-    }
-    if (typeof mimeType !== 'string' || typeof language !== 'string') {
-      res.status(400).json({ ok: false, status: 'invalid_audio', error: 'mimeType and language must be strings.' });
-      return;
-    }
-    const langCheck = validateSpokenLanguage(language);
-    if (!langCheck.valid) {
-      res.status(400).json({ ok: false, status: 'unsupported_language', error: langCheck.error });
-      return;
-    }
-    try {
-      const out = await runPythonBridge(
-        'speech.transcribe',
-        { audioBase64, mimeType, language: langCheck.normalized },
-        90_000,
-      );
-      res.status(out.ok ? 200 : out.status === 'not_configured' ? 503 : 422).json(out);
-    } catch (err) {
-      res.status(502).json({ ok: false, status: 'runtime_error', error: redactSecrets(String(err)) });
-    }
-  });
+  app.post(
+    '/api/voice/transcribe',
+    requireOwnerAuthIfEnabled(pythonRuntime),
+    express.raw({ type: 'audio/*', limit: '12mb' }),
+    async (req, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length < 64 || req.body.length > 12 * 1024 * 1024) {
+        res.status(400).json({ ok: false, status: 'invalid_audio', error: 'Send a non-empty audio recording no larger than 12 MiB.' });
+        return;
+      }
+      const mimeType = typeof req.headers['content-type'] === 'string'
+        ? req.headers['content-type']
+        : 'application/octet-stream';
+      const language = typeof req.query.language === 'string'
+        ? req.query.language
+        : (typeof req.headers['x-ayat-language'] === 'string' ? req.headers['x-ayat-language'] : 'hinglish');
+      const langCheck = validateSpokenLanguage(language);
+      if (!langCheck.valid) {
+        res.status(400).json({ ok: false, status: 'unsupported_language', error: langCheck.error });
+        return;
+      }
+      try {
+        const out = await runPythonBridge(
+          'speech.transcribe',
+          {
+            audioBase64: req.body.toString('base64'),
+            mimeType,
+            language: langCheck.normalized,
+          },
+          90_000,
+        );
+        res.status(out.ok ? 200 : out.status === 'not_configured' ? 503 : 422).json(out);
+      } catch (err) {
+        res.status(502).json({ ok: false, status: 'runtime_error', error: redactSecrets(String(err)) });
+      }
+    },
+  );
 
   app.post('/api/voice/synthesize', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: unknown };
