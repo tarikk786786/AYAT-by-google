@@ -445,6 +445,7 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                 return {"ok": False, "id": apr_id, "error": "Approval state changed; refresh and retry."}
 
             linked_task_id = apr_row["task_id"] if "task_id" in apr_row.keys() else None
+            if decision == "approved":
                 target_str = str(apr_row["target"] or "").lower()
                 if linked_task_id:
                     waiting_rows = conn.execute(
@@ -457,13 +458,13 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     ).fetchall()
                     if target_str:
                         matched = [
-                            r for r in waiting_rows
-                            if target_str in f"{r['title']} {r['objective']}".lower()
+                            row for row in waiting_rows
+                            if target_str in f"{row['title']} {row['objective']}".lower()
                         ]
                         waiting_rows = matched or waiting_rows[:1]
 
-                for tr in waiting_rows:
-                    logs = json.loads(tr["logs_json"] or "[]")
+                for task_row in waiting_rows:
+                    logs = json.loads(task_row["logs_json"] or "[]")
                     logs.append(f"{now}: Approval '{apr_id}' granted; task re-queued.")
                     conn.execute(
                         """
@@ -472,20 +473,27 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                             lease_owner = NULL, lease_expires_at = NULL, last_error = NULL
                         WHERE id = ? AND state = 'waiting_permission'
                         """,
-                        (f"Checkpoint · Approved ({apr_id}), queued for worker", json.dumps(logs), now, tr["id"]),
+                        (
+                            f"Checkpoint · Approved ({apr_id}), queued for worker",
+                            json.dumps(logs, ensure_ascii=False),
+                            now,
+                            task_row["id"],
+                        ),
                     )
                     if conn.execute("SELECT changes()").fetchone()[0] == 1:
-                        unblocked_tasks.append(str(tr["id"]))
+                        unblocked_tasks.append(str(task_row["id"]))
             else:
-                rejected_task_id = str(linked_task_id or "") or None
+                rejected_task_id = str(linked_task_id or "").strip() or None
                 if rejected_task_id:
                     waiting = conn.execute(
-                        "SELECT id, logs_json, progress FROM tasks WHERE id = ? AND state = 'waiting_permission'",
+                        "SELECT id, logs_json FROM tasks WHERE id = ? AND state = 'waiting_permission'",
                         (rejected_task_id,),
                     ).fetchone()
                     if waiting:
                         logs = json.loads(waiting["logs_json"] or "[]")
-                        logs.append(f"{now}: Owner rejected approval '{apr_id}'; task will not be retried automatically.")
+                        logs.append(
+                            f"{now}: Owner rejected approval '{apr_id}'; task will not be retried automatically."
+                        )
                         conn.execute(
                             """
                             UPDATE tasks
