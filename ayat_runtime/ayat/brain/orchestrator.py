@@ -400,6 +400,12 @@ class AyatBrainOrchestrator:
                 "assignedAgent": row["assigned_agent"],
                 "logs": json.loads(row["logs_json"] or "[]"),
                 "updatedAt": row["updated_at"],
+                "attemptCount": int(row["attempt_count"] or 0),
+                "maxAttempts": int(row["max_attempts"] or 3),
+                "startedAt": row["started_at"],
+                "leaseOwner": row["lease_owner"],
+                "leaseExpiresAt": row["lease_expires_at"],
+                "lastError": row["last_error"],
             }
         finally:
             conn.close()
