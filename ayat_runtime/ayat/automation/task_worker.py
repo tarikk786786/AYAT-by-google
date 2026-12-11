@@ -83,6 +83,7 @@ class PersistentTaskWorker:
         self._processed_schedules = 0
         self._last_tick_at: Optional[str] = None
         self._active_task_id: Optional[str] = None
+        self._last_error: Optional[str] = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -129,6 +130,7 @@ class PersistentTaskWorker:
             "processed": self._processed_tasks + self._processed_schedules,
             "activeTaskId": self._active_task_id,
             "lastTickAt": self._last_tick_at,
+            "lastError": self._last_error,
             "pollIntervalSeconds": self.poll_interval_s,
             "emergencyLocked": self.control_plane.is_emergency_locked() if self.control_plane else False,
         }
@@ -139,6 +141,7 @@ class PersistentTaskWorker:
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
         self._last_tick_at = now_iso
+        self._last_error = None
 
         if self.control_plane and self.control_plane.is_emergency_locked():
             return 0
@@ -149,8 +152,8 @@ class PersistentTaskWorker:
         if self._on_maintenance and self._ticks % 30 == 1:
             try:
                 self._on_maintenance()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = redact_secrets(f"Background maintenance failed: {exc}")
         return total_processed
 
     def _process_next_task(self) -> int:
@@ -187,17 +190,39 @@ class PersistentTaskWorker:
             )
 
             lower = f"{title} {objective}".lower()
-            if "memory" in lower or "recall" in lower:
+            if any(term in lower for term in ("memory search", "search memory", "recall memory", "memory recall")):
                 tool_name = "memory.search"
-                tool_args = {"query": title.split()[0] if title.split() else "AYAT"}
-            elif "discover" in lower or "research" in lower:
+                tool_args = {"query": objective.strip() or title}
+            elif "discover" in lower or "research" in lower or "scout" in lower:
                 tool_name = "research.discover"
-                tool_args = {"topic": title}
-            else:
+                tool_args = {"topic": objective.strip() or title}
+            elif any(term in lower for term in ("health", "diagnostic", "system status")):
                 tool_name = "system.health"
                 tool_args = {}
+            else:
+                self._update_task(
+                    task_id,
+                    state="failed",
+                    progress=25,
+                    checkpoint="Task requires a verified action plan",
+                    log_entry=(
+                        "No supported verified task action matched this objective. "
+                        "The worker did not substitute a system-health check or claim completion."
+                    ),
+                )
+                return 1
 
-            res = self._execute_tool(tool_name, tool_args)
+            try:
+                res = self._execute_tool(tool_name, tool_args)
+            except Exception as exc:  # noqa: BLE001
+                self._update_task(
+                    task_id,
+                    state="failed",
+                    progress=50,
+                    checkpoint=f"Checkpoint 2/3 · Tool {tool_name} raised an error",
+                    log_entry=f"Tool '{tool_name}' raised an error: {redact_secrets(str(exc))}",
+                )
+                return 1
             if not res.get("ok"):
                 self._update_task(
                     task_id,
@@ -261,17 +286,35 @@ class PersistentTaskWorker:
             cron_expr = str(row["cron_expr"])
             lower = f"{name} {action}".lower()
 
-            if "memory" in lower:
-                tool_name = "memory.search"
-                tool_args: Dict[str, Any] = {"query": "AYAT"}
+            if any(term in lower for term in ("memory search", "search memory", "recall memory", "memory recall")):
+                tool_name: Optional[str] = "memory.search"
+                tool_args: Dict[str, Any] = {"query": action}
             elif "discover" in lower or "scout" in lower or "research" in lower:
                 tool_name = "research.discover"
                 tool_args = {"topic": action}
-            else:
+            elif any(term in lower for term in ("health", "diagnostic", "system status")):
                 tool_name = "system.health"
                 tool_args = {}
+            else:
+                tool_name = None
+                tool_args = {}
 
-            res = self._execute_tool(tool_name, tool_args)
+            if tool_name is None:
+                res: Dict[str, Any] = {
+                    "ok": False,
+                    "status": "unsupported_action",
+                    "error": "No supported verified schedule action matched this description.",
+                }
+            else:
+                try:
+                    res = self._execute_tool(tool_name, tool_args)
+                except Exception as exc:  # noqa: BLE001
+                    res = {
+                        "ok": False,
+                        "status": "execution_error",
+                        "error": redact_secrets(str(exc)),
+                    }
+
             next_iso = compute_next_run(cron_expr, now_dt)
 
             conn = self.db.connect()
@@ -288,6 +331,8 @@ class PersistentTaskWorker:
                             "scheduleId": sched_id,
                             "name": name,
                             "tool": tool_name,
+                            "status": res.get("status", "completed" if res.get("ok") else "failed"),
+                            "error": redact_secrets(str(res.get("error", ""))) if res.get("error") else None,
                             "ok": bool(res.get("ok")),
                             "nextRunAt": next_iso,
                         },
@@ -343,6 +388,6 @@ class PersistentTaskWorker:
         while not self._stop_event.is_set():
             try:
                 self.run_once()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = redact_secrets(f"Worker tick failed: {exc}")
             self._stop_event.wait(self.poll_interval_s)
