@@ -943,6 +943,15 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(persisted["leaseOwner"], self.rt.worker.worker_id)
         self.assertIsNotNone(persisted["leaseExpiresAt"])
 
+        # Emergency stop releases the lease and the old worker recognizes the pause.
+        paused_count = self.rt.worker.pause_all_active_tasks("Test emergency stop")
+        self.assertEqual(paused_count, 1)
+        paused = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(paused["state"], "paused")
+        self.assertIsNone(paused["leaseOwner"])
+        self.assertIsNone(paused["leaseExpiresAt"])
+        self.assertTrue(self.rt.worker._is_cancelled(str(task["id"])))
+
 
 if __name__ == "__main__":
     unittest.main()
