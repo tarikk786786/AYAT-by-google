@@ -415,20 +415,36 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         conn = rt.db.connect()
         unblocked_tasks: List[str] = []
         approval_token: str | None = None
+        rejected_task_id: str | None = None
         try:
             apr_row = conn.execute("SELECT * FROM approvals WHERE id = ?", (apr_id,)).fetchone()
-            cur = conn.execute(
-                "UPDATE approvals SET status = ?, decided_at = ? WHERE id = ?",
-                (decision, now, apr_id),
-            )
-            if cur.rowcount == 0 or not apr_row:
+            if not apr_row:
                 conn.commit()
                 return {"ok": False, "id": apr_id, "error": f'Approval "{apr_id}" not found.'}
+            if str(apr_row["status"]) != "pending":
+                conn.commit()
+                return {"ok": False, "id": apr_id, "error": "This approval has already been decided."}
 
+            approval_expiry: int | None = None
             if decision == "approved":
                 tok = rt.permissions.issue_approval_token(apr_id, ttl_seconds=300)
                 approval_token = tok.token
-                linked_task_id = apr_row["task_id"] if "task_id" in apr_row.keys() else None
+                approval_expiry = int(tok.expires_at)
+
+            cur = conn.execute(
+                """
+                UPDATE approvals
+                SET status = ?, decided_at = ?, approval_expires_at = ?,
+                    approval_token_consumed_at = NULL
+                WHERE id = ? AND status = 'pending'
+                """,
+                (decision, now, approval_expiry, apr_id),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return {"ok": False, "id": apr_id, "error": "Approval state changed; refresh and retry."}
+
+            linked_task_id = apr_row["task_id"] if "task_id" in apr_row.keys() else None
                 target_str = str(apr_row["target"] or "").lower()
                 if linked_task_id:
                     waiting_rows = conn.execute(
@@ -452,12 +468,40 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     conn.execute(
                         """
                         UPDATE tasks
-                        SET state = 'queued', checkpoint = ?, logs_json = ?, updated_at = ?
-                        WHERE id = ?
+                        SET state = 'queued', checkpoint = ?, logs_json = ?, updated_at = ?,
+                            lease_owner = NULL, lease_expires_at = NULL, last_error = NULL
+                        WHERE id = ? AND state = 'waiting_permission'
                         """,
                         (f"Checkpoint · Approved ({apr_id}), queued for worker", json.dumps(logs), now, tr["id"]),
                     )
-                    unblocked_tasks.append(str(tr["id"]))
+                    if conn.execute("SELECT changes()").fetchone()[0] == 1:
+                        unblocked_tasks.append(str(tr["id"]))
+            else:
+                rejected_task_id = str(linked_task_id or "") or None
+                if rejected_task_id:
+                    waiting = conn.execute(
+                        "SELECT id, logs_json, progress FROM tasks WHERE id = ? AND state = 'waiting_permission'",
+                        (rejected_task_id,),
+                    ).fetchone()
+                    if waiting:
+                        logs = json.loads(waiting["logs_json"] or "[]")
+                        logs.append(f"{now}: Owner rejected approval '{apr_id}'; task will not be retried automatically.")
+                        conn.execute(
+                            """
+                            UPDATE tasks
+                            SET state = 'failed',
+                                checkpoint = 'Failed · owner rejected required action approval',
+                                logs_json = ?, updated_at = ?, lease_owner = NULL,
+                                lease_expires_at = NULL, last_error = ?
+                            WHERE id = ? AND state = 'waiting_permission'
+                            """,
+                            (
+                                json.dumps(logs, ensure_ascii=False),
+                                now,
+                                f"Owner rejected approval {apr_id}.",
+                                rejected_task_id,
+                            ),
+                        )
 
             conn.commit()
             _write_audit(
