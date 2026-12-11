@@ -1,28 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
-import {
-  DEFAULT_PERMISSION_RULES,
-  DEFAULT_PROVIDER_CATALOG,
-  SAMPLE_APPROVALS,
-  SAMPLE_BACKUPS,
-  SAMPLE_CODING_AGENTS,
-  SAMPLE_CONVERSATION,
-  SAMPLE_DAILY_PROPOSALS,
-  SAMPLE_DEVICES,
-  SAMPLE_EVENTS,
-  SAMPLE_HARDWARE,
-  SAMPLE_INTEGRATIONS,
-  SAMPLE_MEMORIES,
-  SAMPLE_RESEARCH,
-  SAMPLE_TASKS,
-  SAMPLE_TOOLS,
-  SAMPLE_UPDATES,
-  SAMPLE_WINDOWS,
-} from './data/sampleStudioData.ts';
+import { DEFAULT_PERMISSION_RULES, DEFAULT_PROVIDER_CATALOG } from './data/defaultCatalogs.ts';
 import {
   clearConversationHistory,
   connectMcpServer,
@@ -34,6 +16,8 @@ import {
   disconnectMcpServer,
   executeRuntimeTool,
   fetchAuditEvents,
+  fetchApprovals,
+  decideApproval,
   fetchBackups,
   fetchConversationHistory,
   fetchGatewayHealth,
@@ -165,7 +149,6 @@ export default function App() {
   // Honest connection defaults (Gateway + Python SQLite live; Windows Mode A local host disconnected in cloud preview)
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [sampleDataEnabled, setSampleDataEnabled] = useState<boolean>(true);
   const [localUrl, setLocalUrl] = useState('http://127.0.0.1:8000');
   const [pairedUrl, setPairedUrl] = useState('');
   const [runtimeNotice, setRuntimeNotice] = useState('Checking AYAT Integration Gateway status...');
@@ -207,18 +190,13 @@ export default function App() {
     { name: string; description: string; riskTier: string; enabled: boolean }[]
   >([]);
   const [liveMcpServers, setLiveMcpServers] = useState<McpServerRecord[]>([]);
-  const [liveIntegrations, setLiveIntegrations] = useState<IntegrationConnector[]>(SAMPLE_INTEGRATIONS);
-
-  // Sample / UI Domain State
-  const [tools, setTools] = useState<ToolManifest[]>(SAMPLE_TOOLS);
-  const [devices, setDevices] = useState<PairedDevice[]>(SAMPLE_DEVICES);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>(SAMPLE_APPROVALS);
-  const [proposals, setProposals] = useState<DailyProposal[]>(SAMPLE_DAILY_PROPOSALS);
-  const [events, setEvents] = useState<CanonicalEventEnvelope[]>(SAMPLE_EVENTS);
+  const [liveIntegrations, setLiveIntegrations] = useState<IntegrationConnector[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [events, setEvents] = useState<CanonicalEventEnvelope[]>([]);
   const [activeApproval, setActiveApproval] = useState<ApprovalRequest | null>(null);
 
   const hydrateLiveSqliteState = useCallback(async () => {
-    const [memRes, taskRes, schedRes, backupRes, toolRes, mcpRes, auditRes, histRes, capRes, metRes, intRes] =
+    const [memRes, taskRes, schedRes, backupRes, toolRes, mcpRes, auditRes, histRes, capRes, metRes, intRes, approvalRes] =
       await Promise.allSettled([
         fetchMemories(),
         fetchTasks(),
@@ -231,6 +209,7 @@ export default function App() {
         fetchRuntimeCapabilities(),
         fetchSystemMetrics(),
         fetchLiveIntegrations(),
+        fetchApprovals(),
       ]);
 
     if (memRes.status === 'fulfilled' && memRes.value.ok) setLiveMemories(memRes.value.records ?? []);
@@ -239,13 +218,12 @@ export default function App() {
     if (backupRes.status === 'fulfilled' && backupRes.value.ok) setLiveBackups(backupRes.value.snapshots ?? []);
     if (toolRes.status === 'fulfilled' && toolRes.value.ok) setLiveRuntimeTools(toolRes.value.tools ?? []);
     if (mcpRes.status === 'fulfilled' && mcpRes.value.ok) setLiveMcpServers(mcpRes.value.servers ?? []);
-    if (auditRes.status === 'fulfilled' && auditRes.value.ok) {
-      setEvents((prev) => mergeCanonicalEvents(prev, auditRes.value.events ?? []));
-    }
+    if (auditRes.status === 'fulfilled' && auditRes.value.ok) setEvents(auditRes.value.events ?? []);
     if (histRes.status === 'fulfilled' && histRes.value.ok) setLiveMessages(histRes.value.messages ?? []);
     if (capRes.status === 'fulfilled' && capRes.value.ok) setCapabilities(capRes.value.capabilities ?? []);
     if (metRes.status === 'fulfilled' && metRes.value.ok) setSystemMetrics(metRes.value);
     if (intRes.status === 'fulfilled' && intRes.value.ok) setLiveIntegrations(intRes.value.connectors ?? []);
+    if (approvalRes.status === 'fulfilled' && approvalRes.value.ok) setApprovals(approvalRes.value.approvals ?? []);
   }, [setCapabilities, setSystemMetrics]);
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
@@ -390,19 +368,14 @@ export default function App() {
     }
   }, [voiceState]);
 
-  const pushAuditEvent = (type: string, payload: Record<string, unknown>) => {
-    const env: CanonicalEventEnvelope = {
-      eventId: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: new Date().toISOString(),
-      sessionId: 'studio-ui',
-      taskId: null,
-      source: 'studio_ui',
-      type,
-      schemaVersion: '1.0',
-      correlationId: `corr-${Date.now()}`,
-      payload,
-    };
-    setEvents((prev) => mergeCanonicalEvents(prev, [env]));
+  const refreshAuditEvents = async () => {
+    const audit = await fetchAuditEvents(150);
+    if (audit.ok) setEvents(audit.events ?? []);
+  };
+
+  // UI actions only refresh the persisted audit log; they never fabricate records.
+  const refreshAuditAfterAction = (_type: string, _payload: Record<string, unknown>) => {
+    void refreshAuditEvents();
   };
 
   const handleTestProvider = async (providerId: string, force = false) => {
@@ -422,7 +395,7 @@ export default function App() {
             : p,
         ),
       );
-      pushAuditEvent('provider.tested', {
+      refreshAuditAfterAction('provider.tested', {
         providerId,
         ok: result.ok,
         health: result.health,
@@ -439,7 +412,7 @@ export default function App() {
       const res = await verifyAllServerProviders();
       setProviders(res.providers);
       setLastSyncAt(res.verifiedAt);
-      pushAuditEvent('providers.verify_all', {
+      refreshAuditAfterAction('providers.verify_all', {
         checked: res.results.length,
         healthy: res.results.filter((r) => r.ok).length,
       });
@@ -452,7 +425,7 @@ export default function App() {
     await resetProviderCircuit(providerId);
     const refreshed = await fetchServerProviders();
     setProviders(refreshed.providers);
-    pushAuditEvent('provider.circuit_reset', { providerId });
+    refreshAuditAfterAction('provider.circuit_reset', { providerId });
   };
 
   const handleCycleUiDirection = () => {
@@ -555,13 +528,13 @@ export default function App() {
   const handleClearSession = async () => {
     await clearConversationHistory('primary');
     setLiveMessages([]);
-    pushAuditEvent('conversation.cleared', { sessionId: 'primary' });
+    refreshAuditAfterAction('conversation.cleared', { sessionId: 'primary' });
   };
 
   const handleTriggerBargeIn = async () => {
     try {
       const out = await triggerVoiceBargeIn('command_center_barge_in');
-      pushAuditEvent('voice.barge_in_verified', {
+      refreshAuditAfterAction('voice.barge_in_verified', {
         flushedChunks: out.result?.flushedChunks ?? 0,
         ttsCancelled: out.result?.ttsCancelled ?? false,
       });
@@ -570,29 +543,33 @@ export default function App() {
 
   const handleApproveAction = async (id: string) => {
     const target = approvals.find((a) => a.id === id) ?? activeApproval;
-    setApprovals((prev) => {
-      const exists = prev.some((a) => a.id === id);
-      const updated = prev.map((a) => (a.id === id ? { ...a, status: 'approved' as const } : a));
-      return exists ? updated : target ? [{ ...target, status: 'approved' }, ...updated] : updated;
-    });
-    if (target?.actionType === 'delete_data') {
-      if (!target.isSample) {
-        await deleteMemoryRecord(target.target);
-        setLiveMemories((prev) => prev.filter((m) => m.id !== target.target));
+    const persistedApproval = approvals.some((a) => a.id === id);
+    if (persistedApproval) {
+      const result = await decideApproval(id, 'approved');
+      if (!result.ok) {
+        setRuntimeNotice(result.error || 'Approval decision could not be saved by AYAT runtime.');
+        return;
       }
+      const refreshed = await fetchApprovals();
+      if (refreshed.ok) setApprovals(refreshed.approvals ?? []);
     }
-    if (target?.actionType === 'revoke_device') {
-      setDevices((prev) => prev.filter((d) => d.id !== target.target));
+    if (!persistedApproval && target?.actionType === 'delete_data') {
+      const deletion = await deleteMemoryRecord(target.target);
+      if (!deletion.ok) {
+        setRuntimeNotice(deletion.error || 'Memory deletion failed.');
+        return;
+      }
+      setLiveMemories((prev) => prev.filter((m) => m.id !== target.target));
     }
-    if (target?.actionType === 'emergency_lock') {
-      setVoiceState('offline');
+    if (!persistedApproval && target?.actionType === 'emergency_lock') {
+      await triggerVoiceBargeIn('owner_emergency_lock');
       for (const t of liveTasks.filter((tk) => tk.state === 'running')) {
         await transitionTaskRecord(t.id, 'pause');
       }
       const refreshed = await fetchTasks();
       if (refreshed.ok) setLiveTasks(refreshed.tasks);
     }
-    pushAuditEvent('approval.approved', {
+    refreshAuditAfterAction('approval.approved', {
       approvalId: id,
       actionType: target?.actionType ?? 'unknown',
       executedOnHost: !target?.isSample,
@@ -600,9 +577,17 @@ export default function App() {
     setActiveApproval(null);
   };
 
-  const handleRejectAction = (id: string) => {
-    setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'rejected' } : a)));
-    pushAuditEvent('approval.rejected', { approvalId: id });
+  const handleRejectAction = async (id: string) => {
+    if (approvals.some((a) => a.id === id)) {
+      const result = await decideApproval(id, 'rejected');
+      if (!result.ok) {
+        setRuntimeNotice(result.error || 'Approval decision could not be saved by AYAT runtime.');
+        return;
+      }
+      const refreshed = await fetchApprovals();
+      if (refreshed.ok) setApprovals(refreshed.approvals ?? []);
+    }
+    void refreshAuditEvents();
     setActiveApproval(null);
   };
 
@@ -618,36 +603,22 @@ export default function App() {
       requestedBy: 'Owner Safety Trigger',
       requestedAt: new Date().toISOString(),
       status: 'pending',
-      isSample: false,
     });
   };
 
-  // Visibility Merge: Live SQLite records ALWAYS render; SAMPLE records append only when toggle is ON
-  const visibleMessages = useMemo(
-    () => (sampleDataEnabled ? [...SAMPLE_CONVERSATION, ...liveMessages] : liveMessages),
-    [liveMessages, sampleDataEnabled],
-  );
-  const visibleMemories = useMemo(
-    () => (sampleDataEnabled ? [...liveMemories, ...SAMPLE_MEMORIES] : liveMemories),
-    [liveMemories, sampleDataEnabled],
-  );
-  const visibleTasks = useMemo(
-    () => (sampleDataEnabled ? [...liveTasks, ...SAMPLE_TASKS] : liveTasks),
-    [liveTasks, sampleDataEnabled],
-  );
-  const visibleBackups = useMemo(
-    () => (sampleDataEnabled ? [...liveBackups, ...SAMPLE_BACKUPS] : liveBackups),
-    [liveBackups, sampleDataEnabled],
-  );
-  const visibleTools = sampleDataEnabled ? tools : [];
-  const visibleResearch = sampleDataEnabled ? SAMPLE_RESEARCH : [];
-  const visibleWindows = sampleDataEnabled ? SAMPLE_WINDOWS : [];
-  const visibleHardware = sampleDataEnabled ? SAMPLE_HARDWARE : null;
-  const visibleDevices = sampleDataEnabled ? devices : [];
-  const visibleApprovals = sampleDataEnabled ? approvals : approvals.filter((a) => !a.isSample);
-  const visibleUpdates = sampleDataEnabled ? SAMPLE_UPDATES : [];
-  const visibleProposals = sampleDataEnabled ? proposals : [];
-  const visibleAgents = sampleDataEnabled ? SAMPLE_CODING_AGENTS : [];
+  // Render only records returned by AYAT's real runtime APIs.
+  const visibleMessages = liveMessages;
+  const visibleMemories = liveMemories;
+  const visibleTasks = liveTasks;
+  const visibleBackups = liveBackups;
+  const visibleResearch = [];
+  const visibleWindows = [];
+  const visibleHardware = null;
+  const visibleDevices: PairedDevice[] = [];
+  const visibleApprovals = approvals;
+  const visibleUpdates = [];
+  const visibleProposals: DailyProposal[] = [];
+  const visibleAgents = [];
 
   const pendingApprovalCount = visibleApprovals.filter((a) => a.status === 'pending').length;
 
@@ -676,8 +647,6 @@ export default function App() {
           realtimeTransport={realtimeTransport}
           uiDirection={appearance.uiDirection}
           onCycleUiDirection={handleCycleUiDirection}
-          sampleDataEnabled={sampleDataEnabled}
-          onToggleSampleData={() => setSampleDataEnabled((v) => !v)}
           onOpenConnectionModal={() => setConnectionModalOpen(true)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
@@ -702,7 +671,6 @@ export default function App() {
               }
               connectionMode={connectionMode}
               connectionStatus={connectionStatus}
-              sampleDataEnabled={sampleDataEnabled}
               providers={providers}
               tasks={visibleTasks}
               messages={visibleMessages}
@@ -723,7 +691,6 @@ export default function App() {
               messages={visibleMessages}
               connectionStatus={connectionStatus}
               voiceState={voiceState}
-              sampleDataEnabled={sampleDataEnabled}
               isStreaming={isStreamingChat}
               onSendMessage={(content, lang) => void handleSendMessage(content, lang)}
               onClearSession={() => void handleClearSession()}
@@ -735,7 +702,6 @@ export default function App() {
               voiceState={voiceState}
               onSetVoiceState={setVoiceState}
               onAudioLevelChange={setAudioLevel}
-              sampleDataEnabled={sampleDataEnabled}
               runtimeConfig={runtimeConfig}
             />
           )}
@@ -761,15 +727,8 @@ export default function App() {
 
           {activeScreen === 'tools-mcp' && (
             <ToolsMcpScreen
-              tools={visibleTools}
               runtimeTools={liveRuntimeTools}
               mcpServers={liveMcpServers}
-              sampleDataEnabled={sampleDataEnabled}
-              onToggleTool={(id) =>
-                setTools((prev) =>
-                  prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t)),
-                )
-              }
               onExecuteRuntimeTool={async (name, args) => {
                 const res = await executeRuntimeTool(name, args);
                 const aud = await fetchAuditEvents(60);
@@ -891,37 +850,11 @@ export default function App() {
           {activeScreen === 'media-display' && <MediaDisplayScreen hardware={visibleHardware} />}
 
           {activeScreen === 'integrations' && (
-            <IntegrationsScreen
-              connectors={liveIntegrations}
-              onRequestApproval={(req) => setActiveApproval(req)}
-            />
+            <IntegrationsScreen connectors={liveIntegrations} />
           )}
 
           {activeScreen === 'phone-devices' && (
-            <PhoneDevicesScreen
-              devices={visibleDevices}
-              onToggleRemoteMic={(id) =>
-                setDevices((prev) =>
-                  prev.map((d) =>
-                    d.id === id ? { ...d, remoteMicGranted: !d.remoteMicGranted } : d,
-                  ),
-                )
-              }
-              onRequestRevoke={(dev) =>
-                setActiveApproval({
-                  id: `apr-revoke-${dev.id}-${Date.now()}`,
-                  actionType: 'revoke_device',
-                  title: `Revoke Paired Device: ${dev.name}`,
-                  description: `Immediately invalidate short-lived relay tokens and push permissions for ${dev.name}.`,
-                  target: dev.id,
-                  riskTier: 'admin',
-                  requestedBy: 'Phone & Devices Center',
-                  requestedAt: new Date().toISOString(),
-                  status: 'pending',
-                  isSample: dev.isSample,
-                })
-              }
-            />
+            <PhoneDevicesScreen devices={visibleDevices} />
           )}
 
           {activeScreen === 'memory-center' && (
@@ -1001,15 +934,7 @@ export default function App() {
           )}
 
           {activeScreen === 'daily-intelligence' && (
-            <DailyIntelligenceScreen
-              proposals={visibleProposals}
-              onDecideProposal={(id, decision) => {
-                setProposals((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, decision } : p)),
-                );
-                pushAuditEvent('daily_intel.decision', { proposalId: id, decision });
-              }}
-            />
+            <DailyIntelligenceScreen proposals={visibleProposals} onDecideProposal={() => undefined} />
           )}
 
           {activeScreen === 'developer-workforce' && (
@@ -1042,15 +967,13 @@ export default function App() {
         connectionStatus={connectionStatus}
         localUrl={localUrl}
         pairedUrl={pairedUrl}
-        sampleDataEnabled={sampleDataEnabled}
         runtimeNotice={runtimeNotice}
         onUpdateConnection={(upd) => {
           setConnectionMode(upd.mode);
           setConnectionStatus(upd.status);
           if (upd.localUrl !== undefined) setLocalUrl(upd.localUrl);
           if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
-          if (upd.sampleDataEnabled !== undefined) setSampleDataEnabled(upd.sampleDataEnabled);
-          pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
+          refreshAuditAfterAction('connection.updated', { mode: upd.mode, status: upd.status });
         }}
       />
     </div>
