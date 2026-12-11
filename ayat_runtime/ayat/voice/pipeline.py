@@ -213,6 +213,52 @@ class TrueBargeInController:
             self.vad.barge_in_enabled = bool(payload["bargeInEnabled"])
         return self.diagnostics()
 
+    def interrupt_active_output(self) -> Dict[str, object]:
+        """Cancel only registered runtime work; never fabricate audio or microphone frames."""
+        t0 = time.perf_counter()
+        state_before = self.state
+        has_tts = self.active_tts_id is not None or state_before == "speaking"
+        has_brain = bool(self._active_brain_executions)
+
+        if not has_tts and not has_brain:
+            return {
+                "interrupted": False,
+                "flushedChunks": 0,
+                "cancelledTtsId": None,
+                "cancelledBrainExecutions": [],
+                "ttsCancelled": False,
+                "state": self.state,
+                "status": "no_active_runtime_output",
+                "latencyMs": round((time.perf_counter() - t0) * 1000.0, 3),
+                "simulated": False,
+            }
+
+        if state_before == "speaking":
+            self.transition("interrupting")
+        self._cancel_event.set()
+        flushed = len(self._tts_audio_queue)
+        self._tts_audio_queue.clear()
+        cancelled_id = self.active_tts_id
+        self.active_tts_id = None
+        cancelled_execs = sorted(self._active_brain_executions)
+        self._cancelled_brain_executions.update(cancelled_execs)
+        self._active_brain_executions.clear()
+
+        if self.state in ("interrupting", "thinking"):
+            self.transition("listening")
+
+        return {
+            "interrupted": True,
+            "flushedChunks": flushed,
+            "cancelledTtsId": cancelled_id,
+            "cancelledBrainExecutions": cancelled_execs,
+            "ttsCancelled": bool(has_tts),
+            "state": self.state,
+            "status": "runtime_output_cancelled",
+            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 3),
+            "simulated": False,
+        }
+
     def is_tts_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
