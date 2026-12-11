@@ -12,7 +12,6 @@ interface AgentVoiceDockProps {
   frequencyData?: Uint8Array | null;
   onToggleMic?: () => void;
   onTriggerBargeIn: () => void;
-  onSetVoiceState: (next: VoiceState) => void;
 }
 
 const VOICE_TRACK_STATES: VoiceState[] = [
@@ -32,7 +31,6 @@ export function AgentVoiceDock({
   frequencyData = null,
   onToggleMic,
   onTriggerBargeIn,
-  onSetVoiceState,
 }: AgentVoiceDockProps) {
   const v = voiceStatus?.voice;
   const hwStatus = v?.audioHardware?.status ?? 'probing';
@@ -63,25 +61,21 @@ export function AgentVoiceDock({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1" aria-label="Live voice state">
           {VOICE_TRACK_STATES.map((st) => {
             const active = voiceState === st;
             return (
-              <button
+              <span
                 key={st}
-                type="button"
-                onClick={() => {
-                  onSetVoiceState(st);
-                  if (st === 'interrupting') onTriggerBargeIn();
-                }}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase transition-colors cursor-pointer whitespace-nowrap ${
+                aria-current={active ? 'step' : undefined}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase whitespace-nowrap ${
                   active
                     ? 'bg-[#103B36]/70 text-[#F7F2E7] border border-[#C5A46D]/60'
-                    : 'bg-[#141A1D] text-slate-400 border border-white/[0.06] hover:text-slate-200'
+                    : 'bg-[#141A1D] text-slate-500 border border-white/[0.06]'
                 }`}
               >
                 {st === 'interrupting' ? 'Barge-In' : st}
-              </button>
+              </span>
             );
           })}
         </div>
