@@ -1337,6 +1337,12 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             model_path = Path(temp) / "local-model"
             model_path.mkdir()
             (model_path / "model.bin").write_bytes(b"fake-model")
+            (model_path / "config.json").write_text(
+                json.dumps({"lang_ids": {}, "suppress_ids": [], "suppress_ids_begin": []}),
+                encoding="utf-8",
+            )
+            (model_path / "tokenizer.json").write_text(json.dumps({"version": "1.0"}), encoding="utf-8")
+            (model_path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
             observed: Dict[str, Any] = {}
 
             class FakeWhisperModel:
@@ -1371,6 +1377,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             self.assertEqual(result["recognitionLanguage"], "hi")
             self.assertTrue(observed["kwargs"]["local_files_only"])
             self.assertEqual(observed["kwargs"]["device"], "cpu")
+            self.assertTrue(observed["kwargs"]["local_files_only"])
+            self.assertTrue(observed["transcribe_kwargs"]["vad_filter"])
             self.assertFalse(Path(observed["audio_path"]).exists())
 
     def test_29_local_piper_synthesis_uses_existing_voice_and_returns_valid_wav(self) -> None:
