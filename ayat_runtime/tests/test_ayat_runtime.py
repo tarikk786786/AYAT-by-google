@@ -1294,5 +1294,132 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_27_local_speech_io_never_downloads_and_reports_missing_local_models(self) -> None:
+        from dataclasses import replace
+        from ayat.voice.speech_io import SpeechIOService
+
+        service = SpeechIOService(replace(self.cfg, whisper_model_path=None, piper_executable="ayat-piper-not-installed"))
+        status = service.status()
+        self.assertFalse(status["sttReady"])
+        self.assertFalse(status["whisperModelConfigured"])
+        self.assertFalse(status["piperExecutableAvailable"])
+        self.assertFalse(status["tts"]["ready"])
+        self.assertTrue(status["noAutomaticDownloads"])
+
+        missing = service.transcribe_base64(
+            audio_base64="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=",
+            mime_type="audio/wav",
+            spoken_language="hinglish",
+        )
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["status"], "not_configured")
+
+        invalid = service.transcribe_base64(
+            audio_base64="not base64!!",
+            mime_type="audio/wav",
+            spoken_language="hinglish",
+        )
+        self.assertFalse(invalid["ok"])
+        self.assertEqual(invalid["status"], "not_configured")
+
+    def test_28_local_faster_whisper_uses_only_configured_model_path_and_cleans_audio(self) -> None:
+        import base64
+        import sys
+        import tempfile
+        import types
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-whisper-test-") as temp:
+            model_path = Path(temp) / "local-model"
+            model_path.mkdir()
+            (model_path / "model.bin").write_bytes(b"fake-model")
+            observed: Dict[str, Any] = {}
+
+            class FakeWhisperModel:
+                def __init__(self, path: str, **kwargs: Any) -> None:
+                    observed["path"] = path
+                    observed["kwargs"] = kwargs
+
+                def transcribe(self, audio_path: str, **kwargs: Any) -> Any:
+                    observed["audio_path"] = audio_path
+                    observed["transcribe_kwargs"] = kwargs
+                    self.assert_not_available = not Path(audio_path).is_file()
+                    return iter([SimpleNamespace(text=" Hello AYAT "), SimpleNamespace(text=" kaise ho? ")]), SimpleNamespace(
+                        language="hi",
+                        language_probability=0.97,
+                    )
+
+            fake_module = types.ModuleType("faster_whisper")
+            fake_module.WhisperModel = FakeWhisperModel  # type: ignore[attr-defined]
+            config = replace(self.cfg, whisper_model_path=model_path)
+            service = SpeechIOService(config)
+            audio = base64.b64encode(b"R" * 512).decode("ascii")
+
+            with patch.dict(sys.modules, {"faster_whisper": fake_module}):
+                result = service.transcribe_base64(
+                    audio_base64=audio,
+                    mime_type="audio/wav;codecs=pcm",
+                    spoken_language="hinglish",
+                )
+
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["transcript"], "Hello AYAT kaise ho?")
+            self.assertEqual(result["recognitionLanguage"], "hi")
+            self.assertTrue(observed["kwargs"]["local_files_only"])
+            self.assertEqual(observed["kwargs"]["device"], "cpu")
+            self.assertFalse(Path(observed["audio_path"]).exists())
+
+    def test_29_local_piper_synthesis_uses_existing_voice_and_returns_valid_wav(self) -> None:
+        import base64
+        import os
+        import tempfile
+        from dataclasses import replace
+        from unittest.mock import patch
+        import wave
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-piper-test-") as temp:
+            root = Path(temp)
+            model = root / "test-voice.onnx"
+            model.write_bytes(b"fake-voice")
+            Path(str(model) + ".json").write_text("{}", encoding="utf-8")
+            executable = root / "piper-test"
+            executable.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, wave\n"
+                "from pathlib import Path\n"
+                "args = sys.argv\n"
+                "out = Path(args[args.index('--output_file') + 1])\n"
+                "with wave.open(str(out), 'wb') as wav:\n"
+                "    wav.setnchannels(1)\n"
+                "    wav.setsampwidth(2)\n"
+                "    wav.setframerate(22050)\n"
+                "    wav.writeframes(b'\\x00\\x00' * 2205)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            config = replace(
+                self.cfg,
+                piper_executable=str(executable),
+                piper_hinglish_model_path=model,
+            )
+            service = SpeechIOService(config)
+            result = service.synthesize_base64(text="AYAT, aaj ka plan batao.", spoken_language="hinglish")
+            self.assertTrue(result["ok"], result)
+            decoded = base64.b64decode(result["audioBase64"])
+            self.assertEqual(decoded[:4], b"RIFF")
+            self.assertEqual(decoded[8:12], b"WAVE")
+            self.assertEqual(result["provider"], "piper_local")
+            self.assertEqual(result["mimeType"], "audio/wav")
+
+            invalid = service.synthesize_base64(text="hello", spoken_language="english")
+            self.assertFalse(invalid["ok"])
+            self.assertEqual(invalid["status"], "unsupported_language")
+
 if __name__ == "__main__":
     unittest.main()
