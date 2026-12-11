@@ -210,6 +210,12 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     "logs": json.loads(r["logs_json"] or "[]"),
                     "artifacts": [],
                     "updatedAt": r["updated_at"],
+                    "attemptCount": int(r["attempt_count"] or 0),
+                    "maxAttempts": int(r["max_attempts"] or 3),
+                    "startedAt": r["started_at"],
+                    "leaseOwner": r["lease_owner"],
+                    "leaseExpiresAt": r["lease_expires_at"],
+                    "lastError": r["last_error"],
                 }
                 for r in rows
             ]
