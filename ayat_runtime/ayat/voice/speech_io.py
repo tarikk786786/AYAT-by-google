@@ -193,6 +193,11 @@ class SpeechIOService:
         if not ok:
             return {"ok": False, "status": "unsupported_language", "error": language_error}
 
+        try:
+            audio, extension = self._decode_audio_base64(audio_base64, mime_type)
+        except ValueError as exc:
+            return {"ok": False, "status": "invalid_audio", "error": str(exc)}
+
         if not self._module_available("faster_whisper"):
             return {
                 "ok": False,
@@ -205,11 +210,6 @@ class SpeechIOService:
                 "status": "not_configured",
                 "error": "Configure AYAT_WHISPER_MODEL_PATH to an existing local faster-whisper model directory containing model.bin.",
             }
-
-        try:
-            audio, extension = self._decode_audio_base64(audio_base64, mime_type)
-        except ValueError as exc:
-            return {"ok": False, "status": "invalid_audio", "error": str(exc)}
 
         temp_dir: Optional[tempfile.TemporaryDirectory[str]] = None
         try:
