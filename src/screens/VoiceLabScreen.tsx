@@ -48,7 +48,6 @@ interface VoiceLabScreenProps {
   appearance: AppearanceConfig;
   voiceStatus: VoiceStatusPayload | null;
   runtimeConfig?: DynamicAppConfig | null;
-  onTriggerBargeIn: () => Promise<void>;
   onRefreshVoiceStatus: () => Promise<void>;
 }
 
@@ -96,7 +95,6 @@ export function VoiceLabScreen({
   appearance,
   voiceStatus,
   runtimeConfig,
-  onTriggerBargeIn,
   onRefreshVoiceStatus,
 }: VoiceLabScreenProps) {
   const [vad, setVad] = useState<VadSettings>(() => ({
@@ -494,7 +492,6 @@ export function VoiceLabScreen({
       currentAudioRef.current = null;
     }
     setSpeakingPreview(false);
-    void onTriggerBargeIn();
     if (voiceState === 'speaking') {
       onSetVoiceState('interrupting');
       onSetVoiceState('listening');
