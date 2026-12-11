@@ -26,7 +26,8 @@ import { computeRms } from '../lib/audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
   streamChatMessage,
-  synthesizeSarvamTts,
+  synthesizeLocalSpeech,
+  transcribeLocalSpeech,
   transitionVoiceState,
   updateVoiceConfig,
   validateGatewayConfig,
@@ -60,42 +61,6 @@ interface SpeechAdapterInfo {
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
 }
-
-interface BrowserSpeechRecognitionAlternativeLike {
-  transcript?: string;
-}
-
-interface BrowserSpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  0?: BrowserSpeechRecognitionAlternativeLike;
-}
-
-interface BrowserSpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<BrowserSpeechRecognitionResultLike>;
-}
-
-interface BrowserSpeechRecognitionErrorLike {
-  error: string;
-  message?: string;
-}
-
-interface BrowserSpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onstart: (() => void) | null;
-  onresult: ((event: BrowserSpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: BrowserSpeechRecognitionErrorLike) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionLike;
 
 const TEST_PHRASES: { id: string; language: SpokenLanguage; label: string; text: string }[] = [
   {
@@ -156,23 +121,30 @@ export function VoiceLabScreen({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [lastAssistantReply, setLastAssistantReply] = useState('');
   const [bargeLog, setBargeLog] = useState<string[]>([
-    'Voice engine ready · Browser mic → speech recognition → AYAT brain → speech output',
+    'Voice engine ready · Local microphone recording → local Whisper → AYAT brain → local Piper',
   ]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recorderMimeTypeRef = useRef('audio/webm');
+  const preRollChunksRef = useRef<Blob[]>([]);
+  const utteranceChunksRef = useRef<Blob[]>([]);
   const rafRef = useRef<number>(0);
   const vadThresholdRef = useRef<number>(vad.threshold);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
-  const recognitionRef = useRef<BrowserSpeechRecognitionLike | null>(null);
   const micActiveRef = useRef(false);
   const processingVoiceRef = useRef(false);
+  const transcribingVoiceRef = useRef(false);
   const speakingRef = useRef(false);
+  const speechActiveRef = useRef(false);
+  const speechAboveMsRef = useRef(0);
+  const lastSpeechAtRef = useRef(0);
+  const utteranceStartedAtRef = useRef(0);
+  const previousFrameAtRef = useRef(0);
   const spokenLanguageRef = useRef<SpokenLanguage>(vad.spokenLanguage);
   const voiceRequestAbortRef = useRef<AbortController | null>(null);
-  const recognitionRestartTimerRef = useRef<number | null>(null);
-  const utteranceTimerRef = useRef<number | null>(null);
-  const finalTranscriptRef = useRef('');
+  const transcriptionAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     vadThresholdRef.current = vad.threshold;
@@ -180,9 +152,6 @@ export function VoiceLabScreen({
 
   useEffect(() => {
     spokenLanguageRef.current = vad.spokenLanguage;
-    if (recognitionRef.current) {
-      recognitionRef.current.lang = vad.spokenLanguage === 'urdu' ? 'ur-PK' : 'hi-IN';
-    }
   }, [vad.spokenLanguage]);
 
   useEffect(() => {
