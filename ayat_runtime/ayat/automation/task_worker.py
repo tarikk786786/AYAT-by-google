@@ -15,7 +15,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ayat.db.database import AyatDatabase
 from ayat.security.permissions import redact_secrets
