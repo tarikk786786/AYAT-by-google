@@ -55,7 +55,12 @@ export type ScreenId =
   | 'developer-workforce'
   | 'phase-tracker';
 
-export interface CanonicalEventEnvelope<T = Record<string, unknown>> {
+interface SampleMetadata {
+  /** True only for seeded preview/demo fixtures, never for live runtime records. */
+  isSample?: boolean;
+}
+
+export interface CanonicalEventEnvelope<T = Record<string, unknown>> extends SampleMetadata {
   eventId: string;
   timestamp: string;
   sessionId: string;
@@ -161,7 +166,7 @@ export interface VadSettings {
   sttProvider: 'faster_whisper' | 'groq_whisper' | 'sarvam_saarika';
 }
 
-export interface ChatMessage {
+export interface ChatMessage extends SampleMetadata {
   id: string;
   sessionId: string;
   role: 'user' | 'assistant' | 'system';
@@ -173,7 +178,7 @@ export interface ChatMessage {
   memoryRefs?: string[];
 }
 
-export interface ToolManifest {
+export interface ToolManifest extends SampleMetadata {
   id: string;
   name: string;
   category: 'Core' | 'Voice' | 'Research' | 'Desktop' | 'MCP' | 'Connector' | 'Developer';
@@ -198,7 +203,7 @@ export type TaskLifecycleState =
   | 'failed'
   | 'cancelled';
 
-export interface TaskRecord {
+export interface TaskRecord extends SampleMetadata {
   id: string;
   title: string;
   objective: string;
@@ -212,7 +217,7 @@ export interface TaskRecord {
   artifacts: string[];
 }
 
-export interface ResearchSession {
+export interface ResearchSession extends SampleMetadata {
   id: string;
   objective: string;
   createdAt: string;
@@ -230,7 +235,7 @@ export interface ResearchSession {
   synthesis: string;
 }
 
-export interface DesktopWindowItem {
+export interface DesktopWindowItem extends SampleMetadata {
   id: string;
   appName: string;
   title: string;
@@ -239,7 +244,7 @@ export interface DesktopWindowItem {
   pid: number;
 }
 
-export interface HardwareSnapshot {
+export interface HardwareSnapshot extends SampleMetadata {
   profile: 'Lite' | 'Standard' | 'High';
   cpuModel: string;
   cpuPercent: number;
@@ -257,7 +262,7 @@ export interface HardwareSnapshot {
   audioOutputs: string[];
 }
 
-export interface IntegrationConnector {
+export interface IntegrationConnector extends SampleMetadata {
   id: string;
   name: string;
   protocol: string;
@@ -269,7 +274,7 @@ export interface IntegrationConnector {
   lastSync: string | null;
 }
 
-export interface PairedDevice {
+export interface PairedDevice extends SampleMetadata {
   id: string;
   name: string;
   platform: 'Android' | 'iOS' | 'Windows Desktop' | 'Web Tablet';
@@ -282,7 +287,7 @@ export interface PairedDevice {
   createdAt?: string;
 }
 
-export interface MemoryRecord {
+export interface MemoryRecord extends SampleMetadata {
   id: string;
   category: 'preference' | 'fact' | 'project' | 'relationship' | 'routine';
   summary: string;
@@ -301,7 +306,7 @@ export interface PermissionRule {
   scope: string;
 }
 
-export interface ApprovalRequest {
+export interface ApprovalRequest extends SampleMetadata {
   id: string;
   actionType:
     | 'send_message'
@@ -321,7 +326,7 @@ export interface ApprovalRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
-export interface BackupSnapshot {
+export interface BackupSnapshot extends SampleMetadata {
   id: string;
   createdAt: string;
   encrypted: boolean;
@@ -334,7 +339,7 @@ export interface BackupSnapshot {
   excludes: string[];
 }
 
-export interface UpdateRelease {
+export interface UpdateRelease extends SampleMetadata {
   version: string;
   channel: 'stable' | 'beta' | 'nightly';
   publishedAt: string;
@@ -344,7 +349,7 @@ export interface UpdateRelease {
   notes: string[];
 }
 
-export interface DailyProposal {
+export interface DailyProposal extends SampleMetadata {
   id: string;
   title: string;
   category: 'repository' | 'provider' | 'security_advisory' | 'license_change';
@@ -365,7 +370,7 @@ export interface AyatSkillRecord {
   summary: string;
 }
 
-export interface CodingAgentRecord {
+export interface CodingAgentRecord extends SampleMetadata {
   id: string;
   role: string;
   branch: string;
