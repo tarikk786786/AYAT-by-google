@@ -793,9 +793,24 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
 
     @app.post("/api/voice/transcribe")
     async def voice_transcribe(request: Request) -> Dict[str, Any]:
-        audio = await request.body()
-        if len(audio) < 64 or len(audio) > 12 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Audio must be between 64 bytes and 12 MiB.")
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > 12 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Audio exceeds the 12 MiB upload limit.")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+
+        audio_chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > 12 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Audio exceeds the 12 MiB upload limit.")
+            audio_chunks.append(chunk)
+        audio = b"".join(audio_chunks)
+        if len(audio) < 64:
+            raise HTTPException(status_code=400, detail="Audio must contain at least 64 bytes.")
 
         language = request.query_params.get(
             "language",
@@ -810,7 +825,6 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             status_code = 503 if result.get("status") == "not_configured" else 422
             raise HTTPException(status_code=status_code, detail=result)
         _write_voice_audit(
-            rt,
             "speech.transcribed",
             {
                 "language": result.get("language"),
@@ -831,7 +845,6 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             status_code = 503 if result.get("status") == "not_configured" else 422
             raise HTTPException(status_code=status_code, detail=result)
         _write_voice_audit(
-            rt,
             "speech.synthesized",
             {
                 "language": result.get("language"),
