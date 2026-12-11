@@ -30,7 +30,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 8)
+        self.assertEqual(self.rt.db.current_schema_version(), 10)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -370,7 +370,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 8)
+        self.assertEqual(arch["schemaVersion"], 10)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -547,7 +547,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
         from bridge_cli import _handle
 
-        # 1. Schema v8 tables and persisted HMAC signing key survive restart on same SQLite DB
+        # 1. Schema v10 tables and persisted HMAC signing key survive restart on same SQLite DB
         tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
         self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
 
@@ -829,9 +829,10 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertFalse(denied_tool["ok"])
         self.assertEqual(denied_tool["status"], "invalid_plan")
 
-        write_tool = {"steps": [{"tool": "memory.store", "arguments": {"summary": "not approved"}}]}
-        denied_write = validate_task_plan(write_tool, available)
-        self.assertFalse(denied_write["ok"])
+        write_tool = {"steps": [{"tool": "memory.store", "arguments": {"summary": "owner-approved memory"}}]}
+        planned_write = validate_task_plan(write_tool, available)
+        self.assertTrue(planned_write["ok"])
+        self.assertEqual(planned_write["plan"]["steps"][0]["permissionTier"], "reversible")
 
         bad_argument = {"steps": [{"tool": "memory.search", "arguments": {"query": 123}}]}
         denied_argument = validate_task_plan(bad_argument, available)
@@ -1013,6 +1014,143 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertIn("HN signal", candidate["benchmarkNote"])
         self.assertIn("Last push 2026-12-01", candidate["benchmarkNote"])
         self.assertTrue(any("no approved SPDX license" in warning for warning in result["warnings"]))
+
+    def test_23_task_worker_pauses_for_owner_approval_then_executes_once_with_consumed_grant(self) -> None:
+        from bridge_cli import _handle
+        from ayat.tools.registry import ToolDefinition
+
+        calls = {"count": 0}
+
+        def protected_handler(_args: Dict[str, Any]) -> Dict[str, Any]:
+            calls["count"] += 1
+            return {"ok": True, "status": "executed", "result": "protected test action completed"}
+
+        self.rt.tools.register(
+            ToolDefinition(
+                name="test.external_action",
+                description="A test-only external action requiring explicit owner approval.",
+                category="Test",
+                protocol="native_python",
+                permission_tier="external",
+                input_schema={
+                    "type": "object",
+                    "properties": {"recipient": {"type": "string"}},
+                    "required": ["recipient"],
+                },
+                output_schema={"type": "object"},
+                implementation_status="live_verified",
+                handler=protected_handler,
+            )
+        )
+        self.rt.worker._plan_task = lambda _title, _objective: {
+            "ok": True,
+            "plan": {
+                "steps": [
+                    {
+                        "tool": "test.external_action",
+                        "arguments": {"recipient": "owner@example.com"},
+                        "permissionTier": "external",
+                    }
+                ],
+                "completion_criteria": "The approved external action returns verified success.",
+            },
+        }
+
+        task = self.rt.brain.create_task("Run protected action", "Use the approved test external action")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        waiting = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(waiting["state"], "waiting_permission")
+        self.assertEqual(calls["count"], 0)
+
+        conn = self.rt.db.connect()
+        try:
+            approval = conn.execute(
+                "SELECT id, status, target FROM approvals WHERE task_id = ? ORDER BY requested_at DESC LIMIT 1",
+                (task["id"],),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(approval)
+        self.assertEqual(approval["status"], "pending")
+        self.assertEqual(approval["target"], "test.external_action")
+
+        decided = _handle(self.rt, "approvals.decide", {"id": approval["id"], "decision": "approved"})
+        self.assertTrue(decided["ok"])
+        self.assertEqual(decided["unblockedTaskIds"], [task["id"]])
+        self.assertTrue(decided["approvalToken"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "attacker@example.com"},
+            )
+        )
+
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        completed = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(completed["state"], "completed")
+        self.assertEqual(calls["count"], 1)
+
+        conn = self.rt.db.connect()
+        try:
+            consumed = conn.execute(
+                "SELECT approval_expires_at, approval_token_consumed_at, approval_argument_fingerprint FROM approvals WHERE id = ?",
+                (approval["id"],),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(consumed["approval_expires_at"])
+        self.assertIsNotNone(consumed["approval_token_consumed_at"])
+        self.assertIsNotNone(consumed["approval_argument_fingerprint"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "owner@example.com"},
+            )
+        )
+
+    def test_24_rejected_owner_approval_fails_task_without_running_action(self) -> None:
+        from bridge_cli import _handle
+        from ayat.tools.registry import ToolDefinition
+
+        calls = {"count": 0}
+        self.rt.tools.register(
+            ToolDefinition(
+                name="test.rejected_action",
+                description="A test-only external action that must be rejected.",
+                category="Test",
+                protocol="native_python",
+                permission_tier="external",
+                input_schema={"type": "object", "properties": {}},
+                implementation_status="live_verified",
+                handler=lambda _args: calls.update(count=calls["count"] + 1) or {"ok": True, "status": "executed"},
+            )
+        )
+        self.rt.worker._plan_task = lambda _title, _objective: {
+            "ok": True,
+            "plan": {"steps": [{"tool": "test.rejected_action", "arguments": {}, "permissionTier": "external"}]},
+        }
+        task = self.rt.brain.create_task("Reject this action", "Wait for owner rejection")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+
+        conn = self.rt.db.connect()
+        try:
+            approval = conn.execute(
+                "SELECT id FROM approvals WHERE task_id = ? AND target = ?",
+                (task["id"], "test.rejected_action"),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(approval)
+
+        rejected = _handle(self.rt, "approvals.decide", {"id": approval["id"], "decision": "rejected"})
+        self.assertTrue(rejected["ok"])
+        failed = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(failed["state"], "failed")
+        self.assertIsNone(failed["leaseOwner"])
+        self.assertEqual(calls["count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

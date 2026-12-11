@@ -425,6 +425,25 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         CREATE INDEX IF NOT EXISTS idx_tasks_state_created ON tasks (state, created_at);
         """,
     ),
+    (
+        9,
+        "persisted_single_use_task_approval_grants",
+        """
+        ALTER TABLE approvals ADD COLUMN approval_expires_at INTEGER;
+        ALTER TABLE approvals ADD COLUMN approval_token_consumed_at REAL;
+        CREATE INDEX IF NOT EXISTS idx_approvals_task_target_status
+            ON approvals (task_id, target, status);
+        """,
+    ),
+    (
+        10,
+        "approval_argument_fingerprints",
+        """
+        ALTER TABLE approvals ADD COLUMN approval_argument_fingerprint TEXT;
+        CREATE INDEX IF NOT EXISTS idx_approvals_task_target_fingerprint
+            ON approvals (task_id, target, approval_argument_fingerprint, status);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {

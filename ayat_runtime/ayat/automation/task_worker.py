@@ -67,8 +67,10 @@ class PersistentTaskWorker:
     def __init__(
         self,
         db: AyatDatabase,
-        execute_tool: Callable[[str, Dict[str, Any]], Dict[str, Any]],
+        execute_tool: Callable[..., Dict[str, Any]],
         plan_task: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+        request_approval: Optional[Callable[[str, str, Dict[str, Any], str], Dict[str, Any]]] = None,
+        get_approval: Optional[Callable[[str, str, Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
         poll_interval_s: float = 2.0,
         on_maintenance: Optional[Callable[[], Any]] = None,
         control_plane: Optional["AyatControlPlane"] = None,
@@ -77,6 +79,8 @@ class PersistentTaskWorker:
         self.db = db
         self._execute_tool = execute_tool
         self._plan_task = plan_task
+        self._request_approval = request_approval
+        self._get_approval = get_approval
         self.poll_interval_s = poll_interval_s
         self._on_maintenance = on_maintenance
         self.control_plane = control_plane
@@ -375,8 +379,23 @@ class PersistentTaskWorker:
                     return 1
                 tool_name = str(step["tool"])
                 tool_args = dict(step["arguments"])
+                approval: Optional[Dict[str, Any]] = None
+                if self._get_approval:
+                    try:
+                        approval = self._get_approval(task_id, tool_name, tool_args)
+                    except Exception as exc:  # noqa: BLE001
+                        self._last_error = redact_secrets(f"Approval lookup failed: {exc}")
+
                 try:
-                    res = self._execute_tool(tool_name, tool_args)
+                    if approval and approval.get("actionId") and approval.get("token"):
+                        res = self._execute_tool(
+                            tool_name,
+                            tool_args,
+                            action_id=str(approval["actionId"]),
+                            approval_token=str(approval["token"]),
+                        )
+                    else:
+                        res = self._execute_tool(tool_name, tool_args)
                 except Exception as exc:  # noqa: BLE001
                     res = {"ok": False, "verified": False, "status": "execution_error", "error": redact_secrets(str(exc))}
 
@@ -384,13 +403,39 @@ class PersistentTaskWorker:
                 if not verified:
                     status = str(res.get("status", "failed"))
                     error = redact_secrets(str(res.get("error", "Tool result was not verified.")))
-                    self._update_task(
-                        task_id,
-                        state="waiting_permission" if status == "approval_required" else "failed",
-                        progress=20 + int((index / len(steps)) * 70),
-                        checkpoint=f"Execution blocked · {tool_name} · {status}",
-                        log_entry=f"Step {index + 1}/{len(steps)} was not verified: {error}",
-                    )
+                    if status == "approval_required":
+                        approval_result: Dict[str, Any] = {"ok": False, "error": "No approval request handler is configured."}
+                        if self._request_approval:
+                            try:
+                                approval_result = self._request_approval(
+                                    task_id,
+                                    tool_name,
+                                    tool_args,
+                                    str(step.get("permissionTier", "external")),
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                approval_result = {"ok": False, "error": redact_secrets(str(exc))}
+                        approval_id = str(approval_result.get("id") or "")
+                        approval_note = (
+                            f"Owner approval requested ({approval_id})."
+                            if approval_result.get("ok") and approval_id
+                            else f"Approval request could not be persisted: {redact_secrets(str(approval_result.get('error', 'unknown error')))}."
+                        )
+                        self._update_task(
+                            task_id,
+                            state="waiting_permission",
+                            progress=20 + int((index / len(steps)) * 70),
+                            checkpoint=f"Awaiting owner approval · {tool_name}",
+                            log_entry=f"Step {index + 1}/{len(steps)} blocked by policy. {approval_note}",
+                        )
+                    else:
+                        self._update_task(
+                            task_id,
+                            state="failed",
+                            progress=20 + int((index / len(steps)) * 70),
+                            checkpoint=f"Execution blocked · {tool_name} · {status}",
+                            log_entry=f"Step {index + 1}/{len(steps)} was not verified: {error}",
+                        )
                     return 1
 
                 progress = 20 + int(((index + 1) / len(steps)) * 70)
@@ -474,6 +519,13 @@ class PersistentTaskWorker:
             if plan_result.get("ok") and isinstance(plan_result.get("plan"), dict):
                 steps = plan_result["plan"].get("steps")
                 if isinstance(steps, list) and 0 < len(steps) <= 5:
+                    if any(str(step.get("permissionTier", "read_only")) != "read_only" for step in steps):
+                        plan_result = {
+                            "ok": False,
+                            "status": "schedule_owner_approval_required",
+                            "error": "Scheduled routines cannot execute non-read-only actions. Create an interactive task for owner approval.",
+                        }
+                        steps = []
                     for step in steps:
                         try:
                             res = self._execute_tool(str(step["tool"]), dict(step["arguments"]))
