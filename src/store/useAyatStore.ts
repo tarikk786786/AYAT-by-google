@@ -4,7 +4,7 @@ import type { RuntimeCapabilityItem, SystemMetricsSnapshot, VoiceState } from '.
 interface AyatRuntimeStore {
   voiceState: VoiceState;
   audioLevel: number;
-  realtimeTransport: 'ws_connected' | 'sse_fallback' | 'reconnecting';
+  realtimeTransport: 'ws_connected' | 'sse_connected' | 'reconnecting' | 'disconnected';
   capabilities: RuntimeCapabilityItem[];
   systemMetrics: SystemMetricsSnapshot | null;
   statusBanner: string | null;
@@ -19,7 +19,7 @@ interface AyatRuntimeStore {
 export const useAyatStore = create<AyatRuntimeStore>((set) => ({
   voiceState: 'idle',
   audioLevel: 0,
-  realtimeTransport: 'sse_fallback',
+  realtimeTransport: 'disconnected',
   capabilities: [],
   systemMetrics: null,
   statusBanner: null,
