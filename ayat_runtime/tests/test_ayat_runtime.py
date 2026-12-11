@@ -953,5 +953,66 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertTrue(self.rt.worker._is_cancelled(str(task["id"])))
 
 
+    def test_22_hacker_news_repository_candidates_require_real_github_spdx_verification(self) -> None:
+        from unittest.mock import patch
+
+        hn = {
+            "hits": [
+                {
+                    "objectID": "hn-verified",
+                    "title": "Verified open source tool",
+                    "url": "https://github.com/example/verified-tool",
+                    "points": 150,
+                    "num_comments": 25,
+                },
+                {
+                    "objectID": "hn-no-license",
+                    "title": "Unknown license project",
+                    "url": "https://github.com/example/no-license",
+                    "points": 220,
+                    "num_comments": 40,
+                },
+            ]
+        }
+        verified_repo = {
+            "id": 301,
+            "full_name": "example/verified-tool",
+            "html_url": "https://github.com/example/verified-tool",
+            "description": "Local-first integration utility",
+            "stargazers_count": 1200,
+            "language": "Python",
+            "archived": False,
+            "private": False,
+            "license": {"spdx_id": "MIT"},
+            "pushed_at": "2026-12-01T00:00:00Z",
+        }
+        unknown_license_repo = {
+            "id": 302,
+            "full_name": "example/no-license",
+            "html_url": "https://github.com/example/no-license",
+            "description": "Unknown license project",
+            "stargazers_count": 5000,
+            "language": "Python",
+            "archived": False,
+            "private": False,
+            "license": {"spdx_id": "NOASSERTION"},
+        }
+
+        with patch.object(
+            self.rt.research,
+            "_fetch_json",
+            side_effect=[{"items": []}, hn, verified_repo, unknown_license_repo],
+        ):
+            result = self.rt.research.discover("local AI integration")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["discoveredCount"], 1)
+        candidate = result["newDiscoveries"][0]
+        self.assertEqual(candidate["title"], "example/verified-tool")
+        self.assertEqual(candidate["license"], "MIT")
+        self.assertIn("HN signal", candidate["benchmarkNote"])
+        self.assertIn("Last push 2026-12-01", candidate["benchmarkNote"])
+        self.assertTrue(any("no approved SPDX license" in warning for warning in result["warnings"]))
+
 if __name__ == "__main__":
     unittest.main()
