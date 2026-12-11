@@ -840,7 +840,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_19_worker_executes_multi_step_verified_plans_and_fails_on_any_unverified_step(self) -> None:
         planned_steps = [
             {"tool": "system.health", "arguments": {}},
-            {"tool": "analytics.summarize", "arguments": {"series": []}},
+            {"tool": "memory.search", "arguments": {"query": "AYAT"}},
         ]
         self.rt.worker._plan_task = lambda _title, _objective: {
             "ok": True,
