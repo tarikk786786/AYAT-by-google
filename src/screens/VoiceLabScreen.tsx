@@ -593,6 +593,21 @@ export function VoiceLabScreen({
         const detail = event.message ? event.error + ': ' + event.message : event.error;
         setVoiceConversationStatus('Speech recognition error · ' + detail);
         setMicError('Browser speech recognition failed: ' + detail);
+        if (
+          event.error === 'not-allowed' ||
+          event.error === 'service-not-allowed' ||
+          event.error === 'audio-capture' ||
+          event.error === 'language-not-supported' ||
+          event.error === 'network'
+        ) {
+          micActiveRef.current = false;
+          setMicActive(false);
+          streamRef.current?.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          audioCtxRef.current?.close().catch(() => {});
+          audioCtxRef.current = null;
+          onSetVoiceState('error');
+        }
       };
       recognition.onend = () => {
         if (finalTranscriptRef.current.trim() && !processingVoiceRef.current) {
@@ -716,20 +731,6 @@ export function VoiceLabScreen({
       );
     } finally {
       setSavingVad(false);
-    }
-  };
-
-  const stepBargeIn = (next: VoiceState) => {
-    if (next === 'interrupting') {
-      cancelPlayback();
-      return;
-    }
-    const result = transitionVoiceState(voiceState, next);
-    if (result.ok) {
-      onSetVoiceState(result.state);
-      setBargeLog((prev) => [`${voiceState.toUpperCase()} -> ${next.toUpperCase()}`, ...prev].slice(0, 8));
-    } else {
-      setBargeLog((prev) => [`Blocked invalid transition: ${result.reason}`, ...prev].slice(0, 8));
     }
   };
 
@@ -1051,7 +1052,7 @@ export function VoiceLabScreen({
                 onClick={() => void toggleBrowserMic()}
               >
                 {micActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                <span>{micActive ? 'Stop Mic Meter' : 'Start Mic Meter'}</span>
+                <span>{micActive ? 'Stop Voice Conversation' : 'Start Voice Conversation'}</span>
               </Button>
 
               <Button
