@@ -1513,5 +1513,28 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             self.assertEqual(synthesis.json()["detail"]["status"], "not_configured")
 
 
+    def test_32_interrupt_operation_never_fabricates_tts_or_microphone_activity(self) -> None:
+        from bridge_cli import _handle
+
+        idle = _handle(self.rt, "voice.interrupt", {"reason": "no active output"})
+        self.assertTrue(idle["ok"])
+        self.assertFalse(idle["result"]["interrupted"])
+        self.assertEqual(idle["result"]["status"], "no_active_runtime_output")
+        self.assertFalse(idle["result"]["simulated"])
+        self.assertEqual(idle["result"]["flushedChunks"], 0)
+
+        self.rt.voice.start_tts_stream("registered-tts-1", [b"a", b"b"])
+        self.rt.voice.register_brain_execution("registered-brain-1")
+        active = _handle(self.rt, "voice.interrupt", {"reason": "owner barge in"})
+        self.assertTrue(active["ok"])
+        self.assertTrue(active["result"]["interrupted"])
+        self.assertEqual(active["result"]["flushedChunks"], 2)
+        self.assertEqual(active["result"]["cancelledTtsId"], "registered-tts-1")
+        self.assertEqual(active["result"]["cancelledBrainExecutions"], ["registered-brain-1"])
+        self.assertTrue(active["result"]["ttsCancelled"])
+        self.assertFalse(active["result"]["simulated"])
+        self.assertTrue(self.rt.voice.is_execution_cancelled("registered-brain-1"))
+
+
 if __name__ == "__main__":
     unittest.main()
