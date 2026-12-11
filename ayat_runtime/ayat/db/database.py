@@ -444,6 +444,18 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
             ON approvals (task_id, target, approval_argument_fingerprint, status);
         """,
     ),
+    (
+        11,
+        "persistent_schedule_worker_leases",
+        """
+        ALTER TABLE schedules ADD COLUMN lease_owner TEXT;
+        ALTER TABLE schedules ADD COLUMN lease_expires_at TEXT;
+        ALTER TABLE schedules ADD COLUMN last_status TEXT;
+        ALTER TABLE schedules ADD COLUMN last_error TEXT;
+        CREATE INDEX IF NOT EXISTS idx_schedules_enabled_next_run
+            ON schedules (enabled, next_run_at, lease_expires_at);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {
