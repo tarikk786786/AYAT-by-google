@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict
 
 from ayat.api.app import AyatRuntimeContainer
 from ayat.automation.computer_use import AutomationAction
@@ -734,7 +735,9 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             ).fetchone()
             self.assertIsNotNone(audit)
             self.assertEqual(audit["type"], "schedule.failed")
-            self.assertIn("unsupported_action", str(audit["payload_json"]))
+            self.assertIn('"ok": false', str(audit["payload_json"]))
+            self.assertIn('"tools": []', str(audit["payload_json"]))
+            self.assertNotIn("system.health", str(audit["payload_json"]))
         finally:
             conn.close()
 
