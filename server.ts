@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_PROVIDER_CATALOG } from './src/data/registryCatalog.ts';
 import {
+  DEFAULT_VAD_SETTINGS,
   redactSecrets,
   selectProviderForCapability,
   validateSpokenLanguage,
@@ -2207,6 +2208,7 @@ async function startServer() {
       body.maxSpeechS !== undefined
     ) {
       const vadRes = validateVadSettings({
+        ...DEFAULT_VAD_SETTINGS,
         threshold: Number(body.threshold),
         minSpeechMs: Number(body.minSpeechMs),
         minSilenceMs: Number(body.minSilenceMs),
