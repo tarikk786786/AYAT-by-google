@@ -1339,11 +1339,11 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             model_path.mkdir()
             (model_path / "model.bin").write_bytes(b"fake-model")
             (model_path / "config.json").write_text(
-                json.dumps({"lang_ids": {}, "suppress_ids": [], "suppress_ids_begin": []}),
+                json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
                 encoding="utf-8",
             )
-            (model_path / "tokenizer.json").write_text(json.dumps({"version": "1.0"}), encoding="utf-8")
-            (model_path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+            (model_path / "tokenizer.json").write_text(json.dumps({"version": "1.0", "model": {"type": "BPE", "vocab": {}, "merges": []}}), encoding="utf-8")
+            (model_path / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
             observed: Dict[str, Any] = {}
 
             class FakeWhisperModel:
@@ -1446,10 +1446,10 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             model_path.mkdir()
             (model_path / "model.bin").write_bytes(b"weights")
             (model_path / "config.json").write_text(
-                json.dumps({"lang_ids": {}, "suppress_ids": [], "suppress_ids_begin": []}),
+                json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
                 encoding="utf-8",
             )
-            (model_path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+            (model_path / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
             # tokenizer.json is deliberately absent: loading it would make upstream
             # faster-whisper attempt a separate tokenizer fetch.
             load_calls = {"count": 0}
