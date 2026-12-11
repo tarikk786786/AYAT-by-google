@@ -685,6 +685,58 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertFalse(cancelled["ok"])
         self.assertEqual(cancelled["status"], "cancelled")
 
+    def test_16_unsupported_tasks_and_schedules_never_fall_back_to_health_success(self) -> None:
+        task = self.rt.brain.create_task(
+            "Build a website",
+            "Create and deploy a new product website",
+        )
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO schedules (id, name, cron_expr, action, channel, enabled, last_run_at, next_run_at)
+                VALUES (
+                    'sched-unsupported-1',
+                    'Deploy application',
+                    '0 0 * * *',
+                    'Deploy the production application',
+                    'internal',
+                    1,
+                    NULL,
+                    '2020-01-01T00:00:00+00:00'
+                )
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        processed = self.rt.worker.run_once()
+        self.assertEqual(processed, 2)
+
+        failed_task = self.rt.brain.get_task(str(task["id"]))
+        self.assertIsNotNone(failed_task)
+        assert failed_task is not None
+        self.assertEqual(failed_task["state"], "failed")
+        self.assertIn("did not substitute a system-health check", str(failed_task["logs"]))
+
+        conn = self.rt.db.connect()
+        try:
+            schedule = conn.execute(
+                "SELECT last_run_at, next_run_at FROM schedules WHERE id = 'sched-unsupported-1'"
+            ).fetchone()
+            self.assertIsNotNone(schedule["last_run_at"])
+            self.assertGreater(str(schedule["next_run_at"]), "2020-01-01T00:00:00+00:00")
+            audit = conn.execute(
+                "SELECT type, payload_json FROM audit_events "
+                "WHERE session_id = 'scheduler' ORDER BY timestamp DESC LIMIT 1"
+            ).fetchone()
+            self.assertIsNotNone(audit)
+            self.assertEqual(audit["type"], "schedule.failed")
+            self.assertIn("unsupported_action", str(audit["payload_json"]))
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
