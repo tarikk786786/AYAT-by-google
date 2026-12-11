@@ -54,7 +54,14 @@ interface VoiceLabScreenProps {
 
 interface SpeechAdapterInfo {
   sttAdapters: { id: string; label: string; configured: boolean; ready?: boolean; mode: string }[];
-  ttsAdapters: { id: string; label: string; configured: boolean; ready?: boolean; mode: string }[];
+  ttsAdapters: {
+    id: string;
+    label: string;
+    configured: boolean;
+    ready?: boolean;
+    mode: string;
+    modes?: { hinglishReady?: boolean; urduReady?: boolean };
+  }[];
   defaultTtsProvider: string;
   defaultLanguageMode: string;
   wakeWordEnabled: boolean;
@@ -912,6 +919,9 @@ export function VoiceLabScreen({
                   <div className="text-slate-200 font-medium truncate">{item.label}</div>
                   <div className="text-[10px] font-mono text-slate-500">
                     {item.kind} · {item.mode}
+                    {item.kind === 'TTS' && item.modes
+                      ? ` · Hinglish ${item.modes.hinglishReady ? 'ready' : 'missing'} / Urdu ${item.modes.urduReady ? 'ready' : 'missing'}`
+                      : ''}
                   </div>
                 </div>
                 <span
