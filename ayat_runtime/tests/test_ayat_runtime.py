@@ -30,7 +30,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 10)
+        self.assertEqual(self.rt.db.current_schema_version(), 11)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -280,9 +280,16 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         conn = self.rt.db.connect()
         try:
-            row = conn.execute("SELECT last_run_at, next_run_at FROM schedules WHERE id = 'sched-due-1'").fetchone()
+            row = conn.execute(
+                "SELECT last_run_at, next_run_at, last_status, last_error, lease_owner, lease_expires_at "
+                "FROM schedules WHERE id = 'sched-due-1'"
+            ).fetchone()
             self.assertIsNotNone(row["last_run_at"])
             self.assertGreater(str(row["next_run_at"]), "2020-01-01T00:00:00+00:00")
+            self.assertEqual(row["last_status"], "completed")
+            self.assertIsNone(row["last_error"])
+            self.assertIsNone(row["lease_owner"])
+            self.assertIsNone(row["lease_expires_at"])
             aud = conn.execute("SELECT type FROM audit_events WHERE session_id = 'scheduler' ORDER BY timestamp DESC LIMIT 1").fetchone()
             self.assertIsNotNone(aud)
             self.assertEqual(aud["type"], "schedule.executed")
@@ -370,7 +377,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 10)
+        self.assertEqual(arch["schemaVersion"], 11)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -547,7 +554,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
         from bridge_cli import _handle
 
-        # 1. Schema v10 tables and persisted HMAC signing key survive restart on same SQLite DB
+        # 1. Schema v11 tables and persisted HMAC signing key survive restart on same SQLite DB
         tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
         self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
 
@@ -1151,6 +1158,52 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertIsNone(failed["leaseOwner"])
         self.assertEqual(calls["count"], 0)
 
+
+    def test_25_due_schedules_are_atomically_leased_across_workers_and_recovered_after_expiry(self) -> None:
+        from datetime import datetime, timezone
+        from ayat.automation.task_worker import PersistentTaskWorker
+
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO schedules (id, name, cron_expr, action, channel, enabled, last_run_at, next_run_at)
+                VALUES ('sched-lease-1', 'Lease Test', '*/5 * * * *', 'Run health check', 'internal', 1, NULL, '2020-01-01T00:00:00+00:00')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        second_worker = PersistentTaskWorker(
+            self.rt.db,
+            execute_tool=lambda _name, _args: {"ok": True, "verified": True},
+            plan_task=lambda _title, _objective: {
+                "ok": True,
+                "plan": {"steps": [{"tool": "system.health", "arguments": {}, "permissionTier": "read_only"}]},
+            },
+            control_plane=self.rt.control_plane,
+        )
+        now_dt = datetime.now(timezone.utc)
+        first_claim = self.rt.worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual([row["id"] for row in first_claim], ["sched-lease-1"])
+        second_claim = second_worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual(second_claim, [])
+
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                "UPDATE schedules SET lease_expires_at = ? WHERE id = ?",
+                ("2020-01-01T00:00:00+00:00", "sched-lease-1"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered_claim = second_worker._claim_due_schedules(now_dt, limit=5)
+        self.assertEqual([row["id"] for row in recovered_claim], ["sched-lease-1"])
+        self.assertEqual(recovered_claim[0]["lease_owner"], second_worker.worker_id)
+        self.assertIsNotNone(recovered_claim[0]["lease_expires_at"])
 
 if __name__ == "__main__":
     unittest.main()

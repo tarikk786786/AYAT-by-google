@@ -462,38 +462,79 @@ class PersistentTaskWorker:
         finally:
             self._active_task_id = None
 
-    def _process_due_schedules(self, now_dt: datetime) -> int:
+    def _claim_due_schedules(self, now_dt: datetime, limit: int = 1) -> List[Dict[str, Any]]:
+        """Atomically claim due schedules so two worker instances cannot run the same routine concurrently."""
         now_iso = now_dt.isoformat()
+        lease_until = (now_dt + timedelta(seconds=self.lease_timeout_s)).isoformat()
         conn = self.db.connect()
+        claimed: List[Dict[str, Any]] = []
         try:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 """
                 SELECT * FROM schedules
                 WHERE enabled = 1
+                  AND (
+                    lease_owner IS NULL
+                    OR lease_expires_at IS NULL
+                    OR lease_expires_at <= ?
+                  )
                 ORDER BY next_run_at ASC
-                """
+                LIMIT 100
+                """,
+                (now_iso,),
             ).fetchall()
+
+            for row in rows:
+                next_run_raw = row["next_run_at"]
+                due = not next_run_raw
+                if next_run_raw:
+                    try:
+                        due_dt = datetime.fromisoformat(str(next_run_raw).replace("Z", "+00:00"))
+                        if due_dt.tzinfo is None:
+                            due_dt = due_dt.replace(tzinfo=timezone.utc)
+                        due = due_dt <= now_dt
+                    except ValueError:
+                        due = True
+                if not due:
+                    continue
+
+                changed = conn.execute(
+                    """
+                    UPDATE schedules
+                    SET lease_owner = ?, lease_expires_at = ?
+                    WHERE id = ? AND enabled = 1
+                      AND (
+                        lease_owner IS NULL
+                        OR lease_expires_at IS NULL
+                        OR lease_expires_at <= ?
+                      )
+                    """,
+                    (self.worker_id, lease_until, row["id"], now_iso),
+                )
+                if changed.rowcount == 1:
+                    claimed_row = conn.execute(
+                        "SELECT * FROM schedules WHERE id = ? AND lease_owner = ?",
+                        (row["id"], self.worker_id),
+                    ).fetchone()
+                    if claimed_row:
+                        claimed.append(dict(claimed_row))
+                if len(claimed) >= max(1, min(100, int(limit))):
+                    break
+
+            conn.commit()
+            return claimed
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
+    def _process_due_schedules(self, now_dt: datetime) -> int:
+        now_iso = now_dt.isoformat()
+        rows = self._claim_due_schedules(now_dt)
         ran = 0
         for row in rows:
-            next_run_raw = row["next_run_at"]
-            is_due = False
-            if not next_run_raw:
-                is_due = True
-            else:
-                try:
-                    due_dt = datetime.fromisoformat(str(next_run_raw).replace("Z", "+00:00"))
-                    if due_dt.tzinfo is None:
-                        due_dt = due_dt.replace(tzinfo=timezone.utc)
-                    is_due = due_dt <= now_dt
-                except ValueError:
-                    is_due = True
-
-            if not is_due:
-                continue
-
             sched_id = str(row["id"])
             name = str(row["name"])
             action = str(row["action"])
@@ -558,10 +599,27 @@ class PersistentTaskWorker:
 
             conn = self.db.connect()
             try:
-                conn.execute(
-                    "UPDATE schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?",
-                    (now_iso, next_iso, sched_id),
+                conn.execute("BEGIN IMMEDIATE")
+                schedule_update = conn.execute(
+                    """
+                    UPDATE schedules
+                    SET last_run_at = ?, next_run_at = ?, last_status = ?, last_error = ?,
+                        lease_owner = NULL, lease_expires_at = NULL
+                    WHERE id = ? AND lease_owner = ?
+                    """,
+                    (
+                        now_iso,
+                        next_iso,
+                        str(res.get("status", "completed" if res.get("ok") else "failed")),
+                        redact_secrets(str(res.get("error", "")))[:1_000] if res.get("error") else None,
+                        sched_id,
+                        self.worker_id,
+                    ),
                 )
+                if schedule_update.rowcount != 1:
+                    conn.rollback()
+                    continue
+
                 evt_id = f"aud-{uuid.uuid4().hex[:10]}"
                 corr_id = f"corr-{uuid.uuid4().hex[:8]}"
                 payload_json = redact_secrets(
@@ -586,6 +644,9 @@ class PersistentTaskWorker:
                     (evt_id, now_iso, "schedule.executed" if res.get("ok") else "schedule.failed", corr_id, payload_json),
                 )
                 conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
