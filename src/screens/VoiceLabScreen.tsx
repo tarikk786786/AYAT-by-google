@@ -67,6 +67,16 @@ interface SpeechAdapterInfo {
   wakeWordPhrase: string;
 }
 
+type VoiceAdapterRow = {
+  id: string;
+  label: string;
+  configured: boolean;
+  ready?: boolean;
+  mode: string;
+  kind: 'STT' | 'TTS';
+  modes?: { hinglishReady?: boolean; urduReady?: boolean };
+};
+
 const TEST_PHRASES: { id: string; language: SpokenLanguage; label: string; text: string }[] = [
   {
     id: 'p1',
@@ -904,10 +914,10 @@ export function VoiceLabScreen({
             }
           />
           <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-            {[
-              ...(adapters.sttAdapters ?? []).map((a) => ({ ...a, kind: 'STT' })),
-              ...(adapters.ttsAdapters ?? []).map((a) => ({ ...a, kind: 'TTS' })),
-            ].map((item) => (
+            {([
+              ...(adapters.sttAdapters ?? []).map((a) => ({ ...a, kind: 'STT' as const })),
+              ...(adapters.ttsAdapters ?? []).map((a) => ({ ...a, kind: 'TTS' as const })),
+            ] as VoiceAdapterRow[]).map((item) => (
               <div
                 key={`${item.kind}-${item.id}`}
                 className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2 flex items-center justify-between gap-2"
