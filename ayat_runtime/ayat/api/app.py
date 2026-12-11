@@ -72,6 +72,7 @@ class AyatRuntimeContainer:
         self.worker = PersistentTaskWorker(
             self.db,
             execute_tool=lambda name, args: self.tools.execute(name, args),
+            plan_task=self.brain.plan_task,
             on_maintenance=self.evolve.background_maintenance_tick,
             control_plane=self.control_plane,
         )
