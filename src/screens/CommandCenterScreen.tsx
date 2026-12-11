@@ -32,13 +32,11 @@ import type {
 
 interface CommandCenterScreenProps {
   voiceState: VoiceState;
-  onSetVoiceState: (next: VoiceState) => void;
   audioLevel: number;
   appearance: AppearanceConfig;
   onToggle3dCore: () => void;
   connectionMode: ConnectionMode;
   connectionStatus: ConnectionStatus;
-  sampleDataEnabled: boolean;
   providers: ProviderRegistryItem[];
   tasks: TaskRecord[];
   messages: ChatMessage[];
@@ -55,13 +53,11 @@ interface CommandCenterScreenProps {
 
 export function CommandCenterScreen({
   voiceState,
-  onSetVoiceState,
   audioLevel,
   appearance,
   onToggle3dCore,
   connectionMode,
   connectionStatus,
-  sampleDataEnabled,
   providers,
   tasks,
   messages,
@@ -91,14 +87,8 @@ export function CommandCenterScreen({
     ? Math.round((systemMetrics.ramUsedGb / Math.max(systemMetrics.ramTotalGb, 0.1)) * 100)
     : undefined;
   const coreTelemetry = systemMetrics
-    ? { cpuPercent: systemMetrics.cpuPercent, ramPercent: liveRamPct, isSample: false }
-    : hardware
-      ? {
-          cpuPercent: hardware.cpuPercent,
-          ramPercent: Math.round((hardware.ramUsedGb / hardware.ramTotalGb) * 100),
-          isSample: hardware.isSample,
-        }
-      : undefined;
+    ? { cpuPercent: systemMetrics.cpuPercent, ramPercent: liveRamPct }
+    : undefined;
 
   return (
     <div className="space-y-5">
@@ -108,11 +98,9 @@ export function CommandCenterScreen({
           <div className="flex items-start sm:items-center gap-2.5 text-xs text-slate-300">
             <Radio className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              <strong className="font-mono text-emerald-300">GATEWAY + SQLITE FTS5 LIVE</strong>
+              <strong className="font-mono text-amber-300">AYAT RUNTIME DISCONNECTED</strong>
               {' · '}
-              <strong className="font-mono text-amber-300">WINDOWS DESKTOP (MODE A) DISCONNECTED</strong>
-              {' — '}
-              Live AI chat, SQLite memory, tasks, schedules, tools, and SHA-256 backups run now ({connectionMode}). Windows OS automation activates when paired locally.
+              Windows desktop automation, local memory, voice devices and host-only actions are unavailable until the local runtime connects. Current connection mode: {connectionMode}.
             </span>
           </div>
           <button
@@ -162,29 +150,21 @@ export function CommandCenterScreen({
           )}
 
           <div className="w-full space-y-2.5 pt-2">
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {(['idle', 'listening', 'thinking', 'speaking', 'interrupting'] as VoiceState[]).map(
-                (st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => {
-                      onSetVoiceState(st);
-                      if (st === 'interrupting') onTriggerBargeIn?.();
-                    }}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase transition-colors cursor-pointer ${
-                      voiceState === st
-                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40'
-                        : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {st === 'interrupting' ? 'barge-in' : st}
-                  </button>
-                ),
-              )}
+            <div className="flex items-center justify-center gap-3">
+              <span className="rounded-md bg-cyan-500/15 px-3 py-1.5 text-[11px] font-mono uppercase text-cyan-200">
+                Voice runtime: {voiceState}
+              </span>
+              <button
+                type="button"
+                disabled={voiceState !== 'speaking'}
+                onClick={() => onTriggerBargeIn?.()}
+                className="rounded-md px-3 py-1.5 text-[11px] font-mono uppercase bg-rose-500/15 text-rose-200 ring-1 ring-rose-400/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Interrupt speech
+              </button>
             </div>
             <div className="text-center text-[11px] text-slate-500">
-              Clicking BARGE-IN executes the live Python TrueBargeInController &amp; broadcasts over WS
+              Voice state is reported by AYAT runtime; this screen does not simulate listening or speaking.
             </div>
           </div>
         </section>
@@ -223,7 +203,7 @@ export function CommandCenterScreen({
                 {testedPhases + implementedPhases}/92
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {testedPhases} tested · 0 fake HW
+                {testedPhases} marked tested in the phase specification
               </div>
             </button>
 
@@ -313,11 +293,6 @@ export function CommandCenterScreen({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium text-slate-100">Live Conversation Feed</span>
-                {sampleDataEnabled && (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                    SAMPLE
-                  </span>
-                )}
               </div>
               <button
                 type="button"
@@ -352,8 +327,7 @@ export function CommandCenterScreen({
               </div>
             ) : (
               <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-4 text-xs text-slate-400">
-                No live conversation turns. Connect local AYAT (Mode A) or toggle SAMPLE preview to
-                inspect bilingual Hinglish &amp; Urdu transcript rendering.
+                No conversation turns have been returned by AYAT runtime yet.
               </div>
             )}
 
@@ -452,11 +426,6 @@ export function CommandCenterScreen({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-medium text-slate-200">{apr.title}</span>
-                    {apr.isSample && (
-                      <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300 shrink-0">
-                        SAMPLE
-                      </span>
-                    )}
                   </div>
                   <div className="text-[11px] text-slate-400 line-clamp-2">{apr.description}</div>
                   <button
@@ -498,7 +467,7 @@ export function CommandCenterScreen({
                   </span>
                 </div>
                 <div className="text-slate-500 mt-0.5 truncate">
-                  {ev.source} {ev.isSample ? '· SAMPLE' : '· LIVE GATEWAY'}
+                  {ev.source}
                 </div>
               </div>
             ))}
