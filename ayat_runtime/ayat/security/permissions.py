@@ -92,10 +92,21 @@ class PermissionEngine:
         return "ask_every_time"
 
     def issue_approval_token(self, action_id: str, ttl_seconds: int = 180) -> ApprovalToken:
-        expires_at = time.time() + ttl_seconds
-        payload = f"{action_id}:{int(expires_at)}".encode("utf-8")
+        expiry_epoch = int(time.time()) + max(1, int(ttl_seconds))
+        return self.issue_approval_token_until(action_id, expiry_epoch)
+
+    def issue_approval_token_until(self, action_id: str, expires_at_epoch: int) -> ApprovalToken:
+        """Recreate an HMAC grant for its persisted expiry without storing the bearer token."""
+        expiry_epoch = int(expires_at_epoch)
+        if expiry_epoch <= int(time.time()):
+            raise ValueError("Approval token expiry is in the past.")
+        payload = f"{action_id}:{expiry_epoch}".encode("utf-8")
         sig = hmac.new(self._signing_key, payload, hashlib.sha256).hexdigest()
-        return ApprovalToken(token=f"{int(expires_at)}.{sig}", action_id=action_id, expires_at=expires_at)
+        return ApprovalToken(
+            token=f"{expiry_epoch}.{sig}",
+            action_id=action_id,
+            expires_at=float(expiry_epoch),
+        )
 
     def verify_approval_token(self, action_id: str, token: str) -> bool:
         try:
