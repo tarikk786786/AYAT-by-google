@@ -205,33 +205,42 @@ test('Section 10 Arabic, Urdu, Roman Urdu, and Mixed-Direction corpus renders wi
   assert.equal(zwnjJoined, zwnjSample);
 });
 
-test('ProviderCircuitBreaker opens after 3 failures, transitions to half-open after cooldown, and recovers on success or reset', async () => {
-  const cb = new ProviderCircuitBreaker(3, 30);
-  assert.equal(cb.get('groq').circuitState, 'closed');
-  cb.recordFailure('groq', 'timeout 1');
-  cb.recordFailure('groq', 'timeout 2');
-  assert.equal(cb.isAvailable('groq'), true);
-  cb.recordFailure('groq', 'timeout 3');
-  assert.equal(cb.get('groq').circuitState, 'open');
-  assert.equal(cb.isAvailable('groq'), false);
+test('ProviderCircuitBreaker opens after 3 failures, transitions to half-open after cooldown, and recovers on success or reset', () => {
+  // Use a controlled clock so CI scheduling cannot make a 30ms real timer expire
+  // between the OPEN assertion and the next availability check.
+  const realNow = Date.now;
+  let clock = 1_000_000;
+  Date.now = () => clock;
+  try {
+    const cb = new ProviderCircuitBreaker(3, 30);
+    assert.equal(cb.get('groq').circuitState, 'closed');
+    cb.recordFailure('groq', 'timeout 1');
+    cb.recordFailure('groq', 'timeout 2');
+    assert.equal(cb.isAvailable('groq'), true);
+    cb.recordFailure('groq', 'timeout 3');
+    assert.equal(cb.get('groq').circuitState, 'open');
+    assert.equal(cb.isAvailable('groq'), false);
 
-  // Wait for 30ms cooldown -> half_open
-  await new Promise((r) => setTimeout(r, 40));
-  assert.equal(cb.get('groq').circuitState, 'half_open');
-  assert.equal(cb.isAvailable('groq'), true);
+    // Advance deterministically beyond the cooldown -> half_open.
+    clock += 31;
+    assert.equal(cb.get('groq').circuitState, 'half_open');
+    assert.equal(cb.isAvailable('groq'), true);
 
-  // Success closes circuit
-  cb.recordSuccess('groq', { tokens: 12 });
-  assert.equal(cb.get('groq').circuitState, 'closed');
-  assert.equal(cb.get('groq').estimatedTokens, 12);
+    // Success closes circuit
+    cb.recordSuccess('groq', { tokens: 12 });
+    assert.equal(cb.get('groq').circuitState, 'closed');
+    assert.equal(cb.get('groq').estimatedTokens, 12);
 
-  // Manual reset clears open circuit
-  cb.recordFailure('deepseek', 'err 1');
-  cb.recordFailure('deepseek', 'err 2');
-  cb.recordFailure('deepseek', 'err 3');
-  assert.equal(cb.get('deepseek').circuitState, 'open');
-  cb.reset('deepseek');
-  assert.equal(cb.get('deepseek').circuitState, 'closed');
+    // Manual reset clears open circuit
+    cb.recordFailure('deepseek', 'err 1');
+    cb.recordFailure('deepseek', 'err 2');
+    cb.recordFailure('deepseek', 'err 3');
+    assert.equal(cb.get('deepseek').circuitState, 'open');
+    cb.reset('deepseek');
+    assert.equal(cb.get('deepseek').circuitState, 'closed');
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('Task-based provider router supports manual override, default preservation, and skips open circuits', () => {
