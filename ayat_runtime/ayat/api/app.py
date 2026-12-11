@@ -13,6 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+try:
+    from fastapi import Request as FastAPIRequest
+except ImportError:  # Keep the core runtime importable without optional web-server dependencies.
+    FastAPIRequest = Any  # type: ignore[misc,assignment]
+
 from ayat import __version__
 from ayat.automation.computer_use import ComputerControlService
 from ayat.automation.task_worker import PersistentTaskWorker
@@ -792,7 +797,7 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
         }
 
     @app.post("/api/voice/transcribe")
-    async def voice_transcribe(request: Request) -> Dict[str, Any]:
+    async def voice_transcribe(request: FastAPIRequest) -> Dict[str, Any]:
         content_length = request.headers.get("content-length")
         if content_length:
             try:
