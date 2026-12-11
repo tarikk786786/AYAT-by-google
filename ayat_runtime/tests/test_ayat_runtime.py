@@ -1477,40 +1477,32 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             self.assertEqual(result["status"], "not_configured")
             self.assertEqual(load_calls["count"], 0)
 
-    def test_31_fastapi_exposes_local_speech_status_transcription_and_synthesis(self) -> None:
-        from fastapi.testclient import TestClient
+    def test_31_local_speech_bridge_status_transcription_and_synthesis(self) -> None:
+        import base64
+        from bridge_cli import _handle
 
-        from ayat.api.app import build_fastapi_app
+        status = _handle(self.rt, "speech.status", {})
+        self.assertTrue(status["ok"])
+        self.assertTrue(status["speech"]["noAutomaticDownloads"])
+        self.assertFalse(status["speech"]["sttReady"])
+        self.assertFalse(status["speech"]["tts"]["ready"])
 
-        app = build_fastapi_app(self.rt)
-        with TestClient(app) as client:
-            adapters = client.get("/api/speech/adapters")
-            self.assertEqual(adapters.status_code, 200, adapters.text)
-            data = adapters.json()
-            self.assertEqual(data["sttAdapters"][0]["id"], "local_faster_whisper")
-            self.assertEqual(data["ttsAdapters"][0]["id"], "local_piper")
-            self.assertFalse(data["sttAdapters"][0]["ready"])
-            self.assertFalse(data["ttsAdapters"][0]["ready"])
-            self.assertTrue(data["noAutomaticDownloads"])
+        audio = base64.b64encode(b"R" * 512).decode("ascii")
+        transcription = _handle(
+            self.rt,
+            "speech.transcribe",
+            {"audioBase64": audio, "mimeType": "audio/wav", "language": "hinglish"},
+        )
+        self.assertFalse(transcription["ok"])
+        self.assertEqual(transcription["status"], "not_configured")
 
-            voice_status = client.get("/api/voice/status")
-            self.assertEqual(voice_status.status_code, 200, voice_status.text)
-            self.assertIn("speech", voice_status.json())
-
-            transcription = client.post(
-                "/api/voice/transcribe?language=hinglish",
-                content=b"R" * 512,
-                headers={"Content-Type": "audio/wav"},
-            )
-            self.assertEqual(transcription.status_code, 503, transcription.text)
-            self.assertEqual(transcription.json()["detail"]["status"], "not_configured")
-
-            synthesis = client.post(
-                "/api/voice/synthesize",
-                json={"text": "AYAT, aaj ka plan batao.", "language": "hinglish"},
-            )
-            self.assertEqual(synthesis.status_code, 503, synthesis.text)
-            self.assertEqual(synthesis.json()["detail"]["status"], "not_configured")
+        synthesis = _handle(
+            self.rt,
+            "speech.synthesize",
+            {"text": "AYAT, aaj ka plan batao.", "language": "hinglish"},
+        )
+        self.assertFalse(synthesis["ok"])
+        self.assertEqual(synthesis["status"], "not_configured")
 
 
     def test_32_interrupt_operation_never_fabricates_tts_or_microphone_activity(self) -> None:
