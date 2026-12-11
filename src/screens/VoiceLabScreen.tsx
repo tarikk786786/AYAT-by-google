@@ -1143,10 +1143,7 @@ export function VoiceLabScreen({
                     setVad({ ...vad, ttsProvider: e.target.value as VadSettings['ttsProvider'] })
                   }
                 >
-                  <option value="piper_urdu">Piper Urdu (ur_PK-aegis_female-medium · Local)</option>
-                  <option value="edge_tts">Edge TTS (Hinglish · Free)</option>
-                  <option value="vexyl">VEXYL Voice Runtime (Local)</option>
-                  <option value="sarvam_bulbul">Sarvam Bulbul (Cloud Hinglish/Urdu API)</option>
+                  <option value="piper_local">Piper Local · select a configured Hinglish or Urdu voice model</option>
                 </SelectInput>
               </label>
 
