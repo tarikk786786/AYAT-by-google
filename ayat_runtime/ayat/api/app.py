@@ -137,6 +137,28 @@ class AyatRuntimeContainer:
 
         now = datetime.now(timezone.utc).isoformat()
         argument_names = sorted(str(key)[:80] for key in arguments.keys())[:30]
+        argument_fingerprint = self.permissions.fingerprint_arguments(arguments)
+
+        sensitive_markers = ("password", "secret", "token", "api_key", "apikey", "authorization", "cookie", "credential", "private_key")
+        def safe_value(value: Any) -> Any:
+            if isinstance(value, dict):
+                safe: Dict[str, Any] = {}
+                for key, nested in value.items():
+                    clean_key = str(key)
+                    normalized_key = clean_key.lower().replace("-", "_")
+                    safe[clean_key] = "[REDACTED]" if any(marker in normalized_key for marker in sensitive_markers) else safe_value(nested)
+                return safe
+            if isinstance(value, list):
+                return [safe_value(item) for item in value[:50]]
+            if isinstance(value, str):
+                return redact_secrets(value[:1_000])
+            if value is None or isinstance(value, (bool, int, float)):
+                return value
+            return f"[UNSUPPORTED {type(value).__name__}]"
+
+        safe_arguments_json = redact_secrets(json.dumps(safe_value(arguments), ensure_ascii=False, sort_keys=True))
+        if len(safe_arguments_json) > 1_400:
+            safe_arguments_json = safe_arguments_json[:1_400] + "… [truncated]"
         apr_id = f"apr-{uuid.uuid4().hex[:12]}"
         action_type = "tool_execution"
         conn = self.db.connect()
@@ -146,9 +168,10 @@ class AyatRuntimeContainer:
                 """
                 SELECT id FROM approvals
                 WHERE task_id = ? AND target = ? AND status = 'pending'
+                  AND approval_argument_fingerprint = ?
                 ORDER BY requested_at DESC LIMIT 1
                 """,
-                (task_id, tool_name),
+                (task_id, tool_name, argument_fingerprint),
             ).fetchone()
             if pending:
                 conn.commit()
@@ -158,8 +181,9 @@ class AyatRuntimeContainer:
                 """
                 INSERT INTO approvals (
                     id, action_type, title, description, target, risk_tier,
-                    requested_by, status, requested_at, decided_at, task_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?)
+                    requested_by, status, requested_at, decided_at, task_id,
+                    approval_argument_fingerprint
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?)
                 """,
                 (
                     apr_id,
@@ -169,13 +193,15 @@ class AyatRuntimeContainer:
                         f"Task: {task.get('title', task_id)}. AYAT requests permission to execute "
                         f"the registered tool '{tool_name}' (risk tier: {risk_tier}). "
                         f"Argument field names: {', '.join(argument_names) or 'none'}. "
-                        "Argument values are intentionally not copied into the approval record."
+                        f"Safe-to-display argument summary: {safe_arguments_json}. "
+                        "Sensitive fields are redacted before being shown to the owner."
                     )[:2_000],
                     tool_name,
                     risk_tier,
                     "AYAT Task Worker",
                     now,
                     task_id,
+                    argument_fingerprint,
                 ),
             )
             event_id = f"aud-{uuid.uuid4().hex[:10]}"
@@ -201,8 +227,14 @@ class AyatRuntimeContainer:
         finally:
             conn.close()
 
-    def consume_task_approval(self, task_id: str, tool_name: str) -> Optional[Dict[str, Any]]:
-        """Atomically consume one approved, unexpired grant and re-derive its HMAC token."""
+    def consume_task_approval(
+        self,
+        task_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Consume a grant only if the current arguments match the owner-approved fingerprint."""
+        argument_fingerprint = self.permissions.fingerprint_arguments(arguments)
         conn = self.db.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -211,13 +243,14 @@ class AyatRuntimeContainer:
                 SELECT id, approval_expires_at
                 FROM approvals
                 WHERE task_id = ? AND target = ? AND status = 'approved'
+                  AND approval_argument_fingerprint = ?
                   AND approval_expires_at IS NOT NULL
                   AND approval_expires_at > ?
                   AND approval_token_consumed_at IS NULL
                 ORDER BY decided_at DESC
                 LIMIT 1
                 """,
-                (task_id, tool_name, int(time.time())),
+                (task_id, tool_name, argument_fingerprint, int(time.time())),
             ).fetchone()
             if not row:
                 conn.commit()
