@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from ayat.api.app import AyatRuntimeContainer
 from ayat.automation.computer_use import AutomationAction
