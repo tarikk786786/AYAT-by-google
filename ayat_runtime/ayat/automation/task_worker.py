@@ -11,6 +11,7 @@ Runs inside the persistent Python daemon:
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import uuid
@@ -71,6 +72,7 @@ class PersistentTaskWorker:
         poll_interval_s: float = 2.0,
         on_maintenance: Optional[Callable[[], Any]] = None,
         control_plane: Optional["AyatControlPlane"] = None,
+        lease_timeout_s: int = 300,
     ) -> None:
         self.db = db
         self._execute_tool = execute_tool
@@ -86,11 +88,15 @@ class PersistentTaskWorker:
         self._last_tick_at: Optional[str] = None
         self._active_task_id: Optional[str] = None
         self._last_error: Optional[str] = None
+        self.worker_id = f"worker-{os.getpid()}-{uuid.uuid4().hex[:10]}"
+        self.lease_timeout_s = max(60, int(lease_timeout_s))
+        self._recovered_tasks = 0
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
+        self._recovered_tasks += self.recover_stale_tasks()
         self._thread = threading.Thread(target=self._loop, name="ayat-task-worker", daemon=True)
         self._thread.start()
 
@@ -104,6 +110,7 @@ class PersistentTaskWorker:
         clean_reason = redact_secrets(reason)
         conn = self.db.connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 "SELECT id, logs_json FROM tasks WHERE state IN ('queued', 'running', 'planning')"
             ).fetchall()
@@ -113,10 +120,12 @@ class PersistentTaskWorker:
                 conn.execute(
                     """
                     UPDATE tasks
-                    SET state = 'paused', checkpoint = 'Paused · Emergency Kill Switch', logs_json = ?, updated_at = ?
+                    SET state = 'paused', checkpoint = 'Paused · Emergency Kill Switch',
+                        logs_json = ?, updated_at = ?, lease_owner = NULL,
+                        lease_expires_at = NULL, last_error = ?
                     WHERE id = ?
                     """,
-                    (json.dumps(logs), now, r["id"]),
+                    (json.dumps(logs, ensure_ascii=False), now, clean_reason, r["id"]),
                 )
             conn.commit()
             return len(rows)
@@ -133,6 +142,9 @@ class PersistentTaskWorker:
             "activeTaskId": self._active_task_id,
             "lastTickAt": self._last_tick_at,
             "lastError": self._last_error,
+            "recoveredTasks": self._recovered_tasks,
+            "workerId": self.worker_id,
+            "leaseTimeoutSeconds": self.lease_timeout_s,
             "pollIntervalSeconds": self.poll_interval_s,
             "emergencyLocked": self.control_plane.is_emergency_locked() if self.control_plane else False,
         }
@@ -144,6 +156,7 @@ class PersistentTaskWorker:
         now_iso = now_dt.isoformat()
         self._last_tick_at = now_iso
         self._last_error = None
+        self._recovered_tasks += self.recover_stale_tasks()
 
         if self.control_plane and self.control_plane.is_emergency_locked():
             return 0
@@ -158,11 +171,85 @@ class PersistentTaskWorker:
                 self._last_error = redact_secrets(f"Background maintenance failed: {exc}")
         return total_processed
 
-    def _process_next_task(self) -> int:
-        if self.control_plane and self.control_plane.is_emergency_locked():
-            return 0
+    def recover_stale_tasks(self) -> int:
+        """Requeue expired planning/running leases, or fail tasks that exhausted crash retries."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn = self.db.connect()
+        recovered = 0
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                """
+                SELECT id, state, logs_json, attempt_count, max_attempts
+                FROM tasks
+                WHERE state IN ('planning', 'running')
+                  AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                ORDER BY updated_at ASC
+                """,
+                (now_iso,),
+            ).fetchall()
+
+            for row in rows:
+                task_id = str(row["id"])
+                attempts = int(row["attempt_count"] or 0)
+                max_attempts = max(1, int(row["max_attempts"] or 3))
+                logs = json.loads(row["logs_json"] or "[]")
+
+                if attempts < max_attempts:
+                    reason = (
+                        f"Recovered abandoned {row['state']} task after worker lease expired. "
+                        f"Attempt {attempts}/{max_attempts}; queued for retry."
+                    )
+                    logs.append(f"{now_iso}: {reason}")
+                    conn.execute(
+                        """
+                        UPDATE tasks
+                        SET state = 'queued', progress = 0,
+                            checkpoint = 'Recovered after worker interruption · queued for retry',
+                            logs_json = ?, updated_at = ?, lease_owner = NULL,
+                            lease_expires_at = NULL, last_error = NULL
+                        WHERE id = ? AND state IN ('planning', 'running')
+                          AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                        """,
+                        (json.dumps(logs, ensure_ascii=False), now_iso, task_id, now_iso),
+                    )
+                else:
+                    reason = (
+                        f"Worker lease expired after {attempts} attempts; "
+                        "maximum crash-recovery attempts exhausted."
+                    )
+                    logs.append(f"{now_iso}: {reason}")
+                    conn.execute(
+                        """
+                        UPDATE tasks
+                        SET state = 'failed', progress = MIN(progress, 99),
+                            checkpoint = 'Failed · worker recovery limit reached',
+                            logs_json = ?, updated_at = ?, lease_owner = NULL,
+                            lease_expires_at = NULL, last_error = ?
+                        WHERE id = ? AND state IN ('planning', 'running')
+                          AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                        """,
+                        (json.dumps(logs, ensure_ascii=False), now_iso, reason, task_id, now_iso),
+                    )
+                if conn.execute("SELECT changes()").fetchone()[0]:
+                    recovered += 1
+
+            conn.commit()
+            return recovered
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _claim_next_task(self) -> Optional[Dict[str, Any]]:
+        """Atomically claim one queued task with a process-unique, expiring worker lease."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        lease_until = (now_dt + timedelta(seconds=self.lease_timeout_s)).isoformat()
         conn = self.db.connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """
                 SELECT * FROM tasks
@@ -171,9 +258,54 @@ class PersistentTaskWorker:
                 LIMIT 1
                 """
             ).fetchone()
+            if not row:
+                conn.commit()
+                return None
+
+            task_id = str(row["id"])
+            attempt_count = int(row["attempt_count"] or 0) + 1
+            logs = json.loads(row["logs_json"] or "[]")
+            logs.append(
+                f"{now_iso}: Claimed by {self.worker_id}; "
+                f"attempt {attempt_count}/{int(row['max_attempts'] or 3)}."
+            )
+            updated = conn.execute(
+                """
+                UPDATE tasks
+                SET state = 'planning', progress = 5,
+                    checkpoint = 'Checkpoint 1/3 · Worker lease acquired',
+                    attempt_count = ?, started_at = ?, lease_owner = ?,
+                    lease_expires_at = ?, last_error = NULL,
+                    logs_json = ?, updated_at = ?
+                WHERE id = ? AND state = 'queued'
+                """,
+                (
+                    attempt_count,
+                    now_iso,
+                    self.worker_id,
+                    lease_until,
+                    json.dumps(logs, ensure_ascii=False),
+                    now_iso,
+                    task_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                conn.rollback()
+                return None
+            claimed = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            result = dict(claimed) if claimed else None
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
+    def _process_next_task(self) -> int:
+        if self.control_plane and self.control_plane.is_emergency_locked():
+            return 0
+        row = self._claim_next_task()
         if not row:
             return 0
 
@@ -190,6 +322,8 @@ class PersistentTaskWorker:
                 checkpoint="Checkpoint 1/3 · Planning objective against live registered tools",
                 log_entry=f"Persistent worker picked up task '{title}'",
             )
+            if self._is_cancelled(task_id):
+                return 1
 
             if self._plan_task is None:
                 self._update_task(
@@ -411,29 +545,65 @@ class PersistentTaskWorker:
     def _is_cancelled(self, task_id: str) -> bool:
         conn = self.db.connect()
         try:
-            row = conn.execute("SELECT state FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            return bool(row and row["state"] == "cancelled")
+            row = conn.execute("SELECT state, lease_owner FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            return bool(
+                not row
+                or row["state"] in ("cancelled", "paused")
+                or row["lease_owner"] != self.worker_id
+            )
         finally:
             conn.close()
 
-    def _update_task(self, task_id: str, *, state: str, progress: int, checkpoint: str, log_entry: str) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+    def _update_task(self, task_id: str, *, state: str, progress: int, checkpoint: str, log_entry: str) -> bool:
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
         conn = self.db.connect()
         try:
-            row = conn.execute("SELECT logs_json, state FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if not row or row["state"] == "cancelled":
-                return
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT logs_json, state, lease_owner FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if (
+                not row
+                or row["state"] in ("cancelled", "paused")
+                or row["lease_owner"] != self.worker_id
+            ):
+                conn.commit()
+                return False
+
+            clean_log = redact_secrets(log_entry)
             logs = json.loads(row["logs_json"] or "[]")
-            logs.append(f"{now}: {redact_secrets(log_entry)}")
+            logs.append(f"{now}: {clean_log}")
+            terminal = state in ("completed", "failed", "waiting_permission", "paused", "cancelled")
+            lease_until = None if terminal else (now_dt + timedelta(seconds=self.lease_timeout_s)).isoformat()
+            last_error = clean_log[:1_000] if state in ("failed", "waiting_permission") else None
             conn.execute(
                 """
                 UPDATE tasks
-                SET state = ?, progress = ?, checkpoint = ?, logs_json = ?, updated_at = ?
-                WHERE id = ?
+                SET state = ?, progress = ?, checkpoint = ?, logs_json = ?,
+                    updated_at = ?, lease_owner = ?, lease_expires_at = ?, last_error = ?
+                WHERE id = ? AND lease_owner = ? AND state NOT IN ('cancelled', 'paused')
                 """,
-                (state, progress, checkpoint, json.dumps(logs), now, task_id),
+                (
+                    state,
+                    max(0, min(100, int(progress))),
+                    checkpoint,
+                    json.dumps(logs, ensure_ascii=False),
+                    now,
+                    None if terminal else self.worker_id,
+                    lease_until,
+                    last_error,
+                    task_id,
+                    self.worker_id,
+                ),
             )
+            changed = conn.execute("SELECT changes()").fetchone()[0] == 1
             conn.commit()
+            return changed
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
