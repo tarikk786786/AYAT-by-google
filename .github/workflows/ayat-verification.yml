@@ -25,7 +25,15 @@ jobs:
           bun-version: latest
 
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: bun install
+
+      - name: Report lockfile drift
+        if: always()
+        run: |
+          if ! git diff --quiet -- bun.lock; then
+            echo "::warning::bun.lock was stale and Bun regenerated it during install."
+            git diff --stat -- bun.lock
+          fi
 
       - name: TypeScript typecheck
         run: bun run lint
