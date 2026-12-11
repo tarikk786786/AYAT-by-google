@@ -266,6 +266,10 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     "enabled": bool(r["enabled"]),
                     "lastRunAt": r["last_run_at"],
                     "nextRunAt": r["next_run_at"],
+                    "lastStatus": r["last_status"],
+                    "lastError": r["last_error"],
+                    "leaseOwner": r["lease_owner"],
+                    "leaseExpiresAt": r["lease_expires_at"],
                 }
                 for r in rows
             ]
