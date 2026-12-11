@@ -13,6 +13,18 @@ import {
   validateSpokenLanguage,
   validateVadSettings,
 } from './ayatClient.ts';
+import {
+  detectScriptProfile,
+  RTL_ACCEPTANCE_SAMPLES,
+  segmentBidiText,
+} from './bidiScript.ts';
+import {
+  buildEnvVariableReport,
+  loadDynamicAppConfig,
+  ProviderCircuitBreaker,
+  resolveSafeProviderBaseUrl,
+  selectProviderForTask,
+} from './providerEngine.ts';
 
 test('92-phase tracker preserves exact numbering 1..92 with Phase 91 optional and Phase 92 build-time only', () => {
   assert.equal(PHASES_92.length, 92);
@@ -29,9 +41,10 @@ test('92-phase tracker preserves exact numbering 1..92 with Phase 91 optional an
   assert.equal(phase92?.buildTimeOnly, true);
 });
 
-test('Spoken-language contract strictly permits only Hinglish and Urdu', () => {
+test('Spoken-language contract strictly permits only Hinglish and Urdu (written Arabic never alters spoken policy)', () => {
   assert.equal(validateSpokenLanguage('hinglish').valid, true);
   assert.equal(validateSpokenLanguage('Urdu').valid, true);
+  assert.equal(validateSpokenLanguage('arabic').valid, false);
   assert.equal(validateSpokenLanguage('hindi').valid, false);
   assert.equal(validateSpokenLanguage('odia').valid, false);
   assert.equal(validateSpokenLanguage('english').valid, false);
@@ -61,6 +74,7 @@ test('Secret redaction strips synthetic provider keys and PATs from logs', () =>
     'nvapi-00000000000000000000000000000000',
     'hf_00000000000000000000000000000000',
     'gsk_00000000000000000000000000000000',
+    'vcp_00000000000000000000000000000000',
   ].join(' ');
   const cleaned = redactSecrets(raw);
   assert.equal(cleaned.includes('sk-0000'), false);
@@ -68,6 +82,7 @@ test('Secret redaction strips synthetic provider keys and PATs from logs', () =>
   assert.equal(cleaned.includes('nvapi-'), false);
   assert.equal(cleaned.includes('hf_'), false);
   assert.equal(cleaned.includes('gsk_'), false);
+  assert.equal(cleaned.includes('vcp_'), false);
   assert.equal(cleaned.includes('[REDACTED_SECRET]'), true);
 });
 
@@ -116,24 +131,169 @@ test('Canonical event deduplication removes duplicate eventIds and orders newest
   assert.equal(merged[1].eventId, 'e1');
 });
 
-test('Capability router prefers local-first free STT and skips deferred overlapping aggregators', () => {
+test('Capability router prefers local-first free STT and activates all requested cloud providers including AIMLAPI and Sarvam', () => {
   const sttRoute = selectProviderForCapability(DEFAULT_PROVIDER_CATALOG, 'stt', {
     preferLocalFirst: true,
     optimizeCost: true,
   });
   assert.equal(sttRoute.primary?.id, 'local_faster_whisper');
   assert.ok(sttRoute.fallbacks.some((p) => p.id === 'groq'));
+  assert.ok(sttRoute.fallbacks.some((p) => p.id === 'sarvam'));
 
   const llmRoute = selectProviderForCapability(DEFAULT_PROVIDER_CATALOG, 'llm', {
     preferLocalFirst: true,
     optimizeCost: true,
   });
   assert.equal(llmRoute.primary?.id, 'gemini');
-  assert.equal(
-    llmRoute.fallbacks.some((p) => p.id === 'aimlapi'),
-    false,
-    'Deferred AIML API should not enter primary LLM failover chain',
+  assert.ok(llmRoute.fallbacks.some((p) => p.id === 'openrouter'));
+  assert.ok(llmRoute.fallbacks.some((p) => p.id === 'aimlapi'));
+});
+
+test('Section 10 Arabic, Urdu, Roman Urdu, and Mixed-Direction corpus renders with accurate script separation and <bdi> isolation', () => {
+  assert.equal(RTL_ACCEPTANCE_SAMPLES.length, 6);
+
+  // 1. Arabic: السلام عليكم ورحمة الله وبركاته -> Noto Naskh Arabic, rtl, lang=ar
+  const arabic = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[0].text);
+  assert.equal(arabic.dir, 'rtl');
+  assert.equal(arabic.lang, 'ar');
+  assert.equal(arabic.fontClass, 'font-arabic');
+
+  // 2. Urdu: السلام علیکم، آپ کیسے ہیں؟ -> Noto Nastaliq Urdu, rtl, lang=ur
+  const urdu = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[1].text);
+  assert.equal(urdu.dir, 'rtl');
+  assert.equal(urdu.lang, 'ur');
+  assert.equal(urdu.fontClass, 'font-urdu');
+
+  // 3. Roman Urdu: Assalamualaikum, aap kaise hain? -> ltr, lang=ur
+  const romanUrdu = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[2].text, 'urdu');
+  assert.equal(romanUrdu.dir, 'ltr');
+  assert.equal(romanUrdu.lang, 'ur');
+
+  // 4. Mixed Urdu & English: السلام علیکم، AYAT is ready to help you.
+  const mixedUrdu = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[3].text);
+  assert.equal(mixedUrdu.dir, 'rtl');
+  assert.equal(mixedUrdu.lang, 'ur');
+  assert.equal(mixedUrdu.fontClass, 'font-urdu');
+  const mixedUrduSegments = segmentBidiText(RTL_ACCEPTANCE_SAMPLES[3].text, true);
+  assert.ok(
+    mixedUrduSegments.some((s) => s.isolateLtr && s.text.includes('AYAT is ready to help you')),
   );
+
+  // 5. Mixed Arabic & English: مرحباً، AYAT is ready.
+  const mixedArabic = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[4].text);
+  assert.equal(mixedArabic.dir, 'rtl');
+  assert.equal(mixedArabic.lang, 'ar');
+  assert.equal(mixedArabic.fontClass, 'font-arabic');
+  const mixedArabicSegments = segmentBidiText(RTL_ACCEPTANCE_SAMPLES[4].text, true);
+  assert.ok(mixedArabicSegments.some((s) => s.isolateLtr && s.text.includes('AYAT is ready')));
+  assert.ok(
+    mixedArabicSegments.map((s) => s.text).join('') === RTL_ACCEPTANCE_SAMPLES[4].text,
+    'Segmentation must preserve Arabic diacritics (tanwin) verbatim',
+  );
+
+  // 6. Long Urdu Paragraph
+  const longUrdu = detectScriptProfile(RTL_ACCEPTANCE_SAMPLES[5].text);
+  assert.equal(longUrdu.dir, 'rtl');
+  assert.equal(longUrdu.lang, 'ur');
+  assert.equal(longUrdu.fontClass, 'font-urdu');
+
+  // ZWNJ (\u200C) and ZWJ (\u200D) preservation check
+  const zwnjSample = 'مے\u200Cخانہ اور AYAT\u200DStudio';
+  const zwnjJoined = segmentBidiText(zwnjSample, true)
+    .map((s) => s.text)
+    .join('');
+  assert.equal(zwnjJoined, zwnjSample);
+});
+
+test('ProviderCircuitBreaker opens after 3 failures, transitions to half-open after cooldown, and recovers on success or reset', async () => {
+  const cb = new ProviderCircuitBreaker(3, 30);
+  assert.equal(cb.get('groq').circuitState, 'closed');
+  cb.recordFailure('groq', 'timeout 1');
+  cb.recordFailure('groq', 'timeout 2');
+  assert.equal(cb.isAvailable('groq'), true);
+  cb.recordFailure('groq', 'timeout 3');
+  assert.equal(cb.get('groq').circuitState, 'open');
+  assert.equal(cb.isAvailable('groq'), false);
+
+  // Wait for 30ms cooldown -> half_open
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(cb.get('groq').circuitState, 'half_open');
+  assert.equal(cb.isAvailable('groq'), true);
+
+  // Success closes circuit
+  cb.recordSuccess('groq', { tokens: 12 });
+  assert.equal(cb.get('groq').circuitState, 'closed');
+  assert.equal(cb.get('groq').estimatedTokens, 12);
+
+  // Manual reset clears open circuit
+  cb.recordFailure('deepseek', 'err 1');
+  cb.recordFailure('deepseek', 'err 2');
+  cb.recordFailure('deepseek', 'err 3');
+  assert.equal(cb.get('deepseek').circuitState, 'open');
+  cb.reset('deepseek');
+  assert.equal(cb.get('deepseek').circuitState, 'closed');
+});
+
+test('Task-based provider router supports manual override, default preservation, and skips open circuits', () => {
+  const configured = DEFAULT_PROVIDER_CATALOG.map((p) => ({
+    ...p,
+    configuredInEnv: true,
+    enabled: true,
+  }));
+
+  const codingRoute = selectProviderForTask(configured, 'coding', {
+    circuitStates: { deepseek: 'open' },
+  });
+  assert.notEqual(codingRoute.primary?.id, 'deepseek', 'Open-circuit DeepSeek must be bypassed');
+  assert.equal(codingRoute.primary?.id, 'openrouter');
+
+  const overrideRoute = selectProviderForTask(configured, 'fast_conversation', {
+    manualProviderId: 'nvidia_nim',
+  });
+  assert.equal(overrideRoute.primary?.id, 'nvidia_nim');
+
+  const defaultRoute = selectProviderForTask(configured, 'fast_conversation', {
+    defaultLlmProvider: 'openrouter',
+    preserveDefault: true,
+  });
+  assert.equal(defaultRoute.primary?.id, 'openrouter');
+});
+
+test('resolveSafeProviderBaseUrl enforces HTTPS official host allowlist and blocks SSRF overrides', () => {
+  const valid = resolveSafeProviderBaseUrl('openrouter', 'https://openrouter.ai/api/v1/');
+  assert.equal(valid.valid, true);
+  assert.equal(valid.url, 'https://openrouter.ai/api/v1');
+
+  const httpRejected = resolveSafeProviderBaseUrl('groq', 'http://api.groq.com/openai/v1');
+  assert.equal(httpRejected.valid, false);
+
+  const ssrfRejected = resolveSafeProviderBaseUrl('deepseek', 'https://169.254.169.254/latest/meta-data');
+  assert.equal(ssrfRejected.valid, false);
+  assert.equal(ssrfRejected.url, 'https://api.deepseek.com/v1');
+});
+
+test('Dynamic app config and 24-variable accountability matrix hydrate cleanly without leaking secrets', () => {
+  const fakeEnv = {
+    ASSISTANT_NAME: 'AYAT',
+    OWNER_NAME: 'Tarik',
+    DEFAULT_LLM_PROVIDER: 'openrouter',
+    DEFAULT_LLM_MODEL: 'google/gemini-2.0-flash-exp:free',
+    DEFAULT_TTS_PROVIDER: 'edge_tts',
+    DEFAULT_LANGUAGE_MODE: 'urdu',
+    WAKE_WORD_ENABLED: 'true',
+    WAKE_WORD_PHRASE: 'Hey Ayat',
+    OPENROUTER_API_KEY: 'sk-or-v1-synthetic-secret-value-never-leak',
+  };
+  const cfg = loadDynamicAppConfig(fakeEnv);
+  assert.equal(cfg.assistantName, 'AYAT');
+  assert.equal(cfg.ownerName, 'Tarik');
+  assert.equal(cfg.defaultLanguageMode, 'urdu');
+  assert.equal(cfg.wakeWordEnabled, true);
+
+  const report = buildEnvVariableReport(fakeEnv, cfg);
+  assert.equal(report.length, 24);
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes('sk-or-v1-synthetic-secret-value-never-leak'), false);
 });
 
 test('Consequential actions enforce explicit approval gate', () => {

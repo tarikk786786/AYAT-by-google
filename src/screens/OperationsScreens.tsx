@@ -7,7 +7,9 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { useState } from 'react';
 import { AYAT_19_SKILLS } from '../data/sampleStudioData.ts';
+import { fetchGitHubSummary, fetchVercelSummary } from '../lib/ayatClient.ts';
 import type {
   ApprovalRequest,
   BackupSnapshot,
@@ -16,63 +18,144 @@ import type {
   UpdateRelease,
 } from '../types/ayat.ts';
 
-export function BackupRecoveryScreen({ snapshots }: { snapshots: BackupSnapshot[] }) {
+export function BackupRecoveryScreen({
+  snapshots,
+  onCreateBackup,
+  onVerifyBackup,
+}: {
+  snapshots: BackupSnapshot[];
+  onCreateBackup?: () => Promise<void>;
+  onVerifyBackup?: (id: string) => Promise<{ ok: boolean; integrityCheck?: string; sha256Match?: boolean; error?: string }>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [drillNote, setDrillNote] = useState<string | null>(null);
+
+  const handleCreate = async () => {
+    if (!onCreateBackup) return;
+    setCreating(true);
+    setDrillNote(null);
+    try {
+      await onCreateBackup();
+      setDrillNote('Created real SQLite Backup API snapshot with SHA-256 digest.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleVerify = async (id: string) => {
+    if (!onVerifyBackup) return;
+    setVerifyingId(id);
+    setDrillNote(null);
+    try {
+      const res = await onVerifyBackup(id);
+      setDrillNote(
+        res.ok
+          ? `Restore Drill PASS (${id}): SHA-256 match=${String(res.sha256Match)}, PRAGMA integrity_check=${res.integrityCheck ?? 'ok'}`
+          : `Restore Drill FAILED (${id}): ${res.error ?? 'Integrity check failed'}`,
+      );
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
-      <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-2 text-xs text-slate-300">
-        <div className="flex items-center gap-2 font-semibold text-slate-100">
-          <HardDriveDownload className="h-4 w-4 text-cyan-400" />
-          <span>Encrypted Backups &amp; Restore Drills (Phase 80)</span>
+      <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-300">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 font-semibold text-slate-100">
+            <HardDriveDownload className="h-4 w-4 text-cyan-400" />
+            <span>Live SQLite Hot Backups &amp; Staging Restore Drills (Phase 80)</span>
+          </div>
+          <p className="text-slate-400">
+            Creates atomic <code>sqlite3.backup()</code> snapshots with SHA-256 verification and
+            staging <code>PRAGMA integrity_check</code> restore drills while excluding raw API keys.
+          </p>
         </div>
-        <p className="text-slate-400">
-          Backups encrypt SQLite memory, config, and phase logs with AES-256-GCM while deliberately
-          excluding raw API keys so restored instances cleanly re-link secrets via OS Keyring or
-          Server Secrets.
-        </p>
+        {onCreateBackup && (
+          <button
+            type="button"
+            disabled={creating}
+            onClick={() => void handleCreate()}
+            className="shrink-0 rounded-md bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-[#090B10] px-3.5 py-2 text-xs font-semibold cursor-pointer"
+          >
+            {creating ? 'Creating Snapshot...' : 'Create Live SQLite Snapshot'}
+          </button>
+        )}
       </div>
 
+      {drillNote && (
+        <div className="rounded-lg bg-emerald-500/12 border border-emerald-400/30 px-4 py-2.5 text-xs font-mono text-emerald-200">
+          {drillNote}
+        </div>
+      )}
+
       <div className="space-y-3">
-        {snapshots.map((b) => (
-          <div
-            key={b.id}
-            className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-2.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-mono font-semibold text-slate-100">{b.id}</span>
-                {b.isSample && (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                    SAMPLE
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 font-mono text-[11px]">
-                <span className="text-emerald-300">
-                  {b.integrityVerified ? 'SHA-256 Verified' : 'Unverified'}
-                </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-cyan-300 tabular-nums">{b.sizeMb} MB</span>
-              </div>
-            </div>
-            <div className="font-mono text-[11px] text-slate-500 break-all">
-              Cipher: {b.cipher} · SHA-256: {b.sha256}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 text-slate-300">
-                <span className="text-[10px] font-mono uppercase text-slate-500 block mb-1">
-                  Included
-                </span>
-                {b.includes.join(' · ')}
-              </div>
-              <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 text-slate-300">
-                <span className="text-[10px] font-mono uppercase text-slate-500 block mb-1">
-                  Excluded (Re-Link Checklist)
-                </span>
-                {b.excludes.join(' · ')}
-              </div>
-            </div>
+        {snapshots.length === 0 ? (
+          <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
+            No snapshots created yet. Click &ldquo;Create Live SQLite Snapshot&rdquo; to generate a verified backup.
           </div>
-        ))}
+        ) : (
+          snapshots.map((b) => (
+            <div
+              key={b.id}
+              className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-semibold text-slate-100">{b.id}</span>
+                  {b.isSample ? (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
+                      SAMPLE
+                    </span>
+                  ) : (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-emerald-500/15 text-emerald-300">
+                      LIVE SQLITE
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 font-mono text-[11px]">
+                  <span className={b.restoreDrillPassed ? 'text-emerald-300' : 'text-amber-300'}>
+                    {b.restoreDrillPassed
+                      ? 'Restore Drill PASS'
+                      : b.integrityVerified
+                        ? 'SHA-256 Verified'
+                        : 'Pending Drill'}
+                  </span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-cyan-300 tabular-nums">{b.sizeMb} MB</span>
+                  {!b.isSample && onVerifyBackup && (
+                    <button
+                      type="button"
+                      disabled={verifyingId === b.id}
+                      onClick={() => void handleVerify(b.id)}
+                      className="rounded bg-white/[0.08] hover:bg-white/[0.15] px-2.5 py-1 text-[11px] text-slate-100 cursor-pointer"
+                    >
+                      {verifyingId === b.id ? 'Verifying...' : 'Run Restore Drill'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="font-mono text-[11px] text-slate-500 break-all">
+                Cipher: {b.cipher} · SHA-256: {b.sha256}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 text-slate-300">
+                  <span className="text-[10px] font-mono uppercase text-slate-500 block mb-1">
+                    Included
+                  </span>
+                  {b.includes.join(' · ')}
+                </div>
+                <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 text-slate-300">
+                  <span className="text-[10px] font-mono uppercase text-slate-500 block mb-1">
+                    Excluded (Re-Link Checklist)
+                  </span>
+                  {b.excludes.join(' · ')}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
       </div>
     </div>
   );
@@ -235,18 +318,137 @@ export function DailyIntelligenceScreen({
 }
 
 export function DeveloperWorkforceScreen({ agents }: { agents: CodingAgentRecord[] }) {
+  const [ghData, setGhData] = useState<{
+    configured: boolean;
+    ok: boolean;
+    login?: string;
+    repoFullName?: string;
+    defaultBranch?: string | null;
+    branches?: string[];
+    commits?: { sha: string; message: string; date: string | null }[];
+    openPulls?: { number: number; title: string; state: string; url: string }[];
+    message?: string;
+  } | null>(null);
+  const [vcData, setVcData] = useState<{
+    configured: boolean;
+    ok: boolean;
+    username?: string;
+    projects?: { id: string; name: string; framework: string }[];
+    deployments?: { id: string; name: string; state: string; url: string | null }[];
+    readOnlyPolicy?: string;
+    message?: string;
+  } | null>(null);
+  const [loadingOps, setLoadingOps] = useState(false);
+
+  const inspectLiveOps = async () => {
+    setLoadingOps(true);
+    try {
+      const [gh, vc] = await Promise.all([
+        fetchGitHubSummary('tarikk786786/ayat'),
+        fetchVercelSummary(),
+      ]);
+      setGhData(gh);
+      setVcData(vc);
+    } finally {
+      setLoadingOps(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
-      <div className="rounded-xl bg-[#141923] border border-violet-400/25 p-4 space-y-1.5 text-xs">
-        <div className="flex items-center gap-2 font-semibold text-violet-200">
-          <Bot className="h-4 w-4 text-violet-300" />
-          <span>Build-Time Developer Workforce Only (Phase 92)</span>
+      <div className="rounded-xl bg-[#141923] border border-violet-400/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 font-semibold text-violet-200">
+            <Bot className="h-4 w-4 text-violet-300" />
+            <span>Build-Time Developer Workforce, GitHub &amp; Vercel Ops (Phase 92)</span>
+          </div>
+          <p className="text-slate-300 leading-relaxed">
+            Coordinates build-time coding tasks, 19 custom AYAT skills, and read-only GitHub &amp;
+            Vercel inspection. Never deploys automatically and never claims direct Claude Auto Mode
+            control.
+          </p>
         </div>
-        <p className="text-slate-300 leading-relaxed">
-          This workspace coordinates build-time coding tasks, branch ownership, ADRs, and the 19
-          custom AYAT engineering skills. It is <strong>not</strong> a second runtime assistant
-          brain, and AYAT Studio never claims direct remote control over Claude Auto Mode.
-        </p>
+        <button
+          type="button"
+          disabled={loadingOps}
+          onClick={inspectLiveOps}
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/30 px-3 py-1.5 text-xs font-medium cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loadingOps ? 'animate-spin' : ''}`} />
+          <span>{loadingOps ? 'Inspecting...' : 'Inspect GitHub & Vercel'}</span>
+        </button>
+      </div>
+
+      {/* Live GitHub & Vercel Inspectors */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-100">GitHub Official REST Inspector</h2>
+            <span className="font-mono text-[10px] text-slate-400">GITHUB_TOKEN</span>
+          </div>
+          {!ghData ? (
+            <p className="text-slate-400">
+              Click &ldquo;Inspect GitHub &amp; Vercel&rdquo; to query authorized branches, commits,
+              and open pull requests via server-side <code>GITHUB_TOKEN</code>.
+            </p>
+          ) : !ghData.ok ? (
+            <div className="rounded bg-[#0E1117] border border-white/[0.06] p-3 font-mono text-slate-400">
+              {ghData.message}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="font-mono text-emerald-300">
+                Authenticated as {ghData.login} · {ghData.repoFullName} ({ghData.defaultBranch})
+              </div>
+              <div className="text-slate-400 font-mono">
+                Branches: {(ghData.branches ?? []).join(', ') || 'None'}
+              </div>
+              <div className="space-y-1">
+                {(ghData.commits ?? []).slice(0, 3).map((c) => (
+                  <div key={c.sha} className="rounded bg-[#0E1117] px-2.5 py-1.5 font-mono text-[11px] text-slate-300 truncate">
+                    <span className="text-cyan-300 mr-2">{c.sha}</span>
+                    {c.message}
+                  </div>
+                ))}
+              </div>
+              <div className="text-slate-500 font-mono">
+                Open PRs: {ghData.openPulls?.length ?? 0}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-100">Vercel Projects &amp; Deployments</h2>
+            <span className="font-mono text-[10px] text-slate-400">VERCEL_TOKEN (Read-Only)</span>
+          </div>
+          {!vcData ? (
+            <p className="text-slate-400">
+              Click &ldquo;Inspect GitHub &amp; Vercel&rdquo; to read authorized Vercel projects and
+              latest deployment states via server-side <code>VERCEL_TOKEN</code>.
+            </p>
+          ) : !vcData.ok ? (
+            <div className="rounded bg-[#0E1117] border border-white/[0.06] p-3 font-mono text-slate-400">
+              {vcData.message}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="font-mono text-emerald-300">
+                Authenticated as {vcData.username} · {vcData.projects?.length ?? 0} projects
+              </div>
+              <div className="space-y-1">
+                {(vcData.deployments ?? []).slice(0, 3).map((d) => (
+                  <div key={d.id} className="rounded bg-[#0E1117] px-2.5 py-1.5 font-mono text-[11px] flex justify-between gap-2 text-slate-300">
+                    <span className="truncate">{d.name}</span>
+                    <span className="text-cyan-300 shrink-0">{d.state}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11px] text-slate-500">{vcData.readOnlyPolicy}</div>
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Agent Ownership & Worktrees */}

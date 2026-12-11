@@ -1,0 +1,90 @@
+"""AYAT Security, Permission Policy Engine, Secret Redaction & Short-Lived Approval Tokens."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Dict, Literal, Optional
+
+PermissionTier = Literal["read_only", "reversible", "external", "irreversible", "admin"]
+PolicyDecision = Literal["allow", "ask_every_time", "deny"]
+
+SECRET_PATTERNS = [
+    re.compile(r"\bAQ\.[A-Za-z0-9._-]{16,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bsk-or-v1-[0-9a-fA-F]{16,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bnvapi-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{12,}\b"),
+    re.compile(r"\bghp_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bvcp_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b", re.IGNORECASE),
+]
+
+CONSEQUENTIAL_TIERS = {"external", "irreversible", "admin"}
+
+
+def redact_secrets(text: str) -> str:
+    """Strips secret key prefixes before text can enter logs, memories, or exports."""
+    cleaned = text
+    for pattern in SECRET_PATTERNS:
+        cleaned = pattern.sub("[REDACTED_SECRET]", cleaned)
+    return cleaned
+
+
+def contains_secret(text: str) -> bool:
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+
+
+@dataclass
+class ApprovalToken:
+    token: str
+    action_id: str
+    expires_at: float
+
+
+class PermissionEngine:
+    """Default-deny policy engine for tools, connectors, desktop actions, and data deletion."""
+
+    def __init__(self, signing_key: Optional[bytes] = None) -> None:
+        self._signing_key = signing_key or secrets.token_bytes(32)
+        self._overrides: Dict[str, PolicyDecision] = {}
+
+    def set_policy(self, capability: str, decision: PolicyDecision) -> None:
+        self._overrides[capability] = decision
+
+    def evaluate(self, capability: str, tier: PermissionTier) -> PolicyDecision:
+        if capability in self._overrides:
+            # Consequential tiers cannot be silently downgraded to unconditional allow
+            if tier in CONSEQUENTIAL_TIERS and self._overrides[capability] == "allow":
+                return "ask_every_time"
+            return self._overrides[capability]
+        if tier == "read_only":
+            return "allow"
+        if tier == "reversible":
+            return "allow"
+        return "ask_every_time"
+
+    def issue_approval_token(self, action_id: str, ttl_seconds: int = 180) -> ApprovalToken:
+        expires_at = time.time() + ttl_seconds
+        payload = f"{action_id}:{int(expires_at)}".encode("utf-8")
+        sig = hmac.new(self._signing_key, payload, hashlib.sha256).hexdigest()
+        return ApprovalToken(token=f"{int(expires_at)}.{sig}", action_id=action_id, expires_at=expires_at)
+
+    def verify_approval_token(self, action_id: str, token: str) -> bool:
+        try:
+            exp_str, sig = token.split(".", 1)
+            exp = int(exp_str)
+        except ValueError:
+            return False
+        if time.time() > exp:
+            return False
+        payload = f"{action_id}:{exp}".encode("utf-8")
+        expected = hmac.new(self._signing_key, payload, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, expected)

@@ -1,0 +1,43 @@
+# AYAT Core Runtime — Python 3.11+ Dependencies (Windows Local-First, No Ollama Required)
+# Verified permissively licensed baseline per AYAT 92-Phase Master Specification.
+
+# Core API & Async Runtime
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+httpx>=0.27.0
+websockets>=13.1
+tenacity>=9.0.0
+apscheduler>=3.10.4
+structlog>=24.4.0
+
+# Persistence & Migrations (SQLite + FTS5 built into Python stdlib)
+sqlalchemy>=2.0.36
+alembic>=1.14.0
+
+# Security & Windows Secret Protection
+cryptography>=43.0.3
+keyring>=25.5.0
+
+# Voice Pipeline (Hinglish & Urdu Only; Silero VAD + faster-whisper + Piper/Edge TTS)
+onnxruntime>=1.19.2
+sounddevice>=0.5.1
+numpy>=1.26.4
+faster-whisper>=1.1.0
+edge-tts>=6.1.17
+# Optional local wake word & Piper Urdu (install after verifying voice model license):
+# openwakeword>=0.6.0
+# piper-tts>=1.2.0
+
+# Windows Desktop UI (Qt6) & Hardware / Automation (install on Windows 10/11 target)
+PySide6>=6.8.0; platform_system == "Windows"
+psutil>=6.1.0
+pywinauto>=0.6.8; platform_system == "Windows"
+pywin32>=308; platform_system == "Windows"
+playwright>=1.49.0
+
+# Packaging & Testing
+pytest>=8.3.3
+pytest-asyncio>=0.24.0
+pyinstaller>=6.11.0; platform_system == "Windows"

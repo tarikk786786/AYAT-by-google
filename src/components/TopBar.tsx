@@ -1,4 +1,4 @@
-import { AlertOctagon, Menu, Search, ShieldAlert, Wifi, WifiOff } from 'lucide-react';
+import { AlertOctagon, Languages, Menu, Search, ShieldAlert, Wifi, WifiOff } from 'lucide-react';
 import type { ConnectionMode, ConnectionStatus, ScreenId } from '../types/ayat.ts';
 import { NAV_ITEMS } from './Sidebar.tsx';
 
@@ -6,6 +6,9 @@ interface TopBarProps {
   activeScreen: ScreenId;
   connectionMode: ConnectionMode;
   connectionStatus: ConnectionStatus;
+  realtimeTransport: 'ws_connected' | 'sse_fallback' | 'reconnecting';
+  uiDirection: 'ltr' | 'rtl' | 'auto';
+  onCycleUiDirection: () => void;
   sampleDataEnabled: boolean;
   onToggleSampleData: () => void;
   onOpenConnectionModal: () => void;
@@ -21,6 +24,9 @@ export function TopBar({
   activeScreen,
   connectionMode,
   connectionStatus,
+  realtimeTransport,
+  uiDirection,
+  onCycleUiDirection,
   sampleDataEnabled,
   onToggleSampleData,
   onOpenConnectionModal,
@@ -39,6 +45,12 @@ export function TopBar({
       : connectionMode === 'paired_remote'
         ? 'MODE B · PAIRED'
         : 'MODE C · PREVIEW';
+  const transportLabel =
+    realtimeTransport === 'ws_connected'
+      ? 'WS LIVE'
+      : realtimeTransport === 'reconnecting'
+        ? 'WS RECONNECTING'
+        : 'SSE LIVE';
 
   return (
     <header className="sticky top-0 z-30 shrink-0 bg-[#0E1117]/95 backdrop-blur-md border-b border-white/[0.08]">
@@ -60,6 +72,14 @@ export function TopBar({
             <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-500 font-mono">
               <span>{modeLabel}</span>
               <span>·</span>
+              <span
+                className={
+                  realtimeTransport === 'ws_connected' ? 'text-emerald-400/90' : 'text-cyan-400/90'
+                }
+              >
+                {transportLabel}
+              </span>
+              <span>·</span>
               <span>
                 Last sync:{' '}
                 {lastSyncAt
@@ -71,6 +91,18 @@ export function TopBar({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* UI Direction Quick Toggle (LTR / RTL / Auto) */}
+          <button
+            type="button"
+            onClick={onCycleUiDirection}
+            title="Cycle UI Layout Direction (LTR / RTL / Auto)"
+            aria-label={`UI Direction: ${uiDirection.toUpperCase()}`}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-mono text-slate-300 bg-white/[0.04] ring-1 ring-white/[0.08] hover:bg-white/[0.08] cursor-pointer whitespace-nowrap"
+          >
+            <Languages className="h-3.5 w-3.5 text-cyan-400" />
+            <span className="uppercase">{uiDirection}</span>
+          </button>
+
           {/* Connection Status Button (desktop/tablet) */}
           <button
             type="button"

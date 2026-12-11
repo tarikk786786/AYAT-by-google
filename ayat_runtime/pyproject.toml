@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ayat-runtime"
+version = "0.9.2"
+description = "AYAT Personal AI Companion & Operating Environment — Unified Python Backend & Windows Qt Runtime"
+requires-python = ">=3.11"
+readme = "../README.md"
+authors = [{ name = "Tarik" }]
+
+[project.scripts]
+ayat-server = "ayat.api.app:main"
+ayat-desktop = "desktop_qt:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

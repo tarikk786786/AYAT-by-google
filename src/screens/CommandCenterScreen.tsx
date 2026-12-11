@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowUpRight,
+  Box,
   Cpu,
   HardDrive,
   Mic,
@@ -9,6 +10,8 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import { BidiText } from '../components/BidiText.tsx';
+import { VxeCore3D } from '../components/VxeCore3D.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import { PHASES_92 } from '../data/phases92.ts';
 import type {
@@ -20,7 +23,9 @@ import type {
   ConnectionStatus,
   HardwareSnapshot,
   ProviderRegistryItem,
+  RuntimeCapabilityItem,
   ScreenId,
+  SystemMetricsSnapshot,
   TaskRecord,
   VoiceState,
 } from '../types/ayat.ts';
@@ -30,6 +35,7 @@ interface CommandCenterScreenProps {
   onSetVoiceState: (next: VoiceState) => void;
   audioLevel: number;
   appearance: AppearanceConfig;
+  onToggle3dCore: () => void;
   connectionMode: ConnectionMode;
   connectionStatus: ConnectionStatus;
   sampleDataEnabled: boolean;
@@ -37,11 +43,14 @@ interface CommandCenterScreenProps {
   tasks: TaskRecord[];
   messages: ChatMessage[];
   hardware: HardwareSnapshot | null;
+  systemMetrics: SystemMetricsSnapshot | null;
+  capabilities: RuntimeCapabilityItem[];
   events: CanonicalEventEnvelope[];
   approvals: ApprovalRequest[];
   onNavigate: (screen: ScreenId) => void;
   onOpenConnectionModal: () => void;
   onReviewApproval: (req: ApprovalRequest) => void;
+  onTriggerBargeIn?: () => void;
 }
 
 export function CommandCenterScreen({
@@ -49,6 +58,7 @@ export function CommandCenterScreen({
   onSetVoiceState,
   audioLevel,
   appearance,
+  onToggle3dCore,
   connectionMode,
   connectionStatus,
   sampleDataEnabled,
@@ -56,11 +66,14 @@ export function CommandCenterScreen({
   tasks,
   messages,
   hardware,
+  systemMetrics,
+  capabilities,
   events,
   approvals,
   onNavigate,
   onOpenConnectionModal,
   onReviewApproval,
+  onTriggerBargeIn,
 }: CommandCenterScreenProps) {
   const configuredCloud = providers.filter((p) => !p.localFirst && p.configuredInEnv).length;
   const selectedProviders = providers.filter((p) => p.selectionStatus === 'selected').length;
@@ -73,20 +86,33 @@ export function CommandCenterScreen({
   ).length;
 
   const isConnected = connectionStatus === 'connected';
+  const use3dCore = appearance.orbLayout === 'core_3d';
+  const liveRamPct = systemMetrics
+    ? Math.round((systemMetrics.ramUsedGb / Math.max(systemMetrics.ramTotalGb, 0.1)) * 100)
+    : undefined;
+  const coreTelemetry = systemMetrics
+    ? { cpuPercent: systemMetrics.cpuPercent, ramPercent: liveRamPct, isSample: false }
+    : hardware
+      ? {
+          cpuPercent: hardware.cpuPercent,
+          ramPercent: Math.round((hardware.ramUsedGb / hardware.ramTotalGb) * 100),
+          isSample: hardware.isSample,
+        }
+      : undefined;
 
   return (
     <div className="space-y-5">
-      {/* Honest connection banner when Disconnected */}
+      {/* Honest runtime capability banner */}
       {!isConnected && (
         <div className="rounded-xl bg-[#141923] border border-white/[0.08] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-2.5 text-xs text-slate-300">
-            <Radio className="h-4 w-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+            <Radio className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              <strong className="font-mono text-rose-300">DISCONNECTED</strong> — Local AYAT Python
-              runtime is not attached ({connectionMode === 'preview' ? 'Mode C Preview' : connectionMode}).{' '}
-              {sampleDataEnabled
-                ? 'Explicit SAMPLE preview data is visible below; no local OS or external account actions execute.'
-                : 'Enable SAMPLE preview data to inspect control layouts, or connect your local AYAT daemon.'}
+              <strong className="font-mono text-emerald-300">GATEWAY + SQLITE FTS5 LIVE</strong>
+              {' · '}
+              <strong className="font-mono text-amber-300">WINDOWS DESKTOP (MODE A) DISCONNECTED</strong>
+              {' — '}
+              Live AI chat, SQLite memory, tasks, schedules, tools, and SHA-256 backups run now ({connectionMode}). Windows OS automation activates when paired locally.
             </span>
           </div>
           <button
@@ -94,34 +120,46 @@ export function CommandCenterScreen({
             onClick={onOpenConnectionModal}
             className="shrink-0 rounded-md bg-white/[0.07] hover:bg-white/[0.12] px-3 py-1.5 text-xs font-medium text-slate-100 cursor-pointer"
           >
-            Configure Connection
+            Configure Mode A/B
           </button>
         </div>
       )}
 
-      {/* Primary Hero Row: Focal VXE Core + Quick Command Telemetry */}
+      {/* Primary Hero Row: Focal 3D/2D VXE Core + Quick Command Telemetry */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <section className="xl:col-span-5 rounded-xl bg-[#141923] border border-white/[0.08] p-5 flex flex-col items-center justify-between min-h-[320px]">
-          <div className="w-full flex items-center justify-between text-xs">
+        <section className="xl:col-span-5 rounded-xl bg-[#141923] border border-white/[0.08] p-5 flex flex-col items-center justify-between min-h-[340px]">
+          <div className="w-full flex items-center justify-between text-xs gap-2">
             <span className="font-medium text-slate-200">AYAT Visual Core</span>
-            <span className="font-mono text-slate-400">Hinglish · Urdu</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggle3dCore}
+                className="inline-flex items-center gap-1 rounded bg-white/[0.06] hover:bg-white/[0.12] px-2 py-0.5 text-[11px] font-mono text-cyan-300 cursor-pointer"
+              >
+                <Box className="h-3 w-3" />
+                <span>{use3dCore ? '3D WebGL' : '2D HUD'}</span>
+              </button>
+              <span className="font-mono text-slate-400">Hinglish · Urdu</span>
+            </div>
           </div>
 
-          <VxeOrb
-            voiceState={voiceState}
-            audioLevel={audioLevel}
-            appearance={appearance}
-            size={208}
-            telemetry={
-              hardware
-                ? {
-                    cpuPercent: hardware.cpuPercent,
-                    ramPercent: Math.round((hardware.ramUsedGb / hardware.ramTotalGb) * 100),
-                    isSample: hardware.isSample,
-                  }
-                : undefined
-            }
-          />
+          {use3dCore ? (
+            <VxeCore3D
+              voiceState={voiceState}
+              audioLevel={audioLevel}
+              appearance={appearance}
+              height={224}
+              telemetry={coreTelemetry}
+            />
+          ) : (
+            <VxeOrb
+              voiceState={voiceState}
+              audioLevel={audioLevel}
+              appearance={appearance}
+              size={208}
+              telemetry={coreTelemetry}
+            />
+          )}
 
           <div className="w-full space-y-2.5 pt-2">
             <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -130,7 +168,10 @@ export function CommandCenterScreen({
                   <button
                     key={st}
                     type="button"
-                    onClick={() => onSetVoiceState(st)}
+                    onClick={() => {
+                      onSetVoiceState(st);
+                      if (st === 'interrupting') onTriggerBargeIn?.();
+                    }}
                     className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase transition-colors cursor-pointer ${
                       voiceState === st
                         ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40'
@@ -143,7 +184,7 @@ export function CommandCenterScreen({
               )}
             </div>
             <div className="text-center text-[11px] text-slate-500">
-              UI state preview · Voice pipeline authority lives in local AYAT Python runtime
+              Clicking BARGE-IN executes the live Python TrueBargeInController &amp; broadcasts over WS
             </div>
           </div>
         </section>
@@ -155,7 +196,7 @@ export function CommandCenterScreen({
             <button
               type="button"
               onClick={() => onNavigate('provider-hub')}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-cyan-400/30 p-3.5 text-left transition-colors cursor-pointer"
+              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-cyan-400/30 p-3.5 text-start transition-colors cursor-pointer"
             >
               <div className="text-[11px] text-slate-400 flex items-center justify-between">
                 <span>API Registry</span>
@@ -172,7 +213,7 @@ export function CommandCenterScreen({
             <button
               type="button"
               onClick={() => onNavigate('phase-tracker')}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-violet-400/30 p-3.5 text-left transition-colors cursor-pointer"
+              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-violet-400/30 p-3.5 text-start transition-colors cursor-pointer"
             >
               <div className="text-[11px] text-slate-400 flex items-center justify-between">
                 <span>92-Phase Spec</span>
@@ -189,7 +230,7 @@ export function CommandCenterScreen({
             <button
               type="button"
               onClick={() => onNavigate('permissions-security')}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-amber-400/30 p-3.5 text-left transition-colors cursor-pointer"
+              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-amber-400/30 p-3.5 text-start transition-colors cursor-pointer"
             >
               <div className="text-[11px] text-slate-400 flex items-center justify-between">
                 <span>Approval Gate</span>
@@ -199,27 +240,73 @@ export function CommandCenterScreen({
                 {pendingApprovals.length}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {sampleDataEnabled ? 'SAMPLE queue' : 'No pending items'}
+                {pendingApprovals.length > 0 ? 'Awaiting owner' : 'All clear'}
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => onNavigate('hardware-system')}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-blue-400/30 p-3.5 text-left transition-colors cursor-pointer"
+              className="rounded-xl bg-[#141923] border border-white/[0.08] hover:border-blue-400/30 p-3.5 text-start transition-colors cursor-pointer"
             >
               <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                <span>Host Profile</span>
+                <span>Gateway Host</span>
                 <HardDrive className="h-3.5 w-3.5 text-blue-400" />
               </div>
               <div className="mt-1.5 text-xl font-semibold text-slate-100 tabular-nums">
-                {hardware ? hardware.profile : 'Offline'}
+                {systemMetrics ? `${systemMetrics.cpuPercent}% CPU` : hardware ? hardware.profile : 'Offline'}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
-                {hardware ? 'SAMPLE · No-Ollama' : 'Local host needed'}
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                {systemMetrics
+                  ? `LIVE · ${systemMetrics.ramUsedGb}/${systemMetrics.ramTotalGb} GB`
+                  : 'No-Ollama profile'}
               </div>
             </button>
           </div>
+
+          {/* Live Capabilities Strip */}
+          {capabilities.length > 0 && (
+            <div className="rounded-xl bg-[#141923] border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              {capabilities.slice(0, 6).map((cap) => {
+                const shortLabel: Record<string, string> = {
+                  sqlite_fts5_memory: 'SQLite FTS5',
+                  unified_brain_streaming: 'AI Brain',
+                  tasks_schedules_approvals: 'Tasks & Approvals',
+                  sqlite_backup_restore: 'SHA-256 Backups',
+                  voice_barge_in_engine: 'Voice Barge-In',
+                  windows_desktop_automation: 'Windows OS',
+                  playwright_browser_automation: 'Playwright',
+                };
+                const badgeText =
+                  shortLabel[cap.id] ||
+                  cap.label
+                    .replace(/[,&]/g, '')
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .join(' ');
+                return (
+                  <span
+                    key={cap.id}
+                    title={cap.detail}
+                    className={`rounded px-2 py-0.5 ${
+                      cap.status === 'live_available'
+                        ? 'bg-emerald-500/12 text-emerald-300'
+                        : cap.status === 'requires_windows_local_host'
+                          ? 'bg-amber-500/12 text-amber-300'
+                          : 'bg-rose-500/12 text-rose-300'
+                    }`}
+                  >
+                    {badgeText} ·{' '}
+                    {cap.status === 'live_available'
+                      ? 'LIVE'
+                      : cap.status === 'requires_windows_local_host'
+                        ? 'MODE A'
+                        : 'NEEDS KEY'}
+                  </span>
+                );
+              })}
+            </div>
+          )}
 
           {/* Conversation Preview & Quick Actions */}
           <div className="flex-1 rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
@@ -255,7 +342,11 @@ export function CommandCenterScreen({
                       </span>
                       <span>{m.providerUsed ?? 'AYAT Runtime'}</span>
                     </div>
-                    <p className="text-slate-200 line-clamp-2 leading-relaxed">{m.content}</p>
+                    <BidiText
+                      text={m.content}
+                      languageHint={m.language}
+                      className="text-slate-200 line-clamp-2"
+                    />
                   </div>
                 ))}
               </div>

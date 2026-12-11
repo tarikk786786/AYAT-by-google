@@ -1,0 +1,86 @@
+"""AYAT Runtime Configuration — Zero-secret-leak dynamic settings loader (No Ollama/GPU/API key required to boot)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Mapping, Optional
+
+ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "urdu")
+
+
+def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
+    """Enforces AYAT's mandatory spoken-language contract: Hinglish and Urdu only."""
+    clean = (candidate or "").strip().lower()
+    if clean in ALLOWED_SPOKEN_LANGUAGES:
+        return True, clean, None
+    return (
+        False,
+        "hinglish",
+        f'Spoken language "{candidate}" is blocked by AYAT policy. Only Hinglish and Urdu are permitted.',
+    )
+
+
+@dataclass(frozen=True)
+class AyatConfig:
+    assistant_name: str = "AYAT"
+    owner_name: str = "Tarik"
+    host: str = "127.0.0.1"
+    port: int = 8000
+    data_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data"))
+    db_path: Path = field(default_factory=lambda: Path("ayat_runtime/data/ayat.sqlite3"))
+    backup_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data/backups"))
+    default_llm_provider: str = "openrouter"
+    default_llm_model: str = "openai/gpt-4o-mini"
+    default_tts_provider: str = "piper_urdu"
+    default_language_mode: str = "hinglish"
+    wake_word_enabled: bool = False
+    wake_word_phrase: str = "Hey Ayat"
+    vad_threshold: float = 0.5
+    vad_min_speech_ms: int = 250
+    vad_min_silence_ms: int = 700
+    vad_max_speech_s: float = 30.0
+    ollama_required: bool = False
+
+    @classmethod
+    def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "AyatConfig":
+        src = env if env is not None else os.environ
+        data_dir = Path(src.get("AYAT_DATA_DIR", "ayat_runtime/data"))
+        db_path = Path(src.get("AYAT_DB_PATH", str(data_dir / "ayat.sqlite3")))
+        backup_dir = Path(src.get("AYAT_BACKUP_DIR", str(data_dir / "backups")))
+
+        ok, normalized_lang, _ = validate_spoken_language(src.get("DEFAULT_LANGUAGE_MODE", "hinglish"))
+        lang = normalized_lang if ok else "hinglish"
+
+        return cls(
+            assistant_name=(src.get("ASSISTANT_NAME") or "AYAT").strip() or "AYAT",
+            owner_name=(src.get("OWNER_NAME") or "Tarik").strip() or "Tarik",
+            host=src.get("AYAT_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            port=int(src.get("AYAT_PORT", "8000")),
+            data_dir=data_dir,
+            db_path=db_path,
+            backup_dir=backup_dir,
+            default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "openrouter").strip().lower(),
+            default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "openai/gpt-4o-mini").strip(),
+            default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
+            default_language_mode=lang,
+            wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
+            wake_word_phrase=(src.get("WAKE_WORD_PHRASE") or "Hey Ayat").strip(),
+        )
+
+    def public_summary(self) -> Dict[str, object]:
+        """Safe configuration view — guaranteed free of secrets."""
+        return {
+            "assistantName": self.assistant_name,
+            "ownerName": self.owner_name,
+            "host": self.host,
+            "port": self.port,
+            "defaultLlmProvider": self.default_llm_provider,
+            "defaultLlmModel": self.default_llm_model,
+            "defaultTtsProvider": self.default_tts_provider,
+            "defaultLanguageMode": self.default_language_mode,
+            "wakeWordEnabled": self.wake_word_enabled,
+            "wakeWordPhrase": self.wake_word_phrase,
+            "ollamaRequired": False,
+        }

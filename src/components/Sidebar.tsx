@@ -1,14 +1,18 @@
 import {
   Activity,
+  Bell,
   Bot,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Cpu,
   Database,
+  FileText,
   Globe,
   HardDriveDownload,
   KeyRound,
   LayoutDashboard,
+  Layers,
   ListChecks,
   MessageSquare,
   Mic,
@@ -36,35 +40,39 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  // Core
+  // Core (4)
   { id: 'command-center', label: 'Command Center', shortLabel: 'Command', group: 'Core', icon: LayoutDashboard },
   { id: 'conversation', label: 'Conversation', shortLabel: 'Chat', group: 'Core', icon: MessageSquare },
   { id: 'voice-lab', label: 'Voice Laboratory', shortLabel: 'Voice Lab', group: 'Core', icon: Mic },
   { id: 'phase-tracker', label: '92-Phase Tracker', shortLabel: '92 Phases', group: 'Core', icon: ListChecks },
 
-  // Models & Capabilities
+  // Models & Capabilities (3)
   { id: 'provider-hub', label: 'Provider Hub', shortLabel: 'Providers', group: 'Models & APIs', icon: Cpu },
   { id: 'credentials', label: 'API & Credentials', shortLabel: 'Credentials', group: 'Models & APIs', icon: KeyRound },
   { id: 'tools-mcp', label: 'Tools, Skills & MCP', shortLabel: 'Tools & MCP', group: 'Models & APIs', icon: Wrench },
 
-  // Execution & Workspace
+  // Execution & Workspace (7)
   { id: 'task-center', label: 'Task Center', shortLabel: 'Tasks', group: 'Workspace', icon: Activity },
   { id: 'research-center', label: 'Research Center', shortLabel: 'Research', group: 'Workspace', icon: Search },
   { id: 'desktop-control', label: 'Desktop Control', shortLabel: 'Desktop', group: 'Workspace', icon: Monitor },
-  { id: 'media-display', label: 'Media & Displays', shortLabel: 'Media', group: 'Workspace', icon: Tv },
+  { id: 'browser-automation', label: 'Browser Automation', shortLabel: 'Browser', group: 'Workspace', icon: Compass },
+  { id: 'notifications-scheduler', label: 'Schedules & Alerts', shortLabel: 'Schedules', group: 'Workspace', icon: Bell },
+  { id: 'multi-display', label: 'Multi-Display', shortLabel: 'Displays', group: 'Workspace', icon: Layers },
+  { id: 'media-display', label: 'Media & Cinema', shortLabel: 'Media', group: 'Workspace', icon: Tv },
 
-  // Companion & Hardware
+  // Companion & Hardware (3)
   { id: 'companion-avatar', label: 'Companion & Avatar', shortLabel: 'Companion', group: 'Experience', icon: Sparkles },
   { id: 'appearance', label: 'Appearance Studio', shortLabel: 'Appearance', group: 'Experience', icon: Palette },
   { id: 'hardware-system', label: 'Hardware & System', shortLabel: 'Hardware', group: 'Experience', icon: Radio },
 
-  // Connectors & Trust
+  // Connectors & Trust (5)
   { id: 'integrations', label: 'Integration Center', shortLabel: 'Integrations', group: 'Trust & Data', icon: Globe },
   { id: 'phone-devices', label: 'Phone & Devices', shortLabel: 'Devices', group: 'Trust & Data', icon: Smartphone },
   { id: 'memory-center', label: 'Memory Center', shortLabel: 'Memory', group: 'Trust & Data', icon: Database },
   { id: 'permissions-security', label: 'Permissions & Security', shortLabel: 'Security', group: 'Trust & Data', icon: ShieldCheck },
+  { id: 'audit-logs', label: 'Audit & Event Logs', shortLabel: 'Audit Logs', group: 'Trust & Data', icon: FileText },
 
-  // Operations & Dev
+  // Operations & Dev (4)
   { id: 'backup-recovery', label: 'Backup & Recovery', shortLabel: 'Backups', group: 'Operations', icon: HardDriveDownload },
   { id: 'updates-reliability', label: 'Updates & Reliability', shortLabel: 'Updates', group: 'Operations', icon: RefreshCw },
   { id: 'daily-intelligence', label: 'Daily Intelligence', shortLabel: 'Daily Intel', group: 'Operations', icon: Sparkles },
@@ -124,7 +132,7 @@ export function Sidebar({
                   >
                     <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-cyan-300' : 'text-slate-500'}`} />
                     {!isCollapsed && (
-                      <span className="truncate flex-1 text-left">{item.label}</span>
+                      <span className="truncate flex-1 text-start">{item.label}</span>
                     )}
                     {!isCollapsed &&
                       item.id === 'permissions-security' &&
@@ -147,7 +155,7 @@ export function Sidebar({
     <>
       {/* Desktop sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#0E1117] border-r border-white/[0.08] transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#0E1117] border-e border-white/[0.08] transition-[width] duration-200 ${
           collapsed ? 'w-16' : 'w-60'
         }`}
       >
@@ -197,7 +205,7 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-68 max-w-[82vw] flex flex-col bg-[#0E1117] border-r border-white/[0.1] h-full">
+          <aside className="relative z-10 w-68 max-w-[82vw] flex flex-col bg-[#0E1117] border-e border-white/[0.1] h-full">
             <div className="h-14 flex items-center justify-between px-4 border-b border-white/[0.08]">
               <div className="flex items-center gap-2.5">
                 <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 flex items-center justify-center text-[#090B10] font-bold text-xs">

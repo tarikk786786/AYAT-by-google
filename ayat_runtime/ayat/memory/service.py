@@ -1,0 +1,178 @@
+"""AYAT Memory Service — Consent-Based, Provenance-Tracked, Secret-Excluding SQLite FTS5 Store."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from ayat.db.database import AyatDatabase
+from ayat.security.permissions import contains_secret, redact_secrets
+
+VALID_CATEGORIES = ("preference", "fact", "project", "relationship", "routine", "episodic", "task")
+
+
+class MemoryService:
+    def __init__(self, db: AyatDatabase) -> None:
+        self.db = db
+
+    def add_memory(
+        self,
+        category: str,
+        summary: str,
+        provenance: str,
+        confidence: float = 0.92,
+        consent_granted: bool = True,
+        scope: str = "personal",
+        sensitivity: str = "standard",
+        retention_days: Optional[int] = None,
+    ) -> Dict[str, object]:
+        if not consent_granted:
+            raise PermissionError("Cannot store durable memory without explicit user consent.")
+        if contains_secret(summary):
+            raise ValueError("Memory rejected: secrets, API keys, and credentials are strictly excluded from memory.")
+        clean_cat = category if category in VALID_CATEGORIES else "fact"
+        clean_summary = redact_secrets(summary.strip())
+        if not clean_summary:
+            raise ValueError("Memory summary cannot be empty.")
+
+        now = datetime.now(timezone.utc).isoformat()
+        mem_id = f"mem-{uuid.uuid4().hex[:10]}"
+        conn = self.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO memories (
+                    id, category, summary, provenance, confidence, consent_granted,
+                    scope, sensitivity, retention_days, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    mem_id,
+                    clean_cat,
+                    clean_summary,
+                    provenance.strip() or "User confirmation",
+                    max(0.0, min(1.0, float(confidence))),
+                    1,
+                    scope,
+                    sensitivity,
+                    retention_days,
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO memories_fts (id, category, summary, provenance) VALUES (?, ?, ?, ?)",
+                (mem_id, clean_cat, clean_summary, provenance),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_memory(mem_id) or {"id": mem_id}
+
+    def get_memory(self, mem_id: str) -> Optional[Dict[str, object]]:
+        conn = self.db.connect()
+        try:
+            row = conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)).fetchone()
+            return self._row_to_dict(row) if row else None
+        finally:
+            conn.close()
+
+    def list_memories(self, limit: int = 100) -> List[Dict[str, object]]:
+        conn = self.db.connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM memories ORDER BY updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [self._row_to_dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def search(self, query: str, limit: int = 20) -> List[Dict[str, object]]:
+        """Searches memories via SQLite FTS5 (Unicode61) with safe fallback for Arabic/Urdu substrings."""
+        q = query.strip()
+        if not q:
+            return self.list_memories(limit=limit)
+
+        conn = self.db.connect()
+        try:
+            # First try FTS5 match (safe quoting to avoid FTS syntax injection)
+            safe_fts = '"' + q.replace('"', '""') + '"'
+            rows = conn.execute(
+                """
+                SELECT m.* FROM memories m
+                JOIN memories_fts f ON m.id = f.id
+                WHERE memories_fts MATCH ?
+                ORDER BY m.confidence DESC, m.updated_at DESC
+                LIMIT ?
+                """,
+                (safe_fts, limit),
+            ).fetchall()
+            if not rows:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memories
+                    WHERE summary LIKE ? OR provenance LIKE ? OR category LIKE ?
+                    ORDER BY confidence DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (like, like, like, limit),
+                ).fetchall()
+            return [self._row_to_dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def update_memory(self, mem_id: str, new_summary: str) -> Optional[Dict[str, object]]:
+        if contains_secret(new_summary):
+            raise ValueError("Memory update rejected: secrets cannot be stored in memory.")
+        clean = redact_secrets(new_summary.strip())
+        now = datetime.now(timezone.utc).isoformat()
+        conn = self.db.connect()
+        try:
+            cur = conn.execute(
+                "UPDATE memories SET summary = ?, updated_at = ? WHERE id = ?",
+                (clean, now, mem_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            conn.execute("UPDATE memories_fts SET summary = ? WHERE id = ?", (clean, mem_id))
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_memory(mem_id)
+
+    def delete_memory(self, mem_id: str) -> bool:
+        conn = self.db.connect()
+        try:
+            cur = conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+            conn.execute("DELETE FROM memories_fts WHERE id = ?", (mem_id,))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def export_all(self) -> Dict[str, object]:
+        return {
+            "exportedAt": datetime.now(timezone.utc).isoformat(),
+            "secretsExcluded": True,
+            "count": len(self.list_memories(limit=10000)),
+            "records": self.list_memories(limit=10000),
+        }
+
+    @staticmethod
+    def _row_to_dict(row: object) -> Dict[str, object]:
+        r = dict(row)  # type: ignore[arg-type]
+        return {
+            "id": r["id"],
+            "category": r["category"],
+            "summary": r["summary"],
+            "provenance": r["provenance"],
+            "confidence": r["confidence"],
+            "consentGranted": bool(r["consent_granted"]),
+            "scope": r["scope"],
+            "sensitivity": r["sensitivity"],
+            "retentionDays": r["retention_days"] if r["retention_days"] is not None else "indefinite",
+            "secretsExcluded": True,
+            "timestamp": r["updated_at"],
+        }

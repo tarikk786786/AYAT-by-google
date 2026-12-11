@@ -276,10 +276,419 @@ export async function fetchServerProviders(): Promise<{
   return res.json();
 }
 
-export async function testServerProvider(providerId: string): Promise<ProviderHealthCheckResponse> {
+export async function testServerProvider(
+  providerId: string,
+  force = false,
+): Promise<ProviderHealthCheckResponse> {
   const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force }),
   });
   return res.json();
 }
+
+export async function verifyAllServerProviders(): Promise<{
+  results: ProviderHealthCheckResponse[];
+  providers: ProviderRegistryItem[];
+  verifiedAt: string;
+}> {
+  const res = await fetch('/api/providers/verify-all', { method: 'POST' });
+  if (!res.ok) throw new Error(`Verify-all failed (${res.status})`);
+  return res.json();
+}
+
+export async function resetProviderCircuit(providerId: string): Promise<{ ok: boolean }> {
+  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/reset-circuit`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function fetchRuntimeConfig(): Promise<{
+  config: import('./providerEngine.ts').DynamicAppConfig;
+  variables: import('./providerEngine.ts').EnvVariableReportRow[];
+  checkedAt: string;
+}> {
+  const res = await fetch('/api/config/runtime');
+  if (!res.ok) throw new Error(`Failed to fetch runtime config (${res.status})`);
+  return res.json();
+}
+
+export async function runBoundedInference(payload: {
+  prompt: string;
+  task: import('./providerEngine.ts').RoutingTaskType;
+  manualProviderId?: string | null;
+  preserveDefault?: boolean;
+  language?: SpokenLanguage;
+  maxTokens?: number;
+}): Promise<{
+  ok: boolean;
+  providerId?: string;
+  providerName?: string;
+  model?: string;
+  output?: string;
+  latencyMs?: number;
+  estimatedTokens?: number;
+  failoverUsed?: boolean;
+  attempts?: { providerId: string; ok: boolean; latencyMs: number; error?: string }[];
+  rationale?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/providers/infer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function fetchGitHubSummary(repo = 'tarikk786786/ayat'): Promise<{
+  configured: boolean;
+  ok: boolean;
+  login?: string;
+  repoFullName?: string;
+  repoAccessible?: boolean;
+  defaultBranch?: string | null;
+  branches?: string[];
+  commits?: { sha: string; message: string; date: string | null }[];
+  openPulls?: { number: number; title: string; state: string; url: string }[];
+  message?: string;
+  checkedAt?: string;
+}> {
+  const res = await fetch(`/api/integrations/github/summary?repo=${encodeURIComponent(repo)}`);
+  return res.json();
+}
+
+export async function fetchVercelSummary(): Promise<{
+  configured: boolean;
+  ok: boolean;
+  username?: string;
+  projects?: { id: string; name: string; framework: string }[];
+  deployments?: { id: string; name: string; state: string; url: string | null; createdAt: string | null }[];
+  readOnlyPolicy?: string;
+  message?: string;
+  checkedAt?: string;
+}> {
+  const res = await fetch('/api/integrations/vercel/summary');
+  return res.json();
+}
+
+// =========================================================================
+// Live Full-Stack Python SQLite FTS5 & Streaming Chat Client Helpers
+// =========================================================================
+
+export async function fetchRuntimeCapabilities(): Promise<{
+  ok: boolean;
+  checkedAt: string;
+  capabilities: import('../types/ayat.ts').RuntimeCapabilityItem[];
+}> {
+  const res = await fetch('/api/runtime/capabilities');
+  if (!res.ok) throw new Error(`Capabilities check failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchSystemMetrics(): Promise<import('../types/ayat.ts').SystemMetricsSnapshot> {
+  const res = await fetch('/api/system/metrics');
+  if (!res.ok) throw new Error(`System metrics failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchConversationHistory(sessionId = 'primary'): Promise<{
+  ok: boolean;
+  messages: import('../types/ayat.ts').ChatMessage[];
+}> {
+  const res = await fetch(`/api/conversation/history?sessionId=${encodeURIComponent(sessionId)}`);
+  return res.json();
+}
+
+export async function clearConversationHistory(sessionId = 'primary'): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/conversation/clear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId }),
+  });
+  return res.json();
+}
+
+export async function streamChatMessage(
+  payload: {
+    message: string;
+    language: import('../types/ayat.ts').WrittenLanguage;
+    sessionId?: string;
+    manualProviderId?: string | null;
+  },
+  callbacks: {
+    onMeta?: (meta: { intent: string; memoryRefs: string[]; userMessage?: import('../types/ayat.ts').ChatMessage }) => void;
+    onDelta?: (delta: { text: string; providerId: string; model: string }) => void;
+    onDone?: (done: {
+      assistantMessage: import('../types/ayat.ts').ChatMessage;
+      providerId: string;
+      providerName: string;
+      model: string;
+      latencyMs: number;
+      memoryRefs: string[];
+    }) => void;
+    onError?: (error: string) => void;
+  },
+): Promise<void> {
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok || !res.body) {
+    const errText = await res.text().catch(() => `HTTP ${res.status}`);
+    callbacks.onError?.(errText || `Stream failed (${res.status})`);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+
+    for (const block of blocks) {
+      const lines = block.split('\n');
+      let evtName = 'message';
+      let dataStr = '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) evtName = line.slice(6).trim();
+        if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+      }
+      if (!dataStr) continue;
+      try {
+        const parsed = JSON.parse(dataStr);
+        if (evtName === 'meta') callbacks.onMeta?.(parsed);
+        else if (evtName === 'delta') callbacks.onDelta?.(parsed);
+        else if (evtName === 'done') callbacks.onDone?.(parsed);
+        else if (evtName === 'error') callbacks.onError?.(parsed.error || 'Stream error');
+      } catch {
+        // Ignore malformed SSE block
+      }
+    }
+  }
+}
+
+export async function fetchMemories(query = ''): Promise<{
+  ok: boolean;
+  records: import('../types/ayat.ts').MemoryRecord[];
+}> {
+  const url = query.trim() ? `/api/memory?q=${encodeURIComponent(query.trim())}` : '/api/memory';
+  const res = await fetch(url);
+  return res.json();
+}
+
+export async function storeMemoryRecord(payload: {
+  category: import('../types/ayat.ts').MemoryRecord['category'];
+  summary: string;
+  provenance?: string;
+}): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
+  const res = await fetch('/api/memory/store', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function updateMemoryRecord(
+  id: string,
+  summary: string,
+): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
+  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ summary }),
+  });
+  return res.json();
+}
+
+export async function deleteMemoryRecord(id: string): Promise<{ ok: boolean; deleted?: boolean }> {
+  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return res.json();
+}
+
+export async function exportMemoriesJson(): Promise<{ ok: boolean; export?: Record<string, unknown> }> {
+  const res = await fetch('/api/memory/export');
+  return res.json();
+}
+
+export async function fetchTasks(): Promise<{ ok: boolean; tasks: import('../types/ayat.ts').TaskRecord[] }> {
+  const res = await fetch('/api/tasks');
+  return res.json();
+}
+
+export async function createTaskRecord(payload: {
+  title: string;
+  objective: string;
+  assignedAgent?: string;
+}): Promise<{ ok: boolean; task?: import('../types/ayat.ts').TaskRecord; error?: string }> {
+  const res = await fetch('/api/tasks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function transitionTaskRecord(
+  id: string,
+  action: 'pause' | 'resume' | 'cancel',
+): Promise<{ ok: boolean; task?: import('../types/ayat.ts').TaskRecord }> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+  return res.json();
+}
+
+export async function fetchSchedules(): Promise<{
+  ok: boolean;
+  schedules: import('../types/ayat.ts').ScheduleRecord[];
+}> {
+  const res = await fetch('/api/schedules');
+  return res.json();
+}
+
+export async function createScheduleRecord(payload: {
+  name: string;
+  cronExpr: string;
+  action: string;
+  channel: string;
+}): Promise<{ ok: boolean; schedule?: import('../types/ayat.ts').ScheduleRecord; error?: string }> {
+  const res = await fetch('/api/schedules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function toggleScheduleRecord(id: string): Promise<{ ok: boolean; enabled?: boolean }> {
+  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+  return res.json();
+}
+
+export async function deleteScheduleRecord(id: string): Promise<{ ok: boolean }> {
+  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return res.json();
+}
+
+export async function fetchRuntimeTools(): Promise<{
+  ok: boolean;
+  tools: { name: string; description: string; riskTier: string; enabled: boolean }[];
+}> {
+  const res = await fetch('/api/tools');
+  return res.json();
+}
+
+export async function executeRuntimeTool(
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<{ ok: boolean; status?: string; result?: unknown; error?: string }> {
+  const res = await fetch(`/api/tools/${encodeURIComponent(name)}/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ arguments: args }),
+  });
+  return res.json();
+}
+
+export async function fetchMcpServers(): Promise<{
+  ok: boolean;
+  servers: import('../types/ayat.ts').McpServerRecord[];
+}> {
+  const res = await fetch('/api/mcp/servers');
+  return res.json();
+}
+
+export async function connectMcpServer(payload: {
+  name: string;
+  transport: 'mcp_stdio' | 'mcp_http';
+  endpoint: string;
+  capabilities?: string[];
+}): Promise<{ ok: boolean; server?: import('../types/ayat.ts').McpServerRecord; error?: string }> {
+  const res = await fetch('/api/mcp/servers/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function disconnectMcpServer(id: string): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/mcp/servers/disconnect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  return res.json();
+}
+
+export async function fetchBackups(): Promise<{
+  ok: boolean;
+  snapshots: import('../types/ayat.ts').BackupSnapshot[];
+}> {
+  const res = await fetch('/api/backups');
+  return res.json();
+}
+
+export async function createLiveBackup(): Promise<{
+  ok: boolean;
+  snapshot?: import('../types/ayat.ts').BackupSnapshot;
+  error?: string;
+}> {
+  const res = await fetch('/api/backups/create', { method: 'POST' });
+  return res.json();
+}
+
+export async function verifyLiveBackup(id: string): Promise<{
+  ok: boolean;
+  integrityCheck?: string;
+  sha256Match?: boolean;
+  error?: string;
+}> {
+  const res = await fetch(`/api/backups/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+  return res.json();
+}
+
+export async function fetchAuditEvents(limit = 120): Promise<{
+  ok: boolean;
+  events: CanonicalEventEnvelope[];
+}> {
+  const res = await fetch(`/api/audit?limit=${limit}`);
+  return res.json();
+}
+
+export async function triggerVoiceBargeIn(reason = 'studio_barge_in_trigger'): Promise<{
+  ok: boolean;
+  result?: { flushedChunks: number; ttsCancelled: boolean; state: string };
+}> {
+  const res = await fetch('/api/voice/interrupt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return res.json();
+}
+
+export async function fetchLiveIntegrations(): Promise<{
+  ok: boolean;
+  connectors: import('../types/ayat.ts').IntegrationConnector[];
+}> {
+  const res = await fetch('/api/integrations');
+  return res.json();
+}
+
+export async function selectPreferredProvider(providerId: string): Promise<{ ok: boolean; providerId?: string }> {
+  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/select`, { method: 'POST' });
+  return res.json();
+}
+
+

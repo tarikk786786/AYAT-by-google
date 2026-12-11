@@ -21,6 +21,12 @@ export type VoiceState =
  */
 export type SpokenLanguage = 'hinglish' | 'urdu';
 
+/**
+ * Written text display & input languages supported by AYAT Studio.
+ * Adding Arabic writing support never alters the spoken Hinglish/Urdu policy.
+ */
+export type WrittenLanguage = 'hinglish' | 'urdu' | 'arabic';
+
 export type ScreenId =
   | 'command-center'
   | 'conversation'
@@ -31,6 +37,9 @@ export type ScreenId =
   | 'task-center'
   | 'research-center'
   | 'desktop-control'
+  | 'browser-automation'
+  | 'notifications-scheduler'
+  | 'multi-display'
   | 'companion-avatar'
   | 'appearance'
   | 'hardware-system'
@@ -39,6 +48,7 @@ export type ScreenId =
   | 'phone-devices'
   | 'memory-center'
   | 'permissions-security'
+  | 'audit-logs'
   | 'backup-recovery'
   | 'updates-reliability'
   | 'daily-intelligence'
@@ -112,6 +122,16 @@ export interface ProviderRegistryItem {
   lastTestedAt: string | null;
   lastLatencyMs: number | null;
   lastTestMessage: string;
+  circuitState?: 'closed' | 'open' | 'half_open';
+  lastAuthResult?: 'authenticated' | 'failed' | 'not_configured' | 'local_only' | 'untested';
+  requestsTotal?: number;
+  requestsSucceeded?: number;
+  requestsFailed?: number;
+  estimatedTokens?: number;
+  lastSuccessAt?: string | null;
+  lastError?: string | null;
+  discoveredModels?: string[];
+  activeBaseUrl?: string;
   isSample?: boolean;
 }
 
@@ -146,7 +166,7 @@ export interface ChatMessage {
   sessionId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  language?: SpokenLanguage;
+  language?: WrittenLanguage;
   timestamp: string;
   providerUsed?: string;
   toolActivity?: { name: string; status: 'completed' | 'blocked' | 'sample'; summary: string }[];
@@ -404,12 +424,13 @@ export interface PhaseRecord {
 
 export interface AppearanceConfig {
   accent: 'cyan' | 'violet' | 'blue';
-  orbLayout: 'command_hud' | 'compact_orb' | 'avatar_core' | 'minimal';
+  orbLayout: 'core_3d' | 'command_hud' | 'compact_orb' | 'avatar_core' | 'minimal';
   glowIntensity: 'low' | 'balanced' | 'high';
   particlesEnabled: boolean;
   audioReactive: boolean;
   density: 'comfortable' | 'dense';
   reducedMotion: boolean;
+  uiDirection: 'ltr' | 'rtl' | 'auto';
 }
 
 export interface PersonaConfig {
@@ -424,3 +445,53 @@ export interface PersonaConfig {
   transparentAiDisclosure: true;
   expressionState: 'calm' | 'attentive' | 'thinking' | 'warm' | 'focused';
 }
+
+export interface ScheduleRecord {
+  id: string;
+  name: string;
+  cronExpr: string;
+  action: string;
+  channel: string;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  isSample?: boolean;
+}
+
+export interface McpServerRecord {
+  id: string;
+  name: string;
+  transport: 'mcp_stdio' | 'mcp_http';
+  endpoint: string;
+  status: string;
+  capabilities: string[];
+  lastCheckedAt: string | null;
+  lastMessage: string;
+}
+
+export interface RuntimeCapabilityItem {
+  id: string;
+  label: string;
+  status: 'live_available' | 'blocked_by_external_credentials' | 'requires_windows_local_host';
+  detail: string;
+}
+
+export interface SystemMetricsSnapshot {
+  ok: boolean;
+  source: 'gateway_cloud_container_live' | 'local_host_live';
+  windowsDesktopConnected: boolean;
+  platform: string;
+  arch: string;
+  hostname: string;
+  cpuModel: string;
+  cpuCores: number;
+  cpuPercent: number;
+  ramUsedGb: number;
+  ramTotalGb: number;
+  gatewayRssMb: number;
+  uptimeSec: number;
+  nodeVersion: string;
+  ollamaRequired: boolean;
+  checkedAt: string;
+}
+

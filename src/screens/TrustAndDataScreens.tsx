@@ -189,18 +189,52 @@ export function PhoneDevicesScreen({
 
 export function MemoryCenterScreen({
   memories,
+  onStoreMemory,
+  onSearchMemory,
   onRequestDeleteMemory,
 }: {
   memories: MemoryRecord[];
+  onStoreMemory?: (payload: {
+    category: MemoryRecord['category'];
+    summary: string;
+    provenance: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSearchMemory?: (query: string) => Promise<void>;
   onRequestDeleteMemory: (mem: MemoryRecord) => void;
 }) {
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<MemoryRecord['category']>('preference');
+  const [summary, setSummary] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const filtered = memories.filter(
     (m) =>
       !query.trim() ||
       m.summary.toLowerCase().includes(query.toLowerCase()) ||
       m.category.toLowerCase().includes(query.toLowerCase()),
   );
+
+  const handleAddMemory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onStoreMemory || !summary.trim()) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const res = await onStoreMemory({
+        category,
+        summary: summary.trim(),
+        provenance: 'AYAT Studio Memory Center',
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Failed to store memory.');
+      } else {
+        setSummary('');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const exportMemories = () => {
     const blob = new Blob([JSON.stringify(memories, null, 2)], { type: 'application/json' });
@@ -214,14 +248,68 @@ export function MemoryCenterScreen({
 
   return (
     <div className="space-y-4">
+      {/* Add Persistent SQLite FTS5 Memory */}
+      {onStoreMemory && (
+        <form
+          onSubmit={handleAddMemory}
+          className="rounded-xl bg-[#141923] border border-cyan-400/25 p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-100 flex items-center gap-2">
+              <Database className="h-4 w-4 text-cyan-400" />
+              <span>Store Persistent Personal Memory (Python SQLite Unicode61 FTS5)</span>
+            </span>
+            <span className="font-mono text-[10px] text-emerald-300">SECRETS AUTO-BLOCKED</span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as MemoryRecord['category'])}
+              className="rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-2 text-xs text-slate-100"
+            >
+              <option value="preference">Preference</option>
+              <option value="fact">Fact</option>
+              <option value="project">Project</option>
+              <option value="relationship">Relationship</option>
+              <option value="routine">Routine</option>
+            </select>
+            <input
+              type="text"
+              dir="auto"
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="Store fact in English, Hinglish, Urdu (اردو), or Arabic (العربية)..."
+              className="flex-1 rounded-md bg-[#0E1117] border border-white/[0.1] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+            <button
+              type="submit"
+              disabled={saving || !summary.trim()}
+              className="rounded-md bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-[#090B10] px-4 py-2 text-xs font-semibold cursor-pointer shrink-0"
+            >
+              {saving ? 'Storing...' : 'Store to SQLite'}
+            </button>
+          </div>
+          {errorMsg && (
+            <div className="rounded bg-rose-500/15 border border-rose-400/30 px-3 py-1.5 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
+        </form>
+      )}
+
       <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-3.5 flex flex-col sm:flex-row items-center gap-2.5">
         <div className="relative flex-1 w-full">
           <Search className="h-4 w-4 text-slate-500 absolute left-3 top-2.5" />
           <input
             type="text"
+            dir="auto"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search personal memory by topic, provenance, or category..."
+            onChange={(e) => {
+              const v = e.target.value;
+              setQuery(v);
+              void onSearchMemory?.(v);
+            }}
+            placeholder="FTS5 search across English, Hinglish, Urdu, and Arabic memories..."
             className="w-full rounded-md bg-[#0E1117] border border-white/[0.1] pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
         </div>
@@ -236,46 +324,60 @@ export function MemoryCenterScreen({
       </div>
 
       <div className="space-y-2.5">
-        {filtered.map((mem) => (
-          <div
-            key={mem.id}
-            className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                <Database className="h-3.5 w-3.5 text-violet-400" />
-                <span className="uppercase text-violet-300">{mem.category}</span>
-                <span className="text-slate-500">·</span>
-                <span className="text-slate-400">
-                  Confidence: {Math.round(mem.confidence * 100)}%
-                </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-emerald-300">
-                  {mem.secretsExcluded ? 'Secrets Excluded' : 'Audit Needed'}
-                </span>
-                {mem.isSample && (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-300">
-                    SAMPLE
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-100 leading-relaxed">{mem.summary}</p>
-              <div className="text-[11px] font-mono text-slate-500">
-                Provenance: {mem.provenance} · Retention:{' '}
-                {mem.retentionDays === 'indefinite' ? 'Indefinite' : `${mem.retentionDays} days`}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onRequestDeleteMemory(mem)}
-              className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-500/12 hover:bg-rose-500/22 text-rose-200 px-2.5 py-1.5 text-xs cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete</span>
-            </button>
+        {filtered.length === 0 ? (
+          <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-6 text-center text-xs text-slate-400">
+            No memory records found in SQLite FTS5. Store a memory above to verify cross-reload persistence.
           </div>
-        ))}
+        ) : (
+          filtered.map((mem) => (
+            <div
+              key={mem.id}
+              className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  <Database className="h-3.5 w-3.5 text-violet-400" />
+                  <span className="uppercase text-violet-300">{mem.category}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-slate-400">
+                    Confidence: {Math.round(mem.confidence * 100)}%
+                  </span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-emerald-300">
+                    {mem.secretsExcluded ? 'Secrets Excluded' : 'Audit Needed'}
+                  </span>
+                  {mem.isSample ? (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-300">
+                      SAMPLE
+                    </span>
+                  ) : (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] bg-emerald-500/15 text-emerald-300">
+                      LIVE SQLITE
+                    </span>
+                  )}
+                </div>
+                <p dir="auto" className="text-xs text-slate-100 leading-relaxed">
+                  {mem.summary}
+                </p>
+                <div className="text-[11px] font-mono text-slate-500">
+                  Provenance: {mem.provenance} · Retention:{' '}
+                  {mem.retentionDays === 'indefinite' || !mem.retentionDays
+                    ? 'Indefinite'
+                    : `${mem.retentionDays} days`}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onRequestDeleteMemory(mem)}
+                className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-500/12 hover:bg-rose-500/22 text-rose-200 px-2.5 py-1.5 text-xs cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete</span>
+              </button>
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

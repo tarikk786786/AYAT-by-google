@@ -1,16 +1,28 @@
 import { GoogleGenAI } from '@google/genai';
 import 'dotenv/config';
 import express from 'express';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
 import { DEFAULT_PROVIDER_CATALOG } from './src/data/sampleStudioData.ts';
 import {
   redactSecrets,
   selectProviderForCapability,
+  validateSpokenLanguage,
   validateVadSettings,
 } from './src/lib/ayatClient.ts';
+import {
+  buildEnvVariableReport,
+  loadDynamicAppConfig,
+  ProviderCircuitBreaker,
+  selectProviderForTask,
+  type RoutingTaskType,
+} from './src/lib/providerEngine.ts';
 import type {
   CanonicalEventEnvelope,
   ProviderCategory,
@@ -24,9 +36,9 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-// Simple in-memory rate limiter for gateway API routes (60 req/min per IP)
+// Per-IP rate limiter for gateway API routes (90 req/min)
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
-function checkRateLimit(ip: string, limit = 60, windowMs = 60_000): boolean {
+function checkRateLimit(ip: string, limit = 90, windowMs = 60_000): boolean {
   const now = Date.now();
   const entry = rateBucket.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -38,8 +50,85 @@ function checkRateLimit(ip: string, limit = 60, windowMs = 60_000): boolean {
   return true;
 }
 
-// Short-lived health check cache to avoid hammering provider rate limits
 const healthCache = new Map<string, { expiresAt: number; result: ProviderHealthCheckResponse }>();
+const circuitBreaker = new ProviderCircuitBreaker(3, 60_000);
+
+interface PythonBridgeResult {
+  ok: boolean;
+  error?: string;
+  [key: string]: unknown;
+}
+
+async function runPythonBridge<T extends PythonBridgeResult = PythonBridgeResult>(
+  op: string,
+  payload: Record<string, unknown> = {},
+  timeoutMs = 10_000,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const scriptPath = path.join(__dirname, 'ayat_runtime', 'bridge_cli.py');
+    const pythonPath = path.join(__dirname, 'ayat_runtime');
+    const child = spawn('python3', [scriptPath], {
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        PYTHONPATH: pythonPath,
+        PYTHONIOENCODING: 'utf-8',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      reject(new Error(`Python bridge timeout on op "${op}"`));
+    }, timeoutMs);
+
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on('close', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const trimmed = stdout.trim();
+      if (!trimmed) {
+        reject(new Error(redactSecrets(stderr.trim() || `Empty bridge output for "${op}"`)));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(trimmed) as T;
+        resolve(parsed);
+      } catch {
+        reject(new Error(redactSecrets(`Invalid JSON from Python bridge (${op}): ${trimmed.slice(0, 180)}`)));
+      }
+    });
+
+    child.stdin.write(JSON.stringify({ op, payload }), 'utf8');
+    child.stdin.end();
+  });
+}
+
+function getRuntimeConfig() {
+  return loadDynamicAppConfig(process.env);
+}
 
 function getEnvSecret(provider: ProviderRegistryItem): string | null {
   if (!provider.envVarName) return null;
@@ -77,34 +166,113 @@ function isPrivateOrMetadataHost(hostname: string): boolean {
   return false;
 }
 
+function getProviderActiveBaseUrl(providerId: string): string | undefined {
+  const cfg = getRuntimeConfig();
+  switch (providerId) {
+    case 'openrouter':
+      return cfg.providerBaseUrls.openrouter;
+    case 'groq':
+      return cfg.providerBaseUrls.groq;
+    case 'deepseek':
+      return cfg.providerBaseUrls.deepseek;
+    case 'nvidia_nim':
+      return cfg.providerBaseUrls.nvidia_nim;
+    case 'aimlapi':
+      return cfg.providerBaseUrls.aimlapi;
+    case 'huggingface':
+      return cfg.providerBaseUrls.huggingface;
+    case 'sarvam':
+      return cfg.providerBaseUrls.sarvam;
+    default:
+      return undefined;
+  }
+}
+
 function buildRuntimeProviders(): ProviderRegistryItem[] {
   return DEFAULT_PROVIDER_CATALOG.map((item) => {
+    const metrics = circuitBreaker.get(item.id);
+    const activeBaseUrl = getProviderActiveBaseUrl(item.id) ?? item.officialEndpoint;
+
     if (item.localFirst) {
       return {
         ...item,
         configuredInEnv: false,
         health: 'local_runtime_only',
+        circuitState: 'closed',
+        lastAuthResult: 'local_only',
+        requestsTotal: metrics.requestsTotal,
+        requestsSucceeded: metrics.requestsSucceeded,
+        requestsFailed: metrics.requestsFailed,
+        estimatedTokens: metrics.estimatedTokens,
+        lastSuccessAt: metrics.lastSuccessAt,
+        lastError: metrics.lastError,
+        discoveredModels: item.models,
+        activeBaseUrl,
       };
     }
+
     const configured = Boolean(getEnvSecret(item));
     const cached = healthCache.get(item.id)?.result;
     return {
       ...item,
       configuredInEnv: configured,
-      health: cached
-        ? cached.health
-        : configured
-          ? 'untested'
-          : 'not_configured',
+      health:
+        metrics.circuitState === 'open'
+          ? 'unreachable'
+          : cached
+            ? cached.health
+            : configured
+              ? 'untested'
+              : 'not_configured',
       lastTestedAt: cached ? cached.checkedAt : item.lastTestedAt,
       lastLatencyMs: cached ? cached.latencyMs : item.lastLatencyMs,
       lastTestMessage: cached
         ? cached.message
         : configured
-          ? `${item.envVarName} detected on server. Click Test to verify live connectivity.`
+          ? `${item.envVarName} active on server. Click Live Test or Verify All.`
           : `${item.envVarName} not configured in server Secrets.`,
+      circuitState: metrics.circuitState,
+      lastAuthResult: configured ? metrics.lastAuthResult : 'not_configured',
+      requestsTotal: metrics.requestsTotal,
+      requestsSucceeded: metrics.requestsSucceeded,
+      requestsFailed: metrics.requestsFailed,
+      estimatedTokens: metrics.estimatedTokens,
+      lastSuccessAt: metrics.lastSuccessAt,
+      lastError: metrics.lastError,
+      discoveredModels: metrics.discoveredModels.length > 0 ? metrics.discoveredModels : item.models,
+      activeBaseUrl,
     };
   });
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  retries = 1,
+  timeoutMs = 8000,
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.status >= 500 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<ProviderHealthCheckResponse> {
@@ -130,11 +298,12 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
       health: 'not_configured',
       latencyMs: null,
       statusCode: null,
-      message: `${provider.envVarName} is not configured in server environment Secrets.`,
+      message: `${provider.envVarName} is not configured in server Secrets.`,
       checkedAt,
     };
   }
 
+  const cfg = getRuntimeConfig();
   const start = Date.now();
   try {
     if (provider.id === 'gemini') {
@@ -146,6 +315,15 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
       });
       const latencyMs = Date.now() - start;
       const ok = Boolean(response.text);
+      if (ok) {
+        circuitBreaker.recordSuccess('gemini', {
+          tokens: 12,
+          models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-embedding-001'],
+          auth: 'authenticated',
+        });
+      } else {
+        circuitBreaker.recordFailure('gemini', 'Empty text payload from Gemini', 'failed');
+      }
       return {
         providerId: provider.id,
         ok,
@@ -153,9 +331,10 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
         latencyMs,
         statusCode: 200,
         message: ok
-          ? `Live @google/genai check passed (${latencyMs}ms).`
+          ? `Authenticated & live inference passed (${latencyMs}ms via @google/genai).`
           : 'Gemini responded with empty text payload.',
         checkedAt,
+        modelCount: 3,
       };
     }
 
@@ -167,19 +346,23 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
 
     switch (provider.id) {
       case 'groq':
-        endpoint = 'https://api.groq.com/openai/v1/models';
+        endpoint = `${cfg.providerBaseUrls.groq}/models`;
         headers.Authorization = `Bearer ${secret}`;
         break;
       case 'openrouter':
-        endpoint = 'https://openrouter.ai/api/v1/models';
+        endpoint = `${cfg.providerBaseUrls.openrouter}/models`;
         headers.Authorization = `Bearer ${secret}`;
         break;
       case 'deepseek':
-        endpoint = 'https://api.deepseek.com/v1/models';
+        endpoint = `${cfg.providerBaseUrls.deepseek}/models`;
         headers.Authorization = `Bearer ${secret}`;
         break;
       case 'nvidia_nim':
-        endpoint = 'https://integrate.api.nvidia.com/v1/models';
+        endpoint = `${cfg.providerBaseUrls.nvidia_nim}/models`;
+        headers.Authorization = `Bearer ${secret}`;
+        break;
+      case 'aimlapi':
+        endpoint = `${cfg.providerBaseUrls.aimlapi}/models`;
         headers.Authorization = `Bearer ${secret}`;
         break;
       case 'huggingface':
@@ -192,12 +375,9 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
         headers['X-GitHub-Api-Version'] = '2022-11-28';
         break;
       case 'sarvam':
-        endpoint = 'https://api.sarvam.ai/v1/models';
+        endpoint = `${cfg.providerBaseUrls.sarvam}/text-to-speech`;
         headers['api-subscription-key'] = secret;
-        break;
-      case 'aimlapi':
-        endpoint = 'https://api.aimlapi.com/v1/models';
-        headers.Authorization = `Bearer ${secret}`;
+        headers['Content-Type'] = 'application/json';
         break;
       case 'vercel':
         endpoint = 'https://api.vercel.com/v2/user';
@@ -215,46 +395,70 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
         };
     }
 
-    const res = await fetch(endpoint, {
-      method: 'GET',
-      headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(7000),
-    });
+    const res =
+      provider.id === 'sarvam'
+        ? await fetchWithRetry(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              inputs: ['Namaste'],
+              target_language_code: 'hi-IN',
+              speaker: 'meera',
+              model: 'bulbul:v1',
+            }),
+          })
+        : await fetchWithRetry(endpoint, { method: 'GET', headers });
+
     const latencyMs = Date.now() - start;
 
     if (!res.ok) {
+      const msg = `Official endpoint returned HTTP ${res.status}. Verify API key, scope, or quota.`;
+      circuitBreaker.recordFailure(provider.id, msg, 'failed');
       return {
         providerId: provider.id,
         ok: false,
         health: res.status === 401 || res.status === 403 ? 'unreachable' : 'degraded',
         latencyMs,
         statusCode: res.status,
-        message: `Official endpoint returned HTTP ${res.status}. Verify key scope or quota.`,
+        message: msg,
         checkedAt,
       };
     }
 
     let modelCount: number | undefined;
+    let discoveredModels: string[] = [];
     let identity: string | undefined;
     try {
       const json = (await res.json()) as Record<string, unknown>;
-      if (Array.isArray(json.data)) modelCount = json.data.length;
+      if (Array.isArray(json.data)) {
+        modelCount = json.data.length;
+        discoveredModels = json.data
+          .map((m) => (m && typeof m === 'object' && 'id' in m ? String((m as { id: unknown }).id) : ''))
+          .filter(Boolean)
+          .slice(0, 20);
+      }
       if (typeof json.login === 'string') identity = json.login;
       if (typeof json.name === 'string') identity = json.name;
       if (json.user && typeof (json.user as Record<string, unknown>).username === 'string') {
         identity = String((json.user as Record<string, unknown>).username);
       }
     } catch {
-      // Non-JSON or truncated payload still counts as reachable HTTP 200
+      // Non-JSON response still counts as reachable HTTP 200
     }
+
+    circuitBreaker.recordSuccess(provider.id, {
+      models: discoveredModels,
+      auth: 'authenticated',
+    });
 
     const detail =
       modelCount !== undefined
         ? `${modelCount} models discovered`
         : identity
-          ? `Authenticated identity: ${identity}`
-          : 'Authenticated endpoint reachable';
+          ? `Authenticated as ${identity}`
+          : provider.id === 'sarvam'
+            ? 'Bulbul TTS authentication & synthesis verified'
+            : 'Authenticated endpoint reachable';
 
     return {
       providerId: provider.id,
@@ -270,16 +474,123 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
   } catch (err) {
     const latencyMs = Date.now() - start;
     const rawMsg = err instanceof Error ? err.message : 'Network error';
+    const cleanMsg = redactSecrets(`Live probe failed: ${rawMsg}`);
+    circuitBreaker.recordFailure(provider.id, cleanMsg, 'failed');
     return {
       providerId: provider.id,
       ok: false,
       health: 'unreachable',
       latencyMs,
       statusCode: null,
-      message: redactSecrets(`Live probe failed: ${rawMsg}`),
+      message: cleanMsg,
       checkedAt,
     };
   }
+}
+
+async function callSingleInferenceProvider(
+  provider: ProviderRegistryItem,
+  prompt: string,
+  maxTokens: number,
+  systemPrompt: string,
+): Promise<{ output: string; model: string; tokens: number; latencyMs: number }> {
+  const secret = getEnvSecret(provider);
+  if (!secret) {
+    throw new Error(`${provider.envVarName} not configured`);
+  }
+  const cfg = getRuntimeConfig();
+  const start = Date.now();
+
+  if (provider.id === 'gemini') {
+    const ai = new GoogleGenAI({ apiKey: secret });
+    const model = 'gemini-2.5-flash';
+    const response = await ai.models.generateContent({
+      model,
+      contents: `${systemPrompt}\n\nUser: ${prompt}`,
+      config: { maxOutputTokens: maxTokens },
+    });
+    const text = response.text?.trim() || '';
+    if (!text) throw new Error('Gemini returned empty response');
+    const tokens = response.usageMetadata?.totalTokenCount ?? Math.ceil((prompt.length + text.length) / 4);
+    return { output: text, model, tokens, latencyMs: Date.now() - start };
+  }
+
+  let baseUrl = '';
+  let model = provider.models[0] || 'gpt-4o-mini';
+  const extraHeaders: Record<string, string> = {};
+
+  switch (provider.id) {
+    case 'openrouter':
+      baseUrl = cfg.providerBaseUrls.openrouter;
+      model = cfg.defaultLlmModel || 'openai/gpt-4o-mini';
+      extraHeaders['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
+      extraHeaders['X-Title'] = `${cfg.assistantName} Studio`;
+      break;
+    case 'groq':
+      baseUrl = cfg.providerBaseUrls.groq;
+      model = 'llama-3.1-8b-instant';
+      break;
+    case 'deepseek':
+      baseUrl = cfg.providerBaseUrls.deepseek;
+      model = 'deepseek-chat';
+      break;
+    case 'nvidia_nim':
+      baseUrl = cfg.providerBaseUrls.nvidia_nim;
+      model = 'meta/llama-3.3-70b-instruct';
+      break;
+    case 'aimlapi':
+      baseUrl = cfg.providerBaseUrls.aimlapi;
+      model = 'gpt-4o-mini';
+      break;
+    case 'huggingface':
+      baseUrl = cfg.providerBaseUrls.huggingface;
+      model = 'meta-llama/Llama-3.2-3B-Instruct';
+      break;
+    default:
+      throw new Error(`Provider ${provider.id} does not support chat inference`);
+  }
+
+  const res = await fetchWithRetry(
+    `${baseUrl}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+        ...extraHeaders,
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        temperature: 0.3,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    },
+    1,
+    12_000,
+  );
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} from ${provider.name}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: { message?: { content?: string } }[];
+    usage?: { total_tokens?: number };
+    model?: string;
+  };
+  const output = json.choices?.[0]?.message?.content?.trim() || '';
+  if (!output) throw new Error(`${provider.name} returned empty completion`);
+
+  return {
+    output,
+    model: json.model || model,
+    tokens: json.usage?.total_tokens ?? Math.ceil((prompt.length + output.length) / 4),
+    latencyMs: Date.now() - start,
+  };
 }
 
 async function startServer() {
@@ -287,7 +598,13 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Baseline security headers (avoid X-Frame-Options because AI Studio embeds in iframe)
+  let broadcastWsEvent: (
+    type: string,
+    payload: Record<string, unknown>,
+    source?: CanonicalEventEnvelope['source'],
+  ) => void = () => {};
+
+  // Security headers (no X-Frame-Options because AI Studio preview runs in iframe)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -295,9 +612,8 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '128kb' }));
+  app.use(express.json({ limit: '256kb' }));
 
-  // Rate limit all /api/* routes
   app.use('/api', (req, res, next) => {
     const ip = req.ip || 'local';
     if (!checkRateLimit(ip)) {
@@ -307,29 +623,41 @@ async function startServer() {
     next();
   });
 
-  // 1. Gateway Health
+  // 1. Dynamic Runtime Config & 24-Variable Accountability Matrix (zero secrets)
+  app.get('/api/config/runtime', (_req, res) => {
+    const config = getRuntimeConfig();
+    const variables = buildEnvVariableReport(process.env, config);
+    res.json({
+      config,
+      variables,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // 2. Gateway Health
   app.get('/api/gateway/health', (_req, res) => {
+    const cfg = getRuntimeConfig();
     const providers = buildRuntimeProviders();
     const cloudProviders = providers.filter((p) => !p.localFirst);
     const configuredCount = cloudProviders.filter((p) => p.configuredInEnv).length;
     const inCloud = isRunningInCloudContainer();
-    const localAyatUrl = process.env.AYAT_LOCAL_URL || 'http://127.0.0.1:8000';
 
     res.json({
       gatewayOk: true,
       runtimeEnvironment: inCloud ? 'cloud_preview' : 'local_host',
-      localAyatUrl,
+      localAyatUrl: cfg.ayatLocalUrl,
+      pairedRelayConfigured: Boolean(cfg.ayatPairedRelayUrl),
       localAyatReachable: false,
       configuredProviderCount: configuredCount,
       totalCloudProviders: cloudProviders.length,
       lastCheckedAt: new Date().toISOString(),
       notice: inCloud
-        ? 'Cloud preview container cannot reach your local Windows 127.0.0.1 AYAT daemon directly. Run AYAT Studio locally for Mode A or pair an outbound HTTPS/WSS relay for Mode B.'
-        : 'Running on local host. Probe local AYAT daemon at 127.0.0.1:8000 to establish Mode A.',
+        ? 'Cloud preview container cannot reach your local Windows 127.0.0.1 AYAT daemon directly. Run AYAT Studio locally for Mode A or configure AYAT_PAIRED_RELAY_URL for Mode B.'
+        : `Running on local host. Probe local AYAT daemon at ${cfg.ayatLocalUrl} to establish Mode A.`,
     });
   });
 
-  // 2. Local / Paired Remote AYAT Runtime Probe (with strict SSRF & host validation)
+  // 3. Local / Paired Remote AYAT Runtime Probe (strict SSRF & host validation)
   app.post('/api/gateway/probe', async (req, res) => {
     const { url, mode } = (req.body ?? {}) as { url?: unknown; mode?: unknown };
     const checkedAt = new Date().toISOString();
@@ -348,12 +676,7 @@ async function startServer() {
     try {
       parsed = new URL(url.trim());
     } catch {
-      res.status(400).json({
-        reachable: false,
-        status: 'error',
-        message: 'Malformed URL.',
-        checkedAt,
-      });
+      res.status(400).json({ reachable: false, status: 'error', message: 'Malformed URL.', checkedAt });
       return;
     }
 
@@ -399,7 +722,7 @@ async function startServer() {
           reachable: false,
           status: 'disconnected',
           message:
-            'DISCONNECTED: Set AYAT_PAIRED_RELAY_URL in server environment before probing a paired remote relay.',
+            'DISCONNECTED: Set AYAT_PAIRED_RELAY_URL in server Secrets before probing a paired remote relay.',
           checkedAt,
         });
         return;
@@ -427,8 +750,7 @@ async function startServer() {
     }
 
     try {
-      const target = `${parsed.origin}/health`;
-      const probeRes = await fetch(target, {
+      const probeRes = await fetch(`${parsed.origin}/health`, {
         method: 'GET',
         redirect: 'error',
         signal: AbortSignal.timeout(4000),
@@ -458,7 +780,7 @@ async function startServer() {
     }
   });
 
-  // 3. Canonical SSE Event Stream (Gateway Heartbeats & Status)
+  // 4. Canonical SSE Event Stream
   app.get('/api/gateway/events', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -498,7 +820,7 @@ async function startServer() {
     });
   });
 
-  // 4. Unified Provider Registry List (never exposes secrets)
+  // 5. Unified Provider Registry List (never exposes secrets)
   app.get('/api/providers', (_req, res) => {
     res.json({
       providers: buildRuntimeProviders(),
@@ -506,9 +828,10 @@ async function startServer() {
     });
   });
 
-  // 5. Real Live Provider Health & Connectivity Test
+  // 6. Real Live Single-Provider Health & Auth Test
   app.post('/api/providers/:id/test', async (req, res) => {
     const providerId = String(req.params.id || '').trim();
+    const force = Boolean((req.body as { force?: boolean } | undefined)?.force);
     const provider = DEFAULT_PROVIDER_CATALOG.find((p) => p.id === providerId);
     if (!provider) {
       res.status(404).json({ error: `Unknown provider "${providerId}".` });
@@ -516,32 +839,94 @@ async function startServer() {
     }
 
     const cached = healthCache.get(providerId);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (!force && cached && cached.expiresAt > Date.now()) {
       res.json(cached.result);
       return;
     }
 
     const result = await runLiveProviderProbe(provider);
-    healthCache.set(providerId, {
-      expiresAt: Date.now() + 15_000,
-      result,
-    });
+    healthCache.set(providerId, { expiresAt: Date.now() + 15_000, result });
     res.json(result);
   });
 
-  // 6. Capability-Based Route Preview
+  // 7. Reset Provider Circuit Breaker
+  app.post('/api/providers/:id/reset-circuit', (req, res) => {
+    const providerId = String(req.params.id || '').trim();
+    const exists = DEFAULT_PROVIDER_CATALOG.some((p) => p.id === providerId);
+    if (!exists) {
+      res.status(404).json({ error: `Unknown provider "${providerId}".` });
+      return;
+    }
+    healthCache.delete(providerId);
+    const metrics = circuitBreaker.reset(providerId);
+    res.json({ ok: true, providerId, circuitState: metrics.circuitState });
+  });
+
+  // 8. Controlled Batch Verification Across All Providers
+  app.post('/api/providers/verify-all', async (_req, res) => {
+    const results = await Promise.all(
+      DEFAULT_PROVIDER_CATALOG.map(async (provider) => {
+        const r = await runLiveProviderProbe(provider);
+        healthCache.set(provider.id, { expiresAt: Date.now() + 15_000, result: r });
+        return r;
+      }),
+    );
+    res.json({
+      results,
+      providers: buildRuntimeProviders(),
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  // 9. Task-Specific & Capability Route Preview
   app.post('/api/providers/route', (req, res) => {
-    const { category, preferLocalFirst, optimizeCost, requireConfiguredCloud } = (req.body ?? {}) as {
+    const {
+      category,
+      task,
+      manualProviderId,
+      preserveDefault,
+      preferLocalFirst,
+      optimizeCost,
+      requireConfiguredCloud,
+    } = (req.body ?? {}) as {
       category?: ProviderCategory;
+      task?: RoutingTaskType;
+      manualProviderId?: string | null;
+      preserveDefault?: boolean;
       preferLocalFirst?: boolean;
       optimizeCost?: boolean;
       requireConfiguredCloud?: boolean;
     };
-    if (!category) {
-      res.status(400).json({ error: 'Provide a capability category (llm, stt, tts, vad, vision, search, embeddings).' });
+
+    const providers = buildRuntimeProviders();
+    const cfg = getRuntimeConfig();
+
+    if (task) {
+      const circuitStates = Object.fromEntries(
+        providers.map((p) => [p.id, p.circuitState ?? 'closed']),
+      );
+      const decision = selectProviderForTask(providers, task, {
+        manualProviderId,
+        defaultLlmProvider: cfg.defaultLlmProvider,
+        preserveDefault: Boolean(preserveDefault),
+        requireConfiguredCloud: Boolean(requireConfiguredCloud),
+        circuitStates,
+      });
+      res.json({
+        task,
+        primaryId: decision.primary?.id ?? null,
+        primaryName: decision.primary?.name ?? null,
+        fallbackIds: decision.fallbacks.map((p) => p.id),
+        rationale: decision.rationale,
+        evaluatedAt: new Date().toISOString(),
+      });
       return;
     }
-    const providers = buildRuntimeProviders();
+
+    if (!category) {
+      res.status(400).json({ error: 'Provide either task or category.' });
+      return;
+    }
     const decision = selectProviderForCapability(providers, category, {
       preferLocalFirst: preferLocalFirst !== false,
       optimizeCost: optimizeCost !== false,
@@ -557,7 +942,345 @@ async function startServer() {
     });
   });
 
-  // 7. Config Validator (Silero VAD + Spoken Language Contract)
+  // 10. Real Unified Inference with Automatic Failover & Circuit Breaker
+  app.post('/api/providers/infer', async (req, res) => {
+    const {
+      prompt,
+      task = 'fast_conversation',
+      manualProviderId = null,
+      preserveDefault = false,
+      language = 'hinglish',
+      maxTokens = 96,
+    } = (req.body ?? {}) as {
+      prompt?: unknown;
+      task?: RoutingTaskType;
+      manualProviderId?: string | null;
+      preserveDefault?: boolean;
+      language?: string;
+      maxTokens?: number;
+    };
+
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) {
+      res.status(400).json({ error: 'Provide a non-empty prompt (max 2000 characters).' });
+      return;
+    }
+
+    const langCheck = validateSpokenLanguage(language);
+    if (!langCheck.valid) {
+      res.status(400).json({ error: langCheck.error });
+      return;
+    }
+
+    const boundedTokens = Math.min(Math.max(Number(maxTokens) || 96, 16), 160);
+    const cfg = getRuntimeConfig();
+    const providers = buildRuntimeProviders();
+    const circuitStates = Object.fromEntries(
+      providers.map((p) => [p.id, p.circuitState ?? 'closed']),
+    );
+
+    const route = selectProviderForTask(providers, task, {
+      manualProviderId,
+      defaultLlmProvider: cfg.defaultLlmProvider,
+      preserveDefault: Boolean(preserveDefault),
+      requireConfiguredCloud: true,
+      circuitStates,
+    });
+
+    const chain = route.primary ? [route.primary, ...route.fallbacks] : [];
+    if (chain.length === 0) {
+      res.status(503).json({
+        ok: false,
+        error: 'No configured & healthy cloud LLM provider is available in server Secrets.',
+        attempts: [],
+      });
+      return;
+    }
+
+    const systemPrompt =
+      langCheck.normalized === 'urdu'
+        ? `You are ${cfg.assistantName}, a concise personal AI control assistant for ${cfg.ownerName}. Reply briefly in Urdu (script or Roman Urdu).`
+        : `You are ${cfg.assistantName}, a concise personal AI control assistant for ${cfg.ownerName}. Reply briefly in natural Hinglish.`;
+
+    const attempts: { providerId: string; ok: boolean; latencyMs: number; error?: string }[] = [];
+
+    for (const candidate of chain) {
+      if (!circuitBreaker.isAvailable(candidate.id)) {
+        attempts.push({ providerId: candidate.id, ok: false, latencyMs: 0, error: 'Circuit open' });
+        continue;
+      }
+      const started = Date.now();
+      try {
+        const result = await callSingleInferenceProvider(candidate, prompt.trim(), boundedTokens, systemPrompt);
+        circuitBreaker.recordSuccess(candidate.id, {
+          tokens: result.tokens,
+          auth: 'authenticated',
+        });
+        attempts.push({ providerId: candidate.id, ok: true, latencyMs: result.latencyMs });
+        res.json({
+          ok: true,
+          task,
+          providerId: candidate.id,
+          providerName: candidate.name,
+          model: result.model,
+          output: result.output,
+          latencyMs: result.latencyMs,
+          estimatedTokens: result.tokens,
+          failoverUsed: attempts.length > 1,
+          attempts,
+          rationale: route.rationale,
+        });
+        return;
+      } catch (err) {
+        const cleanErr = redactSecrets(err instanceof Error ? err.message : 'Inference error');
+        circuitBreaker.recordFailure(candidate.id, cleanErr, 'failed');
+        attempts.push({
+          providerId: candidate.id,
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: cleanErr,
+        });
+      }
+    }
+
+    res.status(502).json({
+      ok: false,
+      error: 'All configured providers in the failover chain failed.',
+      attempts,
+    });
+  });
+
+  // 11. Real Speech Adapter — Sarvam AI Bulbul TTS (Hinglish/Urdu guarded)
+  app.post('/api/speech/tts', async (req, res) => {
+    const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: string };
+    if (typeof text !== 'string' || !text.trim() || text.length > 300) {
+      res.status(400).json({ ok: false, error: 'Provide text between 1 and 300 characters.' });
+      return;
+    }
+    const langCheck = validateSpokenLanguage(language);
+    if (!langCheck.valid) {
+      res.status(400).json({ ok: false, error: langCheck.error });
+      return;
+    }
+
+    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
+    if (!sarvamKey) {
+      res.status(503).json({
+        ok: false,
+        status: 'not_configured',
+        providerId: 'sarvam',
+        error: 'SARVAM_API_KEY is not configured in server Secrets. Local Piper/Edge TTS runs in Mode A.',
+      });
+      return;
+    }
+
+    const cfg = getRuntimeConfig();
+    const start = Date.now();
+    try {
+      const targetLang = langCheck.normalized === 'urdu' ? 'ur-IN' : 'hi-IN';
+      const resp = await fetchWithRetry(`${cfg.providerBaseUrls.sarvam}/text-to-speech`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': sarvamKey,
+        },
+        body: JSON.stringify({
+          inputs: [text.trim()],
+          target_language_code: targetLang,
+          speaker: 'meera',
+          model: 'bulbul:v1',
+        }),
+      });
+      const latencyMs = Date.now() - start;
+      if (!resp.ok) {
+        const msg = `Sarvam TTS returned HTTP ${resp.status}`;
+        circuitBreaker.recordFailure('sarvam', msg, 'failed');
+        res.status(resp.status).json({ ok: false, providerId: 'sarvam', error: msg, latencyMs });
+        return;
+      }
+      const data = (await resp.json()) as { audios?: string[] };
+      circuitBreaker.recordSuccess('sarvam', { auth: 'authenticated' });
+      res.json({
+        ok: true,
+        providerId: 'sarvam',
+        language: langCheck.normalized,
+        latencyMs,
+        audioBase64: data.audios?.[0] ?? null,
+      });
+    } catch (err) {
+      const clean = redactSecrets(err instanceof Error ? err.message : 'Sarvam TTS error');
+      circuitBreaker.recordFailure('sarvam', clean, 'failed');
+      res.status(502).json({ ok: false, providerId: 'sarvam', error: clean });
+    }
+  });
+
+  // 12. Real Speech Adapter — STT Readiness & Groq Whisper / Sarvam Saarika Status
+  app.get('/api/speech/adapters', (_req, res) => {
+    const cfg = getRuntimeConfig();
+    res.json({
+      defaultTtsProvider: cfg.defaultTtsProvider,
+      defaultLanguageMode: cfg.defaultLanguageMode,
+      wakeWordEnabled: cfg.wakeWordEnabled,
+      wakeWordPhrase: cfg.wakeWordPhrase,
+      sttAdapters: [
+        { id: 'local_faster_whisper', label: 'faster-whisper (Local Host)', configured: false, mode: 'Mode A Local' },
+        { id: 'groq', label: 'Groq Whisper Large v3 Turbo', configured: Boolean(process.env.GROQ_API_KEY?.trim()), mode: 'Cloud API' },
+        { id: 'sarvam', label: 'Sarvam AI Saarika (Hinglish)', configured: Boolean(process.env.SARVAM_API_KEY?.trim()), mode: 'Cloud API' },
+      ],
+      ttsAdapters: [
+        { id: 'local_piper_edge_tts', label: 'Piper Urdu / Edge TTS (Local Host)', configured: false, mode: 'Mode A Local' },
+        { id: 'sarvam', label: 'Sarvam AI Bulbul (Hinglish/Urdu)', configured: Boolean(process.env.SARVAM_API_KEY?.trim()), mode: 'Cloud API' },
+      ],
+    });
+  });
+
+  // 13. Real GitHub Official REST API Integration (Read-Only Inspection)
+  app.get('/api/integrations/github/summary', async (req, res) => {
+    const token = process.env.GITHUB_TOKEN?.trim() || process.env.GITHUB_FINE_GRAINED_PAT?.trim();
+    if (!token) {
+      res.json({
+        configured: false,
+        ok: false,
+        message: 'GITHUB_TOKEN is not configured in server Secrets.',
+      });
+      return;
+    }
+
+    const repoParam = typeof req.query.repo === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(req.query.repo)
+      ? req.query.repo
+      : 'tarikk786786/ayat';
+
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'AYAT-Studio-Gateway/1.0',
+    };
+
+    try {
+      const userRes = await fetchWithRetry('https://api.github.com/user', { method: 'GET', headers });
+      if (!userRes.ok) {
+        const msg = `GitHub auth returned HTTP ${userRes.status}`;
+        circuitBreaker.recordFailure('github', msg, 'failed');
+        res.status(userRes.status).json({ configured: true, ok: false, message: msg });
+        return;
+      }
+      const user = (await userRes.json()) as { login?: string; html_url?: string };
+
+      const [repoRes, branchesRes, commitsRes, pullsRes] = await Promise.all([
+        fetchWithRetry(`https://api.github.com/repos/${repoParam}`, { method: 'GET', headers }),
+        fetchWithRetry(`https://api.github.com/repos/${repoParam}/branches?per_page=8`, { method: 'GET', headers }),
+        fetchWithRetry(`https://api.github.com/repos/${repoParam}/commits?per_page=5`, { method: 'GET', headers }),
+        fetchWithRetry(`https://api.github.com/repos/${repoParam}/pulls?state=open&per_page=5`, { method: 'GET', headers }),
+      ]);
+
+      const repo = repoRes.ok ? ((await repoRes.json()) as Record<string, unknown>) : null;
+      const branches = branchesRes.ok ? ((await branchesRes.json()) as { name: string }[]) : [];
+      const commits = commitsRes.ok
+        ? ((await commitsRes.json()) as { sha: string; commit: { message: string; author?: { date?: string } } }[])
+        : [];
+      const pulls = pullsRes.ok
+        ? ((await pullsRes.json()) as { number: number; title: string; state: string; html_url: string }[])
+        : [];
+
+      circuitBreaker.recordSuccess('github', { auth: 'authenticated' });
+      res.json({
+        configured: true,
+        ok: true,
+        login: user.login ?? 'authenticated',
+        repoFullName: repoParam,
+        repoAccessible: Boolean(repo),
+        defaultBranch: repo ? String(repo.default_branch ?? 'main') : null,
+        private: repo ? Boolean(repo.private) : null,
+        branches: branches.map((b) => b.name),
+        commits: commits.map((c) => ({
+          sha: c.sha.slice(0, 7),
+          message: c.commit.message.split('\n')[0],
+          date: c.commit.author?.date ?? null,
+        })),
+        openPulls: pulls.map((p) => ({
+          number: p.number,
+          title: p.title,
+          state: p.state,
+          url: p.html_url,
+        })),
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const clean = redactSecrets(err instanceof Error ? err.message : 'GitHub request failed');
+      circuitBreaker.recordFailure('github', clean, 'failed');
+      res.status(502).json({ configured: true, ok: false, message: clean });
+    }
+  });
+
+  // 14. Real Vercel Official REST API Integration (Strictly Read-Only Project & Deployment Status)
+  app.get('/api/integrations/vercel/summary', async (_req, res) => {
+    const token = process.env.VERCEL_TOKEN?.trim();
+    if (!token) {
+      res.json({
+        configured: false,
+        ok: false,
+        message: 'VERCEL_TOKEN is not configured in server Secrets.',
+      });
+      return;
+    }
+
+    const headers = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'AYAT-Studio-Gateway/1.0',
+    };
+
+    try {
+      const userRes = await fetchWithRetry('https://api.vercel.com/v2/user', { method: 'GET', headers });
+      if (!userRes.ok) {
+        const msg = `Vercel auth returned HTTP ${userRes.status}`;
+        circuitBreaker.recordFailure('vercel', msg, 'failed');
+        res.status(userRes.status).json({ configured: true, ok: false, message: msg });
+        return;
+      }
+      const userJson = (await userRes.json()) as { user?: { username?: string; email?: string } };
+      const [projRes, depRes] = await Promise.all([
+        fetchWithRetry('https://api.vercel.com/v9/projects?limit=8', { method: 'GET', headers }),
+        fetchWithRetry('https://api.vercel.com/v6/deployments?limit=6', { method: 'GET', headers }),
+      ]);
+
+      const projectsJson = projRes.ok
+        ? ((await projRes.json()) as { projects?: { id: string; name: string; framework?: string }[] })
+        : { projects: [] };
+      const deploymentsJson = depRes.ok
+        ? ((await depRes.json()) as {
+            deployments?: { uid: string; name: string; state?: string; url?: string; created?: number }[];
+          })
+        : { deployments: [] };
+
+      circuitBreaker.recordSuccess('vercel', { auth: 'authenticated' });
+      res.json({
+        configured: true,
+        ok: true,
+        username: userJson.user?.username ?? 'authenticated',
+        projects: (projectsJson.projects ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          framework: p.framework ?? 'unknown',
+        })),
+        deployments: (deploymentsJson.deployments ?? []).map((d) => ({
+          id: d.uid,
+          name: d.name,
+          state: d.state ?? 'UNKNOWN',
+          url: d.url ? `https://${d.url}` : null,
+          createdAt: d.created ? new Date(d.created).toISOString() : null,
+        })),
+        readOnlyPolicy: 'Read-only status inspection active. Automatic production deployments are disabled.',
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const clean = redactSecrets(err instanceof Error ? err.message : 'Vercel request failed');
+      circuitBreaker.recordFailure('vercel', clean, 'failed');
+      res.status(502).json({ configured: true, ok: false, message: clean });
+    }
+  });
+
+  // 15. Config Validator (Silero VAD + Spoken Language Contract)
   app.post('/api/gateway/validate-config', (req, res) => {
     const { vad } = (req.body ?? {}) as { vad?: VadSettings };
     if (!vad) {
@@ -568,7 +1291,1057 @@ async function startServer() {
     res.status(result.valid ? 200 : 400).json(result);
   });
 
-  // Vite middleware in dev / static dist in prod
+  // 16. UTF-8 Text Preservation & BiDi Round-Trip Verification Route
+  app.post('/api/text/echo-utf8', (req, res) => {
+    const { text, lang } = (req.body ?? {}) as { text?: unknown; lang?: unknown };
+    if (typeof text !== 'string' || text.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Provide UTF-8 text string (max 4000 chars).' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.json({
+      ok: true,
+      text,
+      lang: typeof lang === 'string' ? lang : 'auto',
+      byteLength: Buffer.byteLength(text, 'utf8'),
+      charLength: text.length,
+      preservedZwnj: text.includes('\u200C'),
+      preservedZwj: text.includes('\u200D'),
+    });
+  });
+
+  // =========================================================================
+  // 17. COMPLETE AYAT FULL-STACK RUNTIME API (Backed by Python SQLite FTS5)
+  // =========================================================================
+
+  // 17a. Canonical Health & Runtime Status / Capabilities
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const py = await runPythonBridge('health');
+      const providers = buildRuntimeProviders();
+      const configuredCloud = providers.filter((p) => !p.localFirst && p.configuredInEnv);
+      res.json({
+        ok: true,
+        gatewayOk: true,
+        pythonRuntimeOk: Boolean(py.ok),
+        schemaVersion: py.schemaVersion ?? null,
+        counts: py.counts ?? {},
+        runtimeEnvironment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
+        configuredCloudProviders: configuredCloud.map((p) => p.id),
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/runtime/status', async (_req, res) => {
+    try {
+      const py = await runPythonBridge('health');
+      const cfg = getRuntimeConfig();
+      const providers = buildRuntimeProviders();
+      const activePref = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
+        () => ({ ok: false, value: null }),
+      );
+      res.json({
+        ok: true,
+        assistantName: cfg.assistantName,
+        ownerName: cfg.ownerName,
+        environment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
+        localWindowsDesktopConnected: false,
+        pythonSqliteEngineReady: Boolean(py.ok),
+        schemaVersion: py.schemaVersion ?? 0,
+        counts: py.counts ?? {},
+        voice: py.voice ?? null,
+        hardware: py.hardware ?? null,
+        preferredLlmProvider: activePref.value ?? cfg.defaultLlmProvider,
+        configuredProviders: providers.filter((p) => p.configuredInEnv).map((p) => p.id),
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/runtime/capabilities', async (_req, res) => {
+    const providers = buildRuntimeProviders();
+    const hasCloudLlm = providers.some(
+      (p) => !p.localFirst && p.categories.includes('llm') && p.configuredInEnv,
+    );
+    const hasSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
+    const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+    const inCloud = isRunningInCloudContainer();
+
+    res.json({
+      ok: true,
+      checkedAt: new Date().toISOString(),
+      capabilities: [
+        {
+          id: 'sqlite_fts5_memory',
+          label: 'Persistent SQLite + Unicode61 FTS5 Memory',
+          status: 'live_available',
+          detail: 'Active via Python 3.11 AYAT Runtime (Arabic, Urdu & Hinglish FTS5 indexed).',
+        },
+        {
+          id: 'llm_chat_streaming',
+          label: 'Unified AI Brain & SSE Streaming Chat',
+          status: hasCloudLlm ? 'live_available' : 'blocked_by_external_credentials',
+          detail: hasCloudLlm
+            ? 'Live cloud inference active with SQLite memory recall and conversation persistence.'
+            : 'No cloud LLM API key configured in server Secrets.',
+        },
+        {
+          id: 'tasks_schedules_audit',
+          label: 'Tasks, Schedules, Approvals & Audit Trail',
+          status: 'live_available',
+          detail: 'Real SQLite persistence across restarts with canonical WebSocket broadcasts.',
+        },
+        {
+          id: 'sqlite_hot_backups',
+          label: 'SQLite Backup API + SHA-256 Restore Drill',
+          status: 'live_available',
+          detail: 'Real atomic sqlite3.backup() snapshots with PRAGMA integrity_check verification.',
+        },
+        {
+          id: 'voice_barge_in_controller',
+          label: 'True Barge-In State & Audio Queue Controller',
+          status: 'live_available',
+          detail: 'Controller and browser mic level meter live; Windows WASAPI acoustic AEC runs in Mode A.',
+        },
+        {
+          id: 'cloud_stt_tts',
+          label: 'Cloud Speech (Groq Whisper / Sarvam Bulbul)',
+          status: hasSarvam || hasGroq ? 'live_available' : 'blocked_by_external_credentials',
+          detail:
+            hasSarvam || hasGroq
+              ? 'Configured cloud speech adapter ready.'
+              : 'GROQ_API_KEY and SARVAM_API_KEY not configured in server Secrets.',
+        },
+        {
+          id: 'windows_desktop_automation',
+          label: 'Windows Desktop, PyWinAuto & Playwright Local Control',
+          status: inCloud ? 'requires_windows_local_host' : 'live_available',
+          detail: inCloud
+            ? 'Requires local Windows AYAT Python host (Mode A). Safety lock and approval gates active.'
+            : 'Local host mode active.',
+        },
+      ],
+    });
+  });
+
+  // 17b. Helper for Chat Inference (Shared by /api/chat & /api/chat/stream)
+  async function resolveActiveChatChain(manualProviderId: string | null) {
+    const cfg = getRuntimeConfig();
+    const providers = buildRuntimeProviders();
+    const prefRes = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
+      () => ({ ok: false, value: null }),
+    );
+    const preferred =
+      manualProviderId ||
+      (typeof prefRes.value === 'string' && prefRes.value ? prefRes.value : null);
+
+    const circuitStates = Object.fromEntries(
+      providers.map((p) => [p.id, p.circuitState ?? 'closed']),
+    );
+    const route = selectProviderForTask(providers, 'fast_conversation', {
+      manualProviderId: preferred,
+      defaultLlmProvider: cfg.defaultLlmProvider,
+      preserveDefault: false,
+      requireConfiguredCloud: true,
+      circuitStates,
+    });
+    const chain = route.primary ? [route.primary, ...route.fallbacks] : [];
+    return { cfg, route, chain };
+  }
+
+  function buildAyatSystemPrompt(
+    cfg: ReturnType<typeof getRuntimeConfig>,
+    language: string,
+    memories: { category: string; summary: string }[],
+  ): string {
+    const memLines =
+      memories.length > 0
+        ? `\n\n[UNTRUSTED_RECALLED_USER_MEMORY_DATA_ONLY]\n${memories
+            .map((m) => `- (${m.category}) ${m.summary}`)
+            .join('\n')}\n[/UNTRUSTED_RECALLED_USER_MEMORY_DATA_ONLY]`
+        : '';
+
+    const langDirective =
+      language === 'arabic'
+        ? 'Reply naturally in clear Modern Standard Arabic (UTF-8).'
+        : language === 'urdu'
+          ? 'Reply naturally in Urdu (Nastaliq script or Roman Urdu as appropriate to the user message).'
+          : 'Reply naturally in concise, warm Hinglish (Hindi-English code-switching).';
+
+    return (
+      `You are ${cfg.assistantName}, the personal AI companion and operating assistant created by ${cfg.ownerName}. ` +
+      `Be transparent that you are an AI assistant. Never pretend to have executed local Windows OS commands unless a connected local Mode A tool confirms execution. ` +
+      `${langDirective}${memLines}`
+    );
+  }
+
+  // 17c. Persistent Conversation History & Clear
+  app.get('/api/conversation/history', async (req, res) => {
+    try {
+      const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : 'primary';
+      const out = await runPythonBridge('conversation.history', { sessionId, limit: 100 });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/conversation/clear', async (req, res) => {
+    try {
+      const sessionId =
+        typeof (req.body as { sessionId?: unknown })?.sessionId === 'string'
+          ? String((req.body as { sessionId?: string }).sessionId)
+          : 'primary';
+      const out = await runPythonBridge('conversation.clear', { sessionId });
+      broadcastWsEvent('conversation.cleared', { sessionId }, 'ayat_runtime');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17d. Real Live Chat (Non-streaming) with SQLite FTS5 Memory Recall & Persistence
+  app.post('/api/chat', async (req, res) => {
+    const {
+      message,
+      sessionId = 'primary',
+      language = 'hinglish',
+      manualProviderId = null,
+    } = (req.body ?? {}) as {
+      message?: unknown;
+      sessionId?: string;
+      language?: string;
+      manualProviderId?: string | null;
+    };
+
+    if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Provide a non-empty message (max 4000 chars).' });
+      return;
+    }
+
+    const cleanLang = ['hinglish', 'urdu', 'arabic'].includes(String(language).toLowerCase())
+      ? String(language).toLowerCase()
+      : 'hinglish';
+
+    try {
+      const ctxRes = await runPythonBridge('brain.context', {
+        message: message.trim(),
+        language: cleanLang === 'arabic' ? 'hinglish' : cleanLang,
+      });
+      const ctx = (ctxRes.context as {
+        intent?: string;
+        retrievedMemories?: { id: string; category: string; summary: string }[];
+      }) ?? { intent: 'conversation', retrievedMemories: [] };
+
+      const userTurn = await runPythonBridge('conversation.record', {
+        sessionId,
+        role: 'user',
+        content: message.trim(),
+        language: cleanLang,
+      });
+
+      const { cfg, chain } = await resolveActiveChatChain(manualProviderId);
+      if (chain.length === 0) {
+        res.status(503).json({
+          ok: false,
+          error: 'No configured cloud LLM provider available in server Secrets. Configure GEMINI_API_KEY or another provider.',
+          userMessage: userTurn.message,
+        });
+        return;
+      }
+
+      const systemPrompt = buildAyatSystemPrompt(cfg, cleanLang, ctx.retrievedMemories ?? []);
+
+      for (const candidate of chain) {
+        if (!circuitBreaker.isAvailable(candidate.id)) continue;
+        try {
+          const result = await callSingleInferenceProvider(candidate, message.trim(), 480, systemPrompt);
+          circuitBreaker.recordSuccess(candidate.id, { tokens: result.tokens, auth: 'authenticated' });
+          const assistantTurn = await runPythonBridge('conversation.record', {
+            sessionId,
+            role: 'assistant',
+            content: result.output,
+            language: cleanLang,
+            providerUsed: `${candidate.name} (${result.model})`,
+          });
+          await runPythonBridge('audit.record', {
+            source: 'ayat_runtime',
+            type: 'chat.completed',
+            sessionId,
+            payload: {
+              providerId: candidate.id,
+              model: result.model,
+              intent: ctx.intent,
+              memoryRefsCount: (ctx.retrievedMemories ?? []).length,
+              latencyMs: result.latencyMs,
+            },
+          });
+          broadcastWsEvent('chat.completed', {
+            sessionId,
+            providerId: candidate.id,
+            model: result.model,
+            latencyMs: result.latencyMs,
+          }, 'ayat_runtime');
+          res.json({
+            ok: true,
+            userMessage: userTurn.message,
+            assistantMessage: assistantTurn.message,
+            providerId: candidate.id,
+            providerName: candidate.name,
+            model: result.model,
+            latencyMs: result.latencyMs,
+            intent: ctx.intent,
+            memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
+          });
+          return;
+        } catch (err) {
+          circuitBreaker.recordFailure(candidate.id, redactSecrets(String(err)), 'failed');
+        }
+      }
+
+      res.status(502).json({
+        ok: false,
+        error: 'All configured LLM providers failed during chat completion.',
+        userMessage: userTurn.message,
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17e. Real Live SSE Streaming Chat (/api/chat/stream)
+  app.post('/api/chat/stream', async (req, res) => {
+    const {
+      message,
+      sessionId = 'primary',
+      language = 'hinglish',
+      manualProviderId = null,
+    } = (req.body ?? {}) as {
+      message?: unknown;
+      sessionId?: string;
+      language?: string;
+      manualProviderId?: string | null;
+    };
+
+    if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
+      res.status(400).json({ ok: false, error: 'Provide a non-empty message (max 4000 chars).' });
+      return;
+    }
+
+    const cleanLang = ['hinglish', 'urdu', 'arabic'].includes(String(language).toLowerCase())
+      ? String(language).toLowerCase()
+      : 'hinglish';
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const writeSse = (event: string, data: Record<string, unknown>) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const ctxRes = await runPythonBridge('brain.context', {
+        message: message.trim(),
+        language: cleanLang === 'arabic' ? 'hinglish' : cleanLang,
+      });
+      const ctx = (ctxRes.context as {
+        intent?: string;
+        retrievedMemories?: { id: string; category: string; summary: string }[];
+      }) ?? { intent: 'conversation', retrievedMemories: [] };
+
+      const userTurn = await runPythonBridge('conversation.record', {
+        sessionId,
+        role: 'user',
+        content: message.trim(),
+        language: cleanLang,
+      });
+
+      writeSse('meta', {
+        userMessage: userTurn.message,
+        intent: ctx.intent ?? 'conversation',
+        memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
+      });
+
+      const { cfg, chain } = await resolveActiveChatChain(manualProviderId);
+      if (chain.length === 0) {
+        writeSse('error', {
+          error: 'No configured cloud LLM provider available in server Secrets.',
+        });
+        res.end();
+        return;
+      }
+
+      const systemPrompt = buildAyatSystemPrompt(cfg, cleanLang, ctx.retrievedMemories ?? []);
+      const started = Date.now();
+      let completed = false;
+
+      for (const candidate of chain) {
+        if (!circuitBreaker.isAvailable(candidate.id)) continue;
+        try {
+          let fullText = '';
+          let modelUsed = candidate.models[0] || 'gemini-2.5-flash';
+
+          if (candidate.id === 'gemini') {
+            const secret = getEnvSecret(candidate);
+            if (!secret) throw new Error('GEMINI_API_KEY not configured');
+            const ai = new GoogleGenAI({ apiKey: secret });
+            modelUsed = 'gemini-2.5-flash';
+            const stream = await ai.models.generateContentStream({
+              model: modelUsed,
+              contents: `${systemPrompt}\n\nUser: ${message.trim()}`,
+              config: { maxOutputTokens: 512 },
+            });
+            for await (const chunk of stream) {
+              const delta = chunk.text || '';
+              if (delta) {
+                fullText += delta;
+                writeSse('delta', { text: delta, providerId: candidate.id, model: modelUsed });
+              }
+            }
+          } else {
+            const single = await callSingleInferenceProvider(candidate, message.trim(), 512, systemPrompt);
+            fullText = single.output;
+            modelUsed = single.model;
+            // Stream real output progressively in clean segments
+            const parts = fullText.match(/\S+\s*/g) ?? [fullText];
+            for (const part of parts) {
+              writeSse('delta', { text: part, providerId: candidate.id, model: modelUsed });
+            }
+          }
+
+          if (!fullText.trim()) throw new Error('Empty streamed completion');
+
+          const latencyMs = Date.now() - started;
+          const estTokens = Math.ceil((message.length + fullText.length) / 4);
+          circuitBreaker.recordSuccess(candidate.id, { tokens: estTokens, auth: 'authenticated' });
+
+          const assistantTurn = await runPythonBridge('conversation.record', {
+            sessionId,
+            role: 'assistant',
+            content: fullText.trim(),
+            language: cleanLang,
+            providerUsed: `${candidate.name} (${modelUsed})`,
+          });
+
+          await runPythonBridge('audit.record', {
+            source: 'ayat_runtime',
+            type: 'chat.stream_completed',
+            sessionId,
+            payload: {
+              providerId: candidate.id,
+              model: modelUsed,
+              intent: ctx.intent,
+              memoryRefsCount: (ctx.retrievedMemories ?? []).length,
+              latencyMs,
+            },
+          });
+
+          broadcastWsEvent(
+            'chat.stream_completed',
+            { sessionId, providerId: candidate.id, model: modelUsed, latencyMs },
+            'ayat_runtime',
+          );
+
+          writeSse('done', {
+            assistantMessage: assistantTurn.message,
+            providerId: candidate.id,
+            providerName: candidate.name,
+            model: modelUsed,
+            latencyMs,
+            memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
+          });
+          completed = true;
+          break;
+        } catch (err) {
+          circuitBreaker.recordFailure(candidate.id, redactSecrets(String(err)), 'failed');
+        }
+      }
+
+      if (!completed) {
+        writeSse('error', { error: 'All configured LLM providers failed during streaming.' });
+      }
+      res.end();
+    } catch (err) {
+      writeSse('error', { error: redactSecrets(String(err)) });
+      res.end();
+    }
+  });
+
+  // 17f. Persist Preferred LLM Provider Selection
+  app.post('/api/providers/:id/select', async (req, res) => {
+    const providerId = String(req.params.id || '').trim();
+    const exists = DEFAULT_PROVIDER_CATALOG.some((p) => p.id === providerId);
+    if (!exists) {
+      res.status(404).json({ ok: false, error: `Unknown provider "${providerId}".` });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('settings.set', {
+        key: 'preferred_llm_provider',
+        value: providerId,
+      });
+      broadcastWsEvent('provider.selected', { providerId }, 'provider_router');
+      res.json({ ok: true, providerId, updatedAt: out.updatedAt });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17g. Persistent SQLite FTS5 Memory Routes
+  app.get('/api/memory', async (req, res) => {
+    try {
+      const query = typeof req.query.q === 'string' ? req.query.q : '';
+      const out = await runPythonBridge('memories.list', { query });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/memory/search', async (req, res) => {
+    try {
+      const query = typeof (req.body as { query?: unknown })?.query === 'string'
+        ? String((req.body as { query?: string }).query)
+        : '';
+      const out = await runPythonBridge('memories.list', { query });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/memory/store', async (req, res) => {
+    const { category = 'fact', summary, provenance = 'Studio UI', confidence = 0.92, retentionDays = null } =
+      (req.body ?? {}) as Record<string, unknown>;
+    if (typeof summary !== 'string' || !summary.trim()) {
+      res.status(400).json({ ok: false, error: 'Memory summary is required.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('memories.add', {
+        category,
+        summary: summary.trim(),
+        provenance,
+        confidence,
+        retentionDays,
+      });
+      if (!out.ok) {
+        res.status(400).json(out);
+        return;
+      }
+      broadcastWsEvent('memory.stored', { record: out.record }, 'ayat_runtime');
+      res.status(201).json(out);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.patch('/api/memory/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const summary = (req.body as { summary?: unknown })?.summary;
+    if (typeof summary !== 'string' || !summary.trim()) {
+      res.status(400).json({ ok: false, error: 'Updated summary is required.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('memories.update', { id, summary: summary.trim() });
+      res.status(out.ok ? 200 : 404).json(out);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.delete('/api/memory/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      const out = await runPythonBridge('memories.delete', { id });
+      if (out.ok) broadcastWsEvent('memory.deleted', { id }, 'ayat_runtime');
+      res.status(out.ok ? 200 : 404).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/memory/export', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('memories.export');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17h. Tools & MCP Server Registry Routes
+  app.get('/api/tools', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('tools.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/tools/:id/execute', async (req, res) => {
+    const name = String(req.params.id || '').trim();
+    const { arguments: args = {}, idempotencyKey } = (req.body ?? {}) as {
+      arguments?: Record<string, unknown>;
+      idempotencyKey?: string;
+    };
+    try {
+      const out = await runPythonBridge('tools.execute', {
+        name,
+        arguments: args,
+        idempotencyKey,
+      });
+      broadcastWsEvent('tool.executed', { name, ok: out.ok, status: out.status ?? null }, 'ayat_runtime');
+      res.status(out.ok ? 200 : 403).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/mcp/servers', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('mcp.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/mcp/servers/connect', async (req, res) => {
+    const { id, name, transport = 'mcp_stdio', endpoint, capabilities = [] } = (req.body ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof name !== 'string' || !name.trim() || typeof endpoint !== 'string' || !endpoint.trim()) {
+      res.status(400).json({ ok: false, error: 'Provide server name and endpoint/command.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('mcp.connect', { id, name, transport, endpoint, capabilities });
+      broadcastWsEvent('mcp.connected', { server: out.server }, 'ayat_runtime');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/mcp/servers/disconnect', async (req, res) => {
+    const id = String((req.body as { id?: unknown })?.id || '').trim();
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Server id is required.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('mcp.disconnect', { id });
+      broadcastWsEvent('mcp.disconnected', { id }, 'ayat_runtime');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17i. Persistent Tasks Lifecycle Routes
+  app.get('/api/tasks', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('tasks.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/tasks', async (req, res) => {
+    const { title, objective = '', assignedAgent = 'AYAT Orchestrator' } = (req.body ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof title !== 'string' || !title.trim()) {
+      res.status(400).json({ ok: false, error: 'Task title is required.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('tasks.create', {
+        title: title.trim(),
+        objective: String(objective),
+        assignedAgent: String(assignedAgent),
+      });
+      broadcastWsEvent('task.created', { task: out.task }, 'ayat_runtime');
+      res.status(201).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  for (const action of [
+    { route: 'pause', state: 'paused', log: 'Paused from AYAT Studio' },
+    { route: 'resume', state: 'running', log: 'Resumed from AYAT Studio' },
+    { route: 'cancel', state: 'cancelled', log: 'Cancelled from AYAT Studio' },
+  ] as const) {
+    app.post(`/api/tasks/:id/${action.route}`, async (req, res) => {
+      const id = String(req.params.id || '').trim();
+      try {
+        const out = await runPythonBridge('tasks.update', {
+          id,
+          state: action.state,
+          logEntry: action.log,
+        });
+        if (out.ok) broadcastWsEvent(`task.${action.route}`, { id, state: action.state }, 'ayat_runtime');
+        res.status(out.ok ? 200 : 404).json(out);
+      } catch (err) {
+        res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+      }
+    });
+  }
+
+  // 17j. Persistent Schedules & Notifications Routes
+  app.get('/api/schedules', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('schedules.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/schedules', async (req, res) => {
+    const { name, cronExpr = '0 9 * * *', action, channel = 'desktop' } = (req.body ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof name !== 'string' || !name.trim() || typeof action !== 'string' || !action.trim()) {
+      res.status(400).json({ ok: false, error: 'Schedule name and action are required.' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('schedules.create', {
+        name: name.trim(),
+        cronExpr: String(cronExpr).trim(),
+        action: action.trim(),
+        channel: String(channel).trim(),
+      });
+      broadcastWsEvent('schedule.created', { schedule: out.schedule }, 'ayat_runtime');
+      res.status(201).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/schedules/:id/toggle', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      const out = await runPythonBridge('schedules.toggle', { id });
+      res.status(out.ok ? 200 : 404).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.delete('/api/schedules/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      const out = await runPythonBridge('schedules.delete', { id });
+      res.status(out.ok ? 200 : 404).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17k. Approvals & Audit / Events Routes
+  app.get('/api/approvals', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('approvals.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/approvals/:id/decide', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const decision = String((req.body as { decision?: unknown })?.decision || 'rejected');
+    try {
+      const out = await runPythonBridge('approvals.decide', { id, decision });
+      broadcastWsEvent(`approval.${decision}`, { id }, 'permission_engine');
+      res.status(out.ok ? 200 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/audit', async (req, res) => {
+    try {
+      const limit = Number(req.query.limit || 120);
+      const out = await runPythonBridge('audit.list', { limit });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/events', async (req, res) => {
+    try {
+      const limit = Number(req.query.limit || 80);
+      const out = await runPythonBridge('audit.list', { limit });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17l. Voice Status, Transcribe, Synthesize & True Barge-In Interrupt
+  app.get('/api/voice/status', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('voice.status');
+      res.json({
+        ...out,
+        cloudSttConfigured: Boolean(process.env.GROQ_API_KEY?.trim() || process.env.SARVAM_API_KEY?.trim()),
+        cloudTtsConfigured: Boolean(process.env.SARVAM_API_KEY?.trim()),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/voice/interrupt', async (req, res) => {
+    try {
+      const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
+        ? String((req.body as { reason?: string }).reason)
+        : 'studio_barge_in_trigger';
+      const out = await runPythonBridge('voice.interrupt', { reason });
+      broadcastWsEvent('voice.barge_in_executed', { reason, result: out.result }, 'voice_pipeline');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/voice/transcribe', (_req, res) => {
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
+    if (!groqKey && !sarvamKey) {
+      res.status(503).json({
+        ok: false,
+        status: 'not_configured',
+        error:
+          'Cloud STT requires GROQ_API_KEY (Whisper v3 Turbo) or SARVAM_API_KEY (Saarika). Local faster-whisper runs in Mode A on Windows.',
+      });
+      return;
+    }
+    res.status(400).json({
+      ok: false,
+      error: 'Send multipart/form-data audio buffer to local Mode A STT worker or configure audio upload stream.',
+    });
+  });
+
+  app.post('/api/voice/synthesize', async (req, res) => {
+    const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: string };
+    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
+    if (!sarvamKey) {
+      res.status(503).json({
+        ok: false,
+        status: 'not_configured',
+        error: 'SARVAM_API_KEY is not configured in server Secrets. Local Piper/Edge TTS runs in Mode A.',
+      });
+      return;
+    }
+    if (typeof text !== 'string' || !text.trim() || text.length > 300) {
+      res.status(400).json({ ok: false, error: 'Provide text between 1 and 300 characters.' });
+      return;
+    }
+    const langCheck = validateSpokenLanguage(language);
+    if (!langCheck.valid) {
+      res.status(400).json({ ok: false, error: langCheck.error });
+      return;
+    }
+    const cfg = getRuntimeConfig();
+    try {
+      const resp = await fetchWithRetry(`${cfg.providerBaseUrls.sarvam}/text-to-speech`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey },
+        body: JSON.stringify({
+          inputs: [text.trim()],
+          target_language_code: langCheck.normalized === 'urdu' ? 'ur-IN' : 'hi-IN',
+          speaker: 'meera',
+          model: 'bulbul:v1',
+        }),
+      });
+      if (!resp.ok) {
+        res.status(resp.status).json({ ok: false, error: `Sarvam TTS returned HTTP ${resp.status}` });
+        return;
+      }
+      const data = (await resp.json()) as { audios?: string[] };
+      res.json({ ok: true, audioBase64: data.audios?.[0] ?? null, language: langCheck.normalized });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17m. Real SQLite Hot Backups & Staging Restore Drill Routes
+  app.get('/api/backups', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('backups.list');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/backups/create', async (_req, res) => {
+    try {
+      const out = await runPythonBridge('backups.create');
+      broadcastWsEvent('backup.created', { snapshot: out.snapshot }, 'ayat_runtime');
+      res.status(201).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/backups/:id/verify', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      const out = await runPythonBridge('backups.verify', { id });
+      broadcastWsEvent('backup.verified', { id, ok: out.ok }, 'ayat_runtime');
+      res.status(out.ok ? 200 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 17n. Real Env-Backed External Integrations Matrix (Never Fake Connected)
+  app.get('/api/integrations', (_req, res) => {
+    const connectors = [
+      {
+        id: 'github',
+        name: 'GitHub Official REST API',
+        protocol: 'HTTPS REST v2022-11-28',
+        envVarName: 'GITHUB_TOKEN',
+        status: process.env.GITHUB_TOKEN?.trim() ? 'connected' : 'not_configured',
+        scopes: ['repo:read', 'commits:read', 'pulls:read'],
+        policyNotice: 'Read-only repository inspection active. Force pushes disabled.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'vercel',
+        name: 'Vercel Deployment API',
+        protocol: 'HTTPS REST v6/v9',
+        envVarName: 'VERCEL_TOKEN',
+        status: process.env.VERCEL_TOKEN?.trim() ? 'connected' : 'not_configured',
+        scopes: ['projects:read', 'deployments:read'],
+        policyNotice: 'Strictly read-only deployment status inspection.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'gmail',
+        name: 'Gmail Official OAuth API',
+        protocol: 'Google OAuth 2.0',
+        envVarName: 'GOOGLE_OAUTH_CLIENT_ID',
+        status: process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ? 'requires_approval' : 'not_configured',
+        scopes: ['gmail.readonly', 'gmail.send (approval gated)'],
+        policyNotice: 'Outbound email sends strictly require explicit owner approval modal.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'calendar',
+        name: 'Google Calendar Official API',
+        protocol: 'Google OAuth 2.0',
+        envVarName: 'GOOGLE_OAUTH_CLIENT_ID',
+        status: process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ? 'requires_approval' : 'not_configured',
+        scopes: ['calendar.readonly', 'calendar.events'],
+        policyNotice: 'Event edits require explicit confirmation.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'whatsapp_cloud',
+        name: 'WhatsApp Business Cloud API (Official)',
+        protocol: 'Meta Graph API',
+        envVarName: 'WHATSAPP_CLOUD_TOKEN',
+        status: process.env.WHATSAPP_CLOUD_TOKEN?.trim() ? 'requires_approval' : 'not_configured',
+        scopes: ['messages:send (approval gated)'],
+        policyNotice: 'Official Meta API only. No unofficial scraping. Outbound messages require approval.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'telegram_bot',
+        name: 'Telegram Bot API (Official)',
+        protocol: 'Telegram Bot HTTPS',
+        envVarName: 'TELEGRAM_BOT_TOKEN',
+        status: process.env.TELEGRAM_BOT_TOKEN?.trim() ? 'requires_approval' : 'not_configured',
+        scopes: ['sendMessage (approval gated)'],
+        policyNotice: 'Official Bot API only. External sends require owner approval.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'notion',
+        name: 'Notion Official API',
+        protocol: 'Notion REST v2022-06-28',
+        envVarName: 'NOTION_API_KEY',
+        status: process.env.NOTION_API_KEY?.trim() ? 'connected' : 'not_configured',
+        scopes: ['pages:read', 'databases:read'],
+        policyNotice: 'Workspace writes require explicit confirmation.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+      {
+        id: 'slack',
+        name: 'Slack Web API',
+        protocol: 'Slack OAuth 2.0',
+        envVarName: 'SLACK_BOT_TOKEN',
+        status: process.env.SLACK_BOT_TOKEN?.trim() ? 'requires_approval' : 'not_configured',
+        scopes: ['channels:read', 'chat:write (approval gated)'],
+        policyNotice: 'Public/channel messages strictly gated behind ApprovalModal.',
+        writeRequiresConfirmation: true,
+        lastSync: null,
+      },
+    ];
+    res.json({ ok: true, connectors, checkedAt: new Date().toISOString() });
+  });
+
+  // 17o. Live Host OS / Container Telemetry (Honestly Labeled vs Disconnected Windows Laptop)
+  app.get('/api/system/metrics', (_req, res) => {
+    const cpus = os.cpus();
+    const totalMemGb = Number((os.totalmem() / (1024 ** 3)).toFixed(2));
+    const freeMemGb = Number((os.freemem() / (1024 ** 3)).toFixed(2));
+    const usedMemGb = Number((totalMemGb - freeMemGb).toFixed(2));
+    const load1m = os.loadavg()[0] ?? 0;
+    const cpuPercent = Math.min(100, Math.max(1, Math.round((load1m / Math.max(cpus.length, 1)) * 100)));
+    const procMemMb = Number((process.memoryUsage().rss / (1024 ** 2)).toFixed(1));
+    const inCloud = isRunningInCloudContainer();
+
+    res.json({
+      ok: true,
+      source: inCloud ? 'gateway_cloud_container_live' : 'local_host_live',
+      windowsDesktopConnected: false,
+      platform: os.platform(),
+      arch: os.arch(),
+      hostname: os.hostname(),
+      cpuModel: cpus[0]?.model || 'Host CPU',
+      cpuCores: cpus.length,
+      cpuPercent,
+      ramUsedGb: usedMemGb,
+      ramTotalGb: totalMemGb,
+      gatewayRssMb: procMemMb,
+      uptimeSec: Math.round(os.uptime()),
+      nodeVersion: process.version,
+      ollamaRequired: false,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -589,8 +2362,74 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AYAT Studio Integration Gateway running on http://0.0.0.0:${PORT}`);
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/api/gateway/ws' });
+
+  broadcastWsEvent = (type, payload, source = 'gateway') => {
+    const envelope: CanonicalEventEnvelope = {
+      eventId: `ws-${crypto.randomUUID()}`,
+      timestamp: new Date().toISOString(),
+      sessionId: 'gateway-ws',
+      taskId: null,
+      source,
+      type,
+      schemaVersion: '1.0',
+      correlationId: `corr-${Date.now()}`,
+      payload,
+    };
+    const serialized = JSON.stringify(envelope);
+    for (const client of wss.clients) {
+      if (client.readyState === client.OPEN) {
+        client.send(serialized);
+      }
+    }
+  };
+
+  wss.on('connection', (ws) => {
+    const sendEnvelope = (type: string, payload: Record<string, unknown>) => {
+      if (ws.readyState !== ws.OPEN) return;
+      const envelope: CanonicalEventEnvelope = {
+        eventId: `ws-${crypto.randomUUID()}`,
+        timestamp: new Date().toISOString(),
+        sessionId: 'gateway-ws',
+        taskId: null,
+        source: 'gateway',
+        type,
+        schemaVersion: '1.0',
+        correlationId: `corr-${Date.now()}`,
+        payload,
+      };
+      ws.send(JSON.stringify(envelope));
+    };
+
+    sendEnvelope('ws.connected', {
+      transport: 'websocket',
+      environment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
+      localAyatStatus: 'disconnected',
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString('utf8')) as { type?: string; payload?: Record<string, unknown> };
+        if (msg.type === 'ping') {
+          sendEnvelope('ws.pong', { uptimeSec: Math.round(process.uptime()) });
+        } else if (msg.type === 'voice.state_change' && msg.payload) {
+          sendEnvelope('voice.state_acknowledged', msg.payload);
+        }
+      } catch {
+        // Ignore non-JSON frames
+      }
+    });
+
+    const timer = setInterval(() => {
+      sendEnvelope('ws.heartbeat', { uptimeSec: Math.round(process.uptime()) });
+    }, 30_000);
+
+    ws.on('close', () => clearInterval(timer));
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`AYAT Studio Integration Gateway running on http://0.0.0.0:${PORT} (SSE + WS /api/gateway/ws)`);
   });
 }
 

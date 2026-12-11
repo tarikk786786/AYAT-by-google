@@ -4,6 +4,8 @@
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-arabic: "Noto Naskh Arabic", "Tahoma", serif;
+  --font-urdu: "Noto Nastaliq Urdu", "Noto Naskh Arabic", serif;
 
   --color-obsidian: #090b10;
   --color-graphite: #0e1117;
@@ -34,14 +36,40 @@
 
   code, pre, kbd, .font-mono {
     font-family: var(--font-mono);
+    unicode-bidi: isolate;
   }
+}
+
+/* Dedicated Arabic (Naskh) & Urdu (Nastaliq) typographic classes */
+.font-arabic {
+  font-family: var(--font-arabic);
+  line-height: 1.95;
+  letter-spacing: 0;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+  text-rendering: optimizeLegibility;
+}
+
+.font-urdu {
+  font-family: var(--font-urdu);
+  line-height: 2.4;
+  letter-spacing: 0;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+  text-rendering: optimizeLegibility;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom restrained scrollbars for dense dark command console */
+/* Keep technical icons and code LTR even when UI direction is RTL */
+[dir="rtl"] code,
+[dir="rtl"] pre,
+[dir="rtl"] kbd {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Custom restrained scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -60,7 +88,7 @@
   background: rgba(148, 163, 184, 0.38);
 }
 
-/* Reduced motion support (both OS preference and user appearance toggle) */
+/* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

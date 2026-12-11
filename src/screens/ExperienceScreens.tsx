@@ -1,10 +1,12 @@
 import { Cpu, HardDrive, Info, Monitor, ShieldCheck, Tv, Volume2 } from 'lucide-react';
 import { useState } from 'react';
+import { VxeCore3D } from '../components/VxeCore3D.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import type {
   AppearanceConfig,
   HardwareSnapshot,
   PersonaConfig,
+  SystemMetricsSnapshot,
   VoiceState,
 } from '../types/ayat.ts';
 
@@ -132,7 +134,11 @@ export function AppearanceStudioScreen({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <section className="lg:col-span-5 rounded-xl bg-[#141923] border border-white/[0.08] p-5 flex flex-col items-center justify-center gap-3">
-        <VxeOrb voiceState={voiceState} audioLevel={0.18} appearance={appearance} size={220} />
+        {appearance.orbLayout === 'core_3d' ? (
+          <VxeCore3D voiceState={voiceState} audioLevel={0.2} appearance={appearance} height={225} />
+        ) : (
+          <VxeOrb voiceState={voiceState} audioLevel={0.18} appearance={appearance} size={220} />
+        )}
         <p className="text-xs text-slate-400 text-center">
           Preferences persist locally in browser storage without duplicating AYAT personal memory.
         </p>
@@ -163,9 +169,10 @@ export function AppearanceStudioScreen({
 
         <div className="space-y-2">
           <div className="text-slate-400">VXE Orb Presentation Layout</div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {(
               [
+                ['core_3d', '3D WebGL Core'],
                 ['command_hud', 'Command HUD'],
                 ['compact_orb', 'Compact Orb'],
                 ['avatar_core', 'Avatar Core'],
@@ -176,7 +183,7 @@ export function AppearanceStudioScreen({
                 key={val}
                 type="button"
                 onClick={() => onChangeAppearance({ ...appearance, orbLayout: val })}
-                className={`rounded-md px-3 py-2 cursor-pointer ${
+                className={`rounded-md px-2.5 py-2 cursor-pointer ${
                   appearance.orbLayout === val
                     ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40'
                     : 'bg-[#0E1117] text-slate-400 border border-white/[0.08]'
@@ -206,6 +213,36 @@ export function AppearanceStudioScreen({
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-slate-400">UI Layout Direction (Arabic / Urdu RTL Support)</div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['ltr', 'LTR (English / Hinglish)'],
+                ['rtl', 'RTL (Arabic / Urdu Shell)'],
+                ['auto', 'Auto (Per-Message BiDi)'],
+              ] as const
+            ).map(([dirVal, label]) => (
+              <button
+                key={dirVal}
+                type="button"
+                onClick={() => onChangeAppearance({ ...appearance, uiDirection: dirVal })}
+                className={`rounded-md px-3 py-1.5 cursor-pointer ${
+                  appearance.uiDirection === dirVal
+                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40 font-medium'
+                    : 'bg-[#0E1117] text-slate-400 border border-white/[0.08]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Written Arabic uses Noto Naskh Arabic and written Urdu uses Noto Nastaliq Urdu
+            regardless of shell direction. Spoken AYAT output stays locked to Hinglish &amp; Urdu.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
@@ -250,7 +287,13 @@ export function AppearanceStudioScreen({
   );
 }
 
-export function HardwareSystemScreen({ hardware }: { hardware: HardwareSnapshot | null }) {
+export function HardwareSystemScreen({
+  hardware,
+  systemMetrics,
+}: {
+  hardware: HardwareSnapshot | null;
+  systemMetrics?: SystemMetricsSnapshot | null;
+}) {
   const [selectedProfile, setSelectedProfile] = useState<'Lite' | 'Standard' | 'High'>(
     hardware?.profile ?? 'Standard',
   );
@@ -332,6 +375,51 @@ export function HardwareSystemScreen({ hardware }: { hardware: HardwareSnapshot 
           </div>
         </div>
       </section>
+
+      {/* Live Gateway / Host OS Metrics (GET /api/system/metrics) */}
+      {systemMetrics && (
+        <section className="rounded-xl bg-[#141923] border border-cyan-400/25 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-100 flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-emerald-400" />
+              <span>Live Gateway Runtime Host Telemetry (`GET /api/system/metrics`)</span>
+            </span>
+            <span className="rounded px-2 py-0.5 text-[10px] font-mono bg-emerald-500/15 text-emerald-300 uppercase">
+              {systemMetrics.source.replace(/_/g, ' ')}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Host CPU ({systemMetrics.cpuCores} cores)</div>
+              <div className="text-lg font-semibold text-slate-100 tabular-nums mt-0.5">
+                {systemMetrics.cpuPercent}%
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">{systemMetrics.cpuModel}</div>
+            </div>
+            <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Host RAM</div>
+              <div className="text-lg font-semibold text-slate-100 tabular-nums mt-0.5">
+                {systemMetrics.ramUsedGb} / {systemMetrics.ramTotalGb} GB
+              </div>
+              <div className="text-[11px] text-slate-500">Gateway RSS: {systemMetrics.gatewayRssMb} MB</div>
+            </div>
+            <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3">
+              <div className="text-slate-500">OS / Runtime</div>
+              <div className="text-lg font-semibold text-slate-100 mt-0.5">
+                {systemMetrics.platform}/{systemMetrics.arch}
+              </div>
+              <div className="text-[11px] text-slate-500">Node {systemMetrics.nodeVersion}</div>
+            </div>
+            <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Windows Laptop</div>
+              <div className="text-lg font-semibold text-amber-300 mt-0.5">
+                {systemMetrics.windowsDesktopConnected ? 'Connected' : 'Mode A Needed'}
+              </div>
+              <div className="text-[11px] text-slate-500">Honest separation</div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {hardware ? (
         <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-4">
