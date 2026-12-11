@@ -52,7 +52,7 @@ const PORT = Number(process.env.PORT || 3000);
 // so cloud platforms that omit NODE_ENV cannot accidentally expose the Vite HMR client.
 const IS_PRODUCTION =
   process.env.NODE_ENV === 'production' ||
-  Boolean(process.env.K_SERVICE || process.env.APP_URL?.includes('run.app')) ||
+  Boolean(process.env.K_SERVICE || process.env.K_REVISION || process.env.APP_URL?.includes('run.app')) ||
   process.env.AYAT_DEV_SERVER !== 'true';
 
 // Supervised persistent single-authority Python runtime (cross-platform Windows & Linux discovery)
