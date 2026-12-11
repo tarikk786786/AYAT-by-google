@@ -658,6 +658,27 @@ export async function verifyLiveBackup(id: string): Promise<{
   return res.json();
 }
 
+export async function fetchApprovals(): Promise<{
+  ok: boolean;
+  approvals: ApprovalRequest[];
+  error?: string;
+}> {
+  const res = await fetch('/api/approvals');
+  return res.json();
+}
+
+export async function decideApproval(
+  id: string,
+  decision: 'approved' | 'rejected',
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`/api/approvals/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+  return res.json();
+}
+
 export async function fetchAuditEvents(limit = 120): Promise<{
   ok: boolean;
   events: CanonicalEventEnvelope[];
