@@ -30,6 +30,7 @@ from ayat.security.permissions import PermissionEngine, redact_secrets
 from ayat.tools.mcp_client import McpClientManager
 from ayat.tools.registry import ToolDefinition, ToolRegistry
 from ayat.voice.pipeline import TrueBargeInController, VadConfig
+from ayat.voice.speech_io import SpeechIOService
 
 
 class AyatRuntimeContainer:
@@ -59,6 +60,7 @@ class AyatRuntimeContainer:
             )
         )
         self._load_persisted_voice_config()
+        self.speech = SpeechIOService(self.config)
         self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
         self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
