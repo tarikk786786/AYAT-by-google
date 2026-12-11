@@ -34,7 +34,7 @@ class AyatConfig:
     default_llm_provider: str = "ollama"
     default_llm_model: str = "qwen2.5:3b"
     local_only_mode: bool = True
-    default_tts_provider: str = "piper_urdu"
+    default_tts_provider: str = "piper_local"
     default_language_mode: str = "hinglish"
     wake_word_enabled: bool = False
     wake_word_phrase: str = "Hey Ayat"
