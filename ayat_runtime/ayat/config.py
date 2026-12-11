@@ -31,8 +31,9 @@ class AyatConfig:
     data_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data"))
     db_path: Path = field(default_factory=lambda: Path("ayat_runtime/data/ayat.sqlite3"))
     backup_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data/backups"))
-    default_llm_provider: str = "openrouter"
-    default_llm_model: str = "openai/gpt-4o-mini"
+    default_llm_provider: str = "ollama"
+    default_llm_model: str = "qwen2.5:3b"
+    local_only_mode: bool = True
     default_tts_provider: str = "piper_urdu"
     default_language_mode: str = "hinglish"
     wake_word_enabled: bool = False
@@ -61,8 +62,9 @@ class AyatConfig:
             data_dir=data_dir,
             db_path=db_path,
             backup_dir=backup_dir,
-            default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "openrouter").strip().lower(),
-            default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "openai/gpt-4o-mini").strip(),
+            default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "ollama").strip().lower(),
+            default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "qwen2.5:3b").strip(),
+            local_only_mode=src.get("AYAT_LOCAL_ONLY_MODE", "true").strip().lower() not in ("0", "false", "no", "off"),
             default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
             default_language_mode=lang,
             wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
@@ -78,6 +80,7 @@ class AyatConfig:
             "port": self.port,
             "defaultLlmProvider": self.default_llm_provider,
             "defaultLlmModel": self.default_llm_model,
+            "localOnlyMode": self.local_only_mode,
             "defaultTtsProvider": self.default_tts_provider,
             "defaultLanguageMode": self.default_language_mode,
             "wakeWordEnabled": self.wake_word_enabled,
