@@ -1151,6 +1151,9 @@ export default function App() {
                   onOpenConnectionModal={() => setConnectionModalOpen(true)}
                   onReviewApproval={(req) => setActiveApproval(req)}
                   onTriggerBargeIn={() => void handleTriggerBargeIn()}
+                  onSendMessage={(content, language) => void handleSendMessage(content, language)}
+                  isStreaming={isStreamingChat}
+                  onCancelChatStream={handleCancelChatStream}
                 />
               )}
 

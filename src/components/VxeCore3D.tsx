@@ -115,7 +115,7 @@ export function VxeCore3D({
     const width = Math.max(host.clientWidth || 280, 200);
     const canvasHeight = height;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 1.5));
     renderer.setSize(width, canvasHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -324,20 +324,31 @@ export function VxeCore3D({
     let rafId = 0;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let pageVisible = document.visibilityState === 'visible';
+    let intersectsViewport = true;
+    const canAnimate = () => !disposed && pageVisible && intersectsViewport && !stateRef.current.appearance.reducedMotion;
 
     const afterDraw = (cb: () => void) => {
-      if (disposed) return;
+      if (!canAnimate()) return;
       if (isSoftwareGl) {
         timeoutId = setTimeout(() => {
-          if (!disposed) rafId = requestAnimationFrame(cb);
+          timeoutId = null;
+          if (canAnimate()) rafId = requestAnimationFrame(() => { rafId = 0; cb(); });
         }, 90);
       } else {
-        rafId = requestAnimationFrame(cb);
+        rafId = requestAnimationFrame(() => { rafId = 0; cb(); });
       }
     };
 
+    const stopAnimation = () => {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = null;
+    };
+
     const tick = () => {
-      if (disposed || !renderer) return;
+      if (!canAnimate() || !renderer) return;
       const now = performance.now();
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
@@ -415,10 +426,35 @@ export function VxeCore3D({
       afterDraw(tick);
     };
 
+    const resumeAnimation = () => {
+      if (canAnimate() && rafId === 0 && timeoutId === null) {
+        lastTime = performance.now();
+        tick();
+      }
+    };
+    const onVisibilityChange = () => {
+      pageVisible = document.visibilityState === 'visible';
+      if (pageVisible) resumeAnimation();
+      else stopAnimation();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const intersectionObserver = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(([entry]) => {
+          intersectsViewport = Boolean(entry?.isIntersecting);
+          if (intersectsViewport) resumeAnimation();
+          else stopAnimation();
+        }, { threshold: 0.01 })
+      : null;
+    intersectionObserver?.observe(host);
+
     tick();
 
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      intersectionObserver?.disconnect();
+      stopAnimation();
       cancelAnimationFrame(rafId);
       if (timeoutId) clearTimeout(timeoutId);
       ro.disconnect();
