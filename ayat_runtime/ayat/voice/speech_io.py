@@ -81,13 +81,20 @@ class SpeechIOService:
         try:
             model_config = json.loads((resolved / "config.json").read_text(encoding="utf-8"))
             tokenizer = json.loads((resolved / "tokenizer.json").read_text(encoding="utf-8"))
-            json.loads((resolved / "preprocessor_config.json").read_text(encoding="utf-8"))
+            preprocessor = json.loads((resolved / "preprocessor_config.json").read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
         if (
             not isinstance(model_config, dict)
-            or not {"lang_ids", "suppress_ids", "suppress_ids_begin"}.issubset(model_config)
+            or not isinstance(model_config.get("lang_ids"), dict)
+            or not model_config.get("lang_ids")
+            or not isinstance(model_config.get("suppress_ids"), list)
+            or not isinstance(model_config.get("suppress_ids_begin"), list)
             or not isinstance(tokenizer, dict)
+            or not isinstance(tokenizer.get("model"), dict)
+            or tokenizer["model"].get("type") != "BPE"
+            or not isinstance(preprocessor, dict)
+            or not isinstance(preprocessor.get("feature_size"), int)
         ):
             return None
         return resolved
