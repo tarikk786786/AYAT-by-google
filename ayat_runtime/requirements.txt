@@ -21,16 +21,14 @@ alembic>=1.14.0
 cryptography>=43.0.3
 keyring>=25.5.0
 
-# Voice Pipeline (Hinglish & Urdu Only; MIT/BSD core + optional edge-tts GPL/LGPL runtime)
+# Voice Pipeline (Hinglish & Urdu Only; local transcription and audio capture)
 onnxruntime>=1.19.2
 sounddevice>=0.5.1
 numpy>=1.26.4
 faster-whisper>=1.1.0
-# Optional unofficial cloud-free TTS (GPL-3.0/LGPL-3.0; omit if redistributing strictly permissive binaries)
-edge-tts>=6.1.17
-# Optional local Piper command-line runtime. Engine: GPL-3.0-or-later; voice models are licensed separately.
-# Install only after reviewing your distribution/commercial requirements:
-# piper-tts>=1.9.0
+# Piper is deliberately an optional, separately installed local executable.
+# Current Piper engine releases are GPL-3.0-or-later; each voice has its own MODEL_CARD license.
+# Optional install after reviewing engine and voice licenses: pip install "piper-tts>=1.9.0"
 # Optional local wake-word engine (Apache-2.0):
 # openwakeword>=0.6.0
 
