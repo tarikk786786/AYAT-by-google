@@ -169,7 +169,8 @@ def validate_ollama_url(url: str) -> Tuple[bool, str]:
         return False, "Ollama base URL must not contain an API path."
     if port is not None and not (1 <= port <= 65535):
         return False, "Ollama port is outside the valid TCP range."
-    return True, f"http://{host}{':' + str(port) if port else ''}"
+    url_host = f"[{host}]" if ":" in host else host
+    return True, f"http://{url_host}{':' + str(port) if port else ''}"
 
 
 def validate_provider_url(url: str, allowed_hosts: Tuple[str, ...]) -> Tuple[bool, str]:
