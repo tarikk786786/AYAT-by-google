@@ -617,7 +617,53 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
 
     # --- VOICE PIPELINE & TRUE BARGE-IN ---
     if op == "voice.status":
-        return {"ok": True, "voice": rt.voice.diagnostics()}
+        return {
+            "ok": True,
+            "voice": rt.voice.diagnostics(),
+            "speech": rt.speech.status(),
+        }
+
+    if op == "speech.status":
+        return {"ok": True, "speech": rt.speech.status()}
+
+    if op == "speech.transcribe":
+        result = rt.speech.transcribe_base64(
+            audio_base64=str(payload.get("audioBase64", "")),
+            mime_type=str(payload.get("mimeType", "audio/webm")),
+            spoken_language=str(payload.get("language", "hinglish")),
+        )
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "local_speech",
+                "speech.transcribed",
+                {
+                    "language": result.get("language"),
+                    "recognitionLanguage": result.get("recognitionLanguage"),
+                    "audioBytes": result.get("audioBytes"),
+                    "transcriptCharacters": len(str(result.get("transcript", ""))),
+                },
+            )
+        return result
+
+    if op == "speech.synthesize":
+        result = rt.speech.synthesize_base64(
+            text=str(payload.get("text", "")),
+            spoken_language=str(payload.get("language", "hinglish")),
+        )
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "local_speech",
+                "speech.synthesized",
+                {
+                    "language": result.get("language"),
+                    "textCharacters": result.get("textCharacters"),
+                    "audioBytes": result.get("audioBytes"),
+                    "provider": "piper_local",
+                },
+            )
+        return result
 
     if op == "voice.update_config":
         try:
@@ -652,22 +698,15 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         return {"ok": True, "voice": diag, "persisted": persisted}
 
     if op == "voice.interrupt":
-        # Exercise real TrueBargeInController cancellation + queue flush
-        rt.voice.start_tts_stream("tts-live-check", [b"chunk1", b"chunk2", b"chunk3"])
-        barge = None
-        for _ in range(10):
-            barge = rt.voice.process_capture_frame([0.75, -0.75] * 32, frame_ms=32, vad_probability=0.9)
-            if barge:
-                break
-        res = {
-            "interrupted": bool(barge.interrupted) if barge else False,
-            "flushedChunks": barge.flushed_chunks if barge else 0,
-            "ttsCancelled": rt.voice.is_tts_cancelled(),
-            "latencyMs": barge.latency_ms if barge else 0.0,
-            "state": rt.voice.state,
-            "reason": str(payload.get("reason", "studio_barge_in_request")),
-        }
-        _write_audit(rt, "voice_pipeline", "voice.barge_in_triggered", res)
+        # Only cancel genuinely registered runtime output; never create synthetic test audio.
+        res = rt.voice.interrupt_active_output()
+        res["reason"] = str(payload.get("reason", "studio_barge_in_request"))[:160]
+        _write_audit(
+            rt,
+            "voice_pipeline",
+            "voice.interruption_requested" if res.get("interrupted") else "voice.interruption_noop",
+            res,
+        )
         return {"ok": True, "result": res, "voice": rt.voice.diagnostics()}
 
     # --- SETTINGS ---

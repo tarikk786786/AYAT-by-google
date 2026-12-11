@@ -34,7 +34,7 @@ class AyatConfig:
     default_llm_provider: str = "ollama"
     default_llm_model: str = "qwen2.5:3b"
     local_only_mode: bool = True
-    default_tts_provider: str = "piper_urdu"
+    default_tts_provider: str = "piper_local"
     default_language_mode: str = "hinglish"
     wake_word_enabled: bool = False
     wake_word_phrase: str = "Hey Ayat"
@@ -42,6 +42,12 @@ class AyatConfig:
     vad_min_speech_ms: int = 250
     vad_min_silence_ms: int = 700
     vad_max_speech_s: float = 30.0
+    whisper_model_path: Optional[Path] = None
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
+    piper_executable: str = "piper"
+    piper_hinglish_model_path: Optional[Path] = None
+    piper_urdu_model_path: Optional[Path] = None
     ollama_required: bool = False
 
     @classmethod
@@ -69,6 +75,12 @@ class AyatConfig:
             default_language_mode=lang,
             wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
             wake_word_phrase=(src.get("WAKE_WORD_PHRASE") or "Hey Ayat").strip(),
+            whisper_model_path=Path(src["AYAT_WHISPER_MODEL_PATH"]).expanduser() if src.get("AYAT_WHISPER_MODEL_PATH", "").strip() else None,
+            whisper_device=(src.get("AYAT_WHISPER_DEVICE") or "cpu").strip().lower(),
+            whisper_compute_type=(src.get("AYAT_WHISPER_COMPUTE_TYPE") or "int8").strip().lower(),
+            piper_executable=(src.get("AYAT_PIPER_EXECUTABLE") or "piper").strip() or "piper",
+            piper_hinglish_model_path=Path(src["AYAT_PIPER_HINGLISH_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_HINGLISH_MODEL_PATH", "").strip() else None,
+            piper_urdu_model_path=Path(src["AYAT_PIPER_URDU_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_URDU_MODEL_PATH", "").strip() else None,
         )
 
     def public_summary(self) -> Dict[str, object]:
@@ -85,5 +97,13 @@ class AyatConfig:
             "defaultLanguageMode": self.default_language_mode,
             "wakeWordEnabled": self.wake_word_enabled,
             "wakeWordPhrase": self.wake_word_phrase,
+            "localSpeech": {
+                "whisperModelConfigured": bool(self.whisper_model_path),
+                "whisperDevice": self.whisper_device,
+                "whisperComputeType": self.whisper_compute_type,
+                "piperExecutableConfigured": bool(self.piper_executable),
+                "hinglishVoiceConfigured": bool(self.piper_hinglish_model_path),
+                "urduVoiceConfigured": bool(self.piper_urdu_model_path),
+            },
             "ollamaRequired": False,
         }

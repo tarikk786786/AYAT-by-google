@@ -623,7 +623,8 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '256kb' }));
+  // Browser MediaRecorder audio is base64 encoded in JSON; decoded payload is capped again in Python.
+  app.use(express.json({ limit: '18mb' }));
   app.use('/api', verifySameOriginMiddleware);
 
   app.use('/api', (req, res, next) => {
@@ -1172,23 +1173,30 @@ async function startServer() {
   });
 
   // 12. Real Speech Adapter — STT Readiness & Groq Whisper / Sarvam Saarika Status
-  app.get('/api/speech/adapters', (_req, res) => {
+  app.get('/api/speech/adapters', async (_req, res) => {
     const cfg = getRuntimeConfig();
-    res.json({
-      defaultTtsProvider: cfg.defaultTtsProvider,
-      defaultLanguageMode: cfg.defaultLanguageMode,
-      wakeWordEnabled: cfg.wakeWordEnabled,
-      wakeWordPhrase: cfg.wakeWordPhrase,
-      sttAdapters: [
-        { id: 'local_faster_whisper', label: 'faster-whisper (Local Host)', configured: false, mode: 'Mode A Local' },
-        { id: 'groq', label: 'Groq Whisper Large v3 Turbo', configured: Boolean(process.env.GROQ_API_KEY?.trim()), mode: 'Cloud API' },
-        { id: 'sarvam', label: 'Sarvam AI Saarika (Hinglish)', configured: Boolean(process.env.SARVAM_API_KEY?.trim()), mode: 'Cloud API' },
-      ],
-      ttsAdapters: [
-        { id: 'local_piper_edge_tts', label: 'Piper Urdu / Edge TTS (Local Host)', configured: false, mode: 'Mode A Local' },
-        { id: 'sarvam', label: 'Sarvam AI Bulbul (Hinglish/Urdu)', configured: Boolean(process.env.SARVAM_API_KEY?.trim()), mode: 'Cloud API' },
-      ],
-    });
+    try {
+      const health = await runPythonBridge('speech.status', {}, 5_000);
+      const speech = (health.speech ?? {}) as Record<string, unknown>;
+      const sttReady = speech.sttReady === true;
+      const tts = (speech.tts ?? {}) as Record<string, unknown>;
+      const piperVoiceModels = (speech.piperVoiceModels ?? {}) as Record<string, unknown>;
+      const piperVoiceConfigured = piperVoiceModels.hinglish === true || piperVoiceModels.urdu === true;
+      res.json({
+        defaultTtsProvider: cfg.defaultTtsProvider,
+        defaultLanguageMode: cfg.defaultLanguageMode,
+        wakeWordEnabled: cfg.wakeWordEnabled,
+        wakeWordPhrase: cfg.wakeWordPhrase,
+        sttAdapters: [
+          { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperModelConfigured === true, ready: sttReady, mode: 'Local CPU/GPU' },
+        ],
+        ttsAdapters: [
+          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true && piperVoiceConfigured, ready: tts.ready === true, mode: 'Local voice models', modes: tts },
+        ],
+      });
+    } catch (err) {
+      res.status(503).json({ ok: false, status: 'runtime_unavailable', error: redactSecrets(String(err)) });
+    }
   });
 
   // 13. Real GitHub Official REST API Integration (Read-Only Inspection)
@@ -2244,64 +2252,67 @@ async function startServer() {
     }
   });
 
-  app.post('/api/voice/transcribe', requireOwnerAuthIfEnabled(pythonRuntime), (_req, res) => {
-    const groqKey = process.env.GROQ_API_KEY?.trim();
-    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
-    if (!groqKey && !sarvamKey) {
-      res.status(503).json({
-        ok: false,
-        status: 'not_configured',
-        error:
-          'Cloud STT requires GROQ_API_KEY (Whisper v3 Turbo) or SARVAM_API_KEY (Saarika). Local faster-whisper runs in Mode A on Windows.',
-      });
-      return;
-    }
-    res.status(400).json({
-      ok: false,
-      error: 'Send multipart/form-data audio buffer to local Mode A STT worker or configure audio upload stream.',
-    });
-  });
+  app.post(
+    '/api/voice/transcribe',
+    requireOwnerAuthIfEnabled(pythonRuntime),
+    express.raw({ type: 'audio/*', limit: '12mb' }),
+    async (req, res) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length < 64 || req.body.length > 12 * 1024 * 1024) {
+        res.status(400).json({ ok: false, status: 'invalid_audio', error: 'Send a non-empty audio recording no larger than 12 MiB.' });
+        return;
+      }
+      const mimeType = typeof req.headers['content-type'] === 'string'
+        ? req.headers['content-type']
+        : 'application/octet-stream';
+      const language = typeof req.query.language === 'string'
+        ? req.query.language
+        : (typeof req.headers['x-ayat-language'] === 'string' ? req.headers['x-ayat-language'] : 'hinglish');
+      const langCheck = validateSpokenLanguage(language);
+      if (!langCheck.valid) {
+        res.status(400).json({ ok: false, status: 'unsupported_language', error: langCheck.error });
+        return;
+      }
+      try {
+        const out = await runPythonBridge(
+          'speech.transcribe',
+          {
+            audioBase64: req.body.toString('base64'),
+            mimeType,
+            language: langCheck.normalized,
+          },
+          90_000,
+        );
+        res.status(out.ok ? 200 : out.status === 'not_configured' ? 503 : 422).json(out);
+      } catch (err) {
+        res.status(502).json({ ok: false, status: 'runtime_error', error: redactSecrets(String(err)) });
+      }
+    },
+  );
 
   app.post('/api/voice/synthesize', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: string };
-    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
-    if (!sarvamKey) {
-      res.status(503).json({
-        ok: false,
-        status: 'not_configured',
-        error: 'SARVAM_API_KEY is not configured in server Secrets. Local Piper/Edge TTS runs in Mode A.',
-      });
+    const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: unknown };
+    if (typeof text !== 'string' || !text.trim() || text.length > 2_000) {
+      res.status(400).json({ ok: false, status: 'invalid_text', error: 'Provide text between 1 and 2,000 characters.' });
       return;
     }
-    if (typeof text !== 'string' || !text.trim() || text.length > 300) {
-      res.status(400).json({ ok: false, error: 'Provide text between 1 and 300 characters.' });
+    if (typeof language !== 'string') {
+      res.status(400).json({ ok: false, status: 'unsupported_language', error: 'language must be a string.' });
       return;
     }
     const langCheck = validateSpokenLanguage(language);
     if (!langCheck.valid) {
-      res.status(400).json({ ok: false, error: langCheck.error });
+      res.status(400).json({ ok: false, status: 'unsupported_language', error: langCheck.error });
       return;
     }
-    const cfg = getRuntimeConfig();
     try {
-      const resp = await fetchWithRetry(`${cfg.providerBaseUrls.sarvam}/text-to-speech`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'api-subscription-key': sarvamKey },
-        body: JSON.stringify({
-          inputs: [text.trim()],
-          target_language_code: langCheck.normalized === 'urdu' ? 'ur-IN' : 'hi-IN',
-          speaker: 'meera',
-          model: 'bulbul:v1',
-        }),
-      });
-      if (!resp.ok) {
-        res.status(resp.status).json({ ok: false, error: `Sarvam TTS returned HTTP ${resp.status}` });
-        return;
-      }
-      const data = (await resp.json()) as { audios?: string[] };
-      res.json({ ok: true, audioBase64: data.audios?.[0] ?? null, language: langCheck.normalized });
+      const out = await runPythonBridge(
+        'speech.synthesize',
+        { text: text.trim(), language: langCheck.normalized },
+        60_000,
+      );
+      res.status(out.ok ? 200 : out.status === 'not_configured' ? 503 : 422).json(out);
     } catch (err) {
-      res.status(502).json({ ok: false, error: redactSecrets(String(err)) });
+      res.status(502).json({ ok: false, status: 'runtime_error', error: redactSecrets(String(err)) });
     }
   });
 

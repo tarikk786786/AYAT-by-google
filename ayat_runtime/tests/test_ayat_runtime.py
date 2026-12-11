@@ -1294,5 +1294,239 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_27_local_speech_io_never_downloads_and_reports_missing_local_models(self) -> None:
+        from dataclasses import replace
+        from ayat.voice.speech_io import SpeechIOService
+
+        service = SpeechIOService(replace(self.cfg, whisper_model_path=None, piper_executable="ayat-piper-not-installed"))
+        status = service.status()
+        self.assertFalse(status["sttReady"])
+        self.assertFalse(status["whisperModelConfigured"])
+        self.assertFalse(status["piperExecutableAvailable"])
+        self.assertFalse(status["tts"]["ready"])
+        self.assertTrue(status["noAutomaticDownloads"])
+
+        missing = service.transcribe_base64(
+            audio_base64=__import__("base64").b64encode(b"R" * 512).decode("ascii"),
+            mime_type="audio/wav",
+            spoken_language="hinglish",
+        )
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["status"], "not_configured")
+
+        invalid = service.transcribe_base64(
+            audio_base64="not base64!!",
+            mime_type="audio/wav",
+            spoken_language="hinglish",
+        )
+        self.assertFalse(invalid["ok"])
+        self.assertEqual(invalid["status"], "invalid_audio")
+
+    def test_28_local_faster_whisper_uses_only_configured_model_path_and_cleans_audio(self) -> None:
+        import base64
+        import json
+        import sys
+        import tempfile
+        import types
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-whisper-test-") as temp:
+            model_path = Path(temp) / "local-model"
+            model_path.mkdir()
+            (model_path / "model.bin").write_bytes(b"fake-model")
+            (model_path / "config.json").write_text(
+                json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
+                encoding="utf-8",
+            )
+            (model_path / "tokenizer.json").write_text(json.dumps({"version": "1.0", "model": {"type": "BPE", "vocab": {}, "merges": []}}), encoding="utf-8")
+            (model_path / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
+            observed: Dict[str, Any] = {}
+
+            class FakeWhisperModel:
+                def __init__(self, path: str, **kwargs: Any) -> None:
+                    observed["path"] = path
+                    observed["kwargs"] = kwargs
+
+                def transcribe(self, audio_path: str, **kwargs: Any) -> Any:
+                    observed["audio_path"] = audio_path
+                    observed["transcribe_kwargs"] = kwargs
+                    self.assert_not_available = not Path(audio_path).is_file()
+                    return iter([SimpleNamespace(text=" Hello AYAT "), SimpleNamespace(text=" kaise ho? ")]), SimpleNamespace(
+                        language="hi",
+                        language_probability=0.97,
+                    )
+
+            fake_module = types.ModuleType("faster_whisper")
+            fake_module.WhisperModel = FakeWhisperModel  # type: ignore[attr-defined]
+            config = replace(self.cfg, whisper_model_path=model_path)
+            service = SpeechIOService(config)
+            audio = base64.b64encode(b"R" * 512).decode("ascii")
+
+            with patch.dict(sys.modules, {"faster_whisper": fake_module}):
+                result = service.transcribe_base64(
+                    audio_base64=audio,
+                    mime_type="audio/wav;codecs=pcm",
+                    spoken_language="hinglish",
+                )
+
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["transcript"], "Hello AYAT kaise ho?")
+            self.assertEqual(result["recognitionLanguage"], "hi")
+            self.assertTrue(observed["kwargs"]["local_files_only"])
+            self.assertEqual(observed["kwargs"]["device"], "cpu")
+            self.assertTrue(observed["kwargs"]["local_files_only"])
+            self.assertTrue(observed["transcribe_kwargs"]["vad_filter"])
+            self.assertFalse(Path(observed["audio_path"]).exists())
+
+    def test_29_local_piper_synthesis_uses_existing_voice_and_returns_valid_wav(self) -> None:
+        import base64
+        import os
+        import tempfile
+        from dataclasses import replace
+        from unittest.mock import patch
+        import wave
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-piper-test-") as temp:
+            root = Path(temp)
+            model = root / "test-voice.onnx"
+            model.write_bytes(b"fake-voice")
+            Path(str(model) + ".json").write_text("{}", encoding="utf-8")
+            executable = root / "piper-test"
+            executable.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, wave\n"
+                "from pathlib import Path\n"
+                "args = sys.argv\n"
+                "out = Path(args[args.index('--output_file') + 1])\n"
+                "with wave.open(str(out), 'wb') as wav:\n"
+                "    wav.setnchannels(1)\n"
+                "    wav.setsampwidth(2)\n"
+                "    wav.setframerate(22050)\n"
+                "    wav.writeframes(b'\\x00\\x00' * 2205)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            config = replace(
+                self.cfg,
+                piper_executable=str(executable),
+                piper_hinglish_model_path=model,
+            )
+            service = SpeechIOService(config)
+            result = service.synthesize_base64(text="AYAT, aaj ka plan batao.", spoken_language="hinglish")
+            self.assertTrue(result["ok"], result)
+            decoded = base64.b64decode(result["audioBase64"])
+            self.assertEqual(decoded[:4], b"RIFF")
+            self.assertEqual(decoded[8:12], b"WAVE")
+            self.assertEqual(result["provider"], "piper_local")
+            self.assertEqual(result["mimeType"], "audio/wav")
+
+            invalid = service.synthesize_base64(text="hello", spoken_language="english")
+            self.assertFalse(invalid["ok"])
+            self.assertEqual(invalid["status"], "unsupported_language")
+
+    def test_30_incomplete_whisper_bundle_is_not_ready_and_never_attempts_model_load(self) -> None:
+        import base64
+        import json
+        import sys
+        import tempfile
+        import types
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-incomplete-whisper-") as temp:
+            model_path = Path(temp) / "incomplete"
+            model_path.mkdir()
+            (model_path / "model.bin").write_bytes(b"weights")
+            (model_path / "config.json").write_text(
+                json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
+                encoding="utf-8",
+            )
+            (model_path / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
+            # tokenizer.json is deliberately absent: loading it would make upstream
+            # faster-whisper attempt a separate tokenizer fetch.
+            load_calls = {"count": 0}
+
+            class MustNotLoadWhisper:
+                def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                    load_calls["count"] += 1
+                    raise AssertionError("Incomplete model bundle must not be loaded.")
+
+            fake_module = types.ModuleType("faster_whisper")
+            fake_module.WhisperModel = MustNotLoadWhisper  # type: ignore[attr-defined]
+            service = SpeechIOService(replace(self.cfg, whisper_model_path=model_path))
+
+            with patch.dict(sys.modules, {"faster_whisper": fake_module}):
+                status = service.status()
+                result = service.transcribe_base64(
+                    audio_base64=base64.b64encode(b"R" * 512).decode("ascii"),
+                    mime_type="audio/wav",
+                    spoken_language="hinglish",
+                )
+
+            self.assertFalse(status["sttReady"])
+            self.assertFalse(status["whisperModelConfigured"])
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "not_configured")
+            self.assertEqual(load_calls["count"], 0)
+
+    def test_31_local_speech_bridge_status_transcription_and_synthesis(self) -> None:
+        import base64
+        from bridge_cli import _handle
+
+        status = _handle(self.rt, "speech.status", {})
+        self.assertTrue(status["ok"])
+        self.assertTrue(status["speech"]["noAutomaticDownloads"])
+        self.assertFalse(status["speech"]["sttReady"])
+        self.assertFalse(status["speech"]["tts"]["ready"])
+
+        audio = base64.b64encode(b"R" * 512).decode("ascii")
+        transcription = _handle(
+            self.rt,
+            "speech.transcribe",
+            {"audioBase64": audio, "mimeType": "audio/wav", "language": "hinglish"},
+        )
+        self.assertFalse(transcription["ok"])
+        self.assertEqual(transcription["status"], "not_configured")
+
+        synthesis = _handle(
+            self.rt,
+            "speech.synthesize",
+            {"text": "AYAT, aaj ka plan batao.", "language": "hinglish"},
+        )
+        self.assertFalse(synthesis["ok"])
+        self.assertEqual(synthesis["status"], "not_configured")
+
+
+    def test_32_interrupt_operation_never_fabricates_tts_or_microphone_activity(self) -> None:
+        from bridge_cli import _handle
+
+        idle = _handle(self.rt, "voice.interrupt", {"reason": "no active output"})
+        self.assertTrue(idle["ok"])
+        self.assertFalse(idle["result"]["interrupted"])
+        self.assertEqual(idle["result"]["status"], "no_active_runtime_output")
+        self.assertFalse(idle["result"]["simulated"])
+        self.assertEqual(idle["result"]["flushedChunks"], 0)
+
+        self.rt.voice.start_tts_stream("registered-tts-1", [b"a", b"b"])
+        self.rt.voice.register_brain_execution("registered-brain-1")
+        active = _handle(self.rt, "voice.interrupt", {"reason": "owner barge in"})
+        self.assertTrue(active["ok"])
+        self.assertTrue(active["result"]["interrupted"])
+        self.assertEqual(active["result"]["flushedChunks"], 2)
+        self.assertEqual(active["result"]["cancelledTtsId"], "registered-tts-1")
+        self.assertEqual(active["result"]["cancelledBrainExecutions"], ["registered-brain-1"])
+        self.assertTrue(active["result"]["ttsCancelled"])
+        self.assertFalse(active["result"]["simulated"])
+        self.assertTrue(self.rt.voice.is_execution_cancelled("registered-brain-1"))
+
+
 if __name__ == "__main__":
     unittest.main()

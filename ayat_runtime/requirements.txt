@@ -1,6 +1,6 @@
 # AYAT Core Runtime — Python 3.11+ Dependencies ($0 Free & Open-Source, No Paid Services)
-# License Audit: Core stack is MIT/BSD/Apache-2.0/PSF; PySide6 is LGPL-3.0 (dynamic Qt linking);
-# edge-tts is GPL-3.0/LGPL-3.0 (kept optional; MIT piper-tts recommended for offline distribution).
+# License Audit: Core stack is MIT/BSD/Apache-2.0/PSF; PySide6 is LGPL-3.0 (dynamic Qt linking).
+# Current Piper engine releases are GPL-3.0-or-later; each voice model has its own MODEL_CARD license.
 
 # Core API & Async Runtime (MIT / BSD-3 / Apache-2.0)
 fastapi>=0.115.0
@@ -21,16 +21,16 @@ alembic>=1.14.0
 cryptography>=43.0.3
 keyring>=25.5.0
 
-# Voice Pipeline (Hinglish & Urdu Only; MIT/BSD core + optional edge-tts GPL/LGPL runtime)
+# Voice Pipeline (Hinglish & Urdu Only; local transcription and audio capture)
 onnxruntime>=1.19.2
 sounddevice>=0.5.1
 numpy>=1.26.4
 faster-whisper>=1.1.0
-# Optional unofficial cloud-free TTS (GPL-3.0/LGPL-3.0; omit if redistributing strictly permissive binaries)
-edge-tts>=6.1.17
-# Optional local wake word (Apache-2.0) & Piper Urdu TTS (MIT):
+# Piper is deliberately an optional, separately installed local executable.
+# Current Piper engine releases are GPL-3.0-or-later; each voice has its own MODEL_CARD license.
+# Optional install after reviewing engine and voice licenses: pip install "piper-tts>=1.9.0"
+# Optional local wake-word engine (Apache-2.0):
 # openwakeword>=0.6.0
-# piper-tts>=1.2.0
 
 # Windows Desktop UI (PySide6 = LGPL-3.0) & Hardware / Automation (BSD-3 / PSF / Apache-2.0)
 PySide6>=6.8.0; platform_system == "Windows"

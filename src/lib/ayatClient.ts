@@ -24,7 +24,7 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
   wakeWordEnabled: false,
   wakeWordPhrase: 'Hey Ayat',
   spokenLanguage: 'hinglish',
-  ttsProvider: 'piper_urdu',
+  ttsProvider: 'piper_local',
   sttProvider: 'faster_whisper',
 };
 
@@ -755,7 +755,14 @@ export async function fetchAuditEvents(limit = 120): Promise<{
 
 export async function triggerVoiceBargeIn(reason = 'studio_barge_in_trigger'): Promise<{
   ok: boolean;
-  result?: { flushedChunks: number; ttsCancelled: boolean; state: string };
+  result?: {
+    interrupted?: boolean;
+    status?: string;
+    flushedChunks: number;
+    ttsCancelled: boolean;
+    state: string;
+    simulated?: boolean;
+  };
 }> {
   const res = await apiFetch('/api/voice/interrupt', {
     method: 'POST',
@@ -927,23 +934,59 @@ export async function decideResearchDiscovery(
   return res.json();
 }
 
-export async function synthesizeSarvamTts(
+export interface LocalSpeechResult {
+  ok: boolean;
+  status?: string;
+  provider?: string;
+  language?: SpokenLanguage;
+  recognitionLanguage?: string;
+  transcript?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  audioBytes?: number;
+  textCharacters?: number;
+  error?: string;
+}
+
+export async function transcribeLocalSpeech(
+  audio: Blob,
+  language: SpokenLanguage = 'hinglish',
+  signal?: AbortSignal,
+): Promise<LocalSpeechResult> {
+  if (!audio.size) {
+    return { ok: false, status: 'invalid_audio', error: 'The microphone recording was empty.' };
+  }
+  const mimeType = audio.type.split(';', 1)[0] || 'audio/webm';
+  const res = await apiFetch(
+    `/api/voice/transcribe?language=${encodeURIComponent(language)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': mimeType },
+      body: audio,
+      signal,
+    },
+  );
+  const result = (await res.json()) as LocalSpeechResult;
+  if (!res.ok && !result.error) {
+    return { ...result, ok: false, error: `Local transcription failed (HTTP ${res.status}).` };
+  }
+  return result;
+}
+
+export async function synthesizeLocalSpeech(
   text: string,
   language: SpokenLanguage = 'hinglish',
-): Promise<{
-  ok: boolean;
-  providerId?: string;
-  language?: string;
-  latencyMs?: number;
-  audioBase64?: string | null;
-  error?: string;
-}> {
-  const res = await apiFetch('/api/speech/tts', {
+): Promise<LocalSpeechResult> {
+  const res = await apiFetch('/api/voice/synthesize', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, language }),
   });
-  return res.json();
+  const result = (await res.json()) as LocalSpeechResult;
+  if (!res.ok && !result.error) {
+    return { ...result, ok: false, error: `Local synthesis failed (HTTP ${res.status}).` };
+  }
+  return result;
 }
 
 export async function validateGatewayConfig(vad: VadSettings): Promise<{
