@@ -435,6 +435,15 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
             ON approvals (task_id, target, status);
         """,
     ),
+    (
+        10,
+        "approval_argument_fingerprints",
+        """
+        ALTER TABLE approvals ADD COLUMN approval_argument_fingerprint TEXT;
+        CREATE INDEX IF NOT EXISTS idx_approvals_task_target_fingerprint
+            ON approvals (task_id, target, approval_argument_fingerprint, status);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {
