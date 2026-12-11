@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 MIGRATIONS: List[Tuple[int, str, str]] = [
     (
@@ -188,7 +188,242 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        4,
+        "companion_profiles_greetings_and_research_discoveries",
+        """
+        CREATE TABLE IF NOT EXISTS research_discoveries (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            score INTEGER NOT NULL DEFAULT 80,
+            license TEXT NOT NULL DEFAULT 'OSS',
+            cost_policy TEXT NOT NULL DEFAULT 'free_open_source',
+            summary TEXT NOT NULL,
+            benchmark_note TEXT NOT NULL,
+            decision TEXT NOT NULL DEFAULT 'pending',
+            topic TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_research_discoveries_created
+            ON research_discoveries (created_at DESC);
+        """,
+    ),
+    (
+        5,
+        "autonomous_self_engineering_workforce_and_skills",
+        """
+        CREATE TABLE IF NOT EXISTS engineering_skills (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            version INTEGER NOT NULL DEFAULT 1,
+            domain TEXT NOT NULL,
+            path TEXT NOT NULL,
+            activation_json TEXT NOT NULL DEFAULT '[]',
+            validation_cmd TEXT NOT NULL DEFAULT '',
+            pass_rate REAL NOT NULL DEFAULT 1.0,
+            run_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS engineering_agents (
+            id TEXT PRIMARY KEY,
+            role TEXT NOT NULL,
+            name TEXT NOT NULL,
+            specialty TEXT NOT NULL DEFAULT '',
+            responsibilities_json TEXT NOT NULL DEFAULT '[]',
+            file_globs_json TEXT NOT NULL DEFAULT '[]',
+            skills_json TEXT NOT NULL DEFAULT '[]',
+            active_task_id TEXT,
+            runs_count INTEGER NOT NULL DEFAULT 0,
+            success_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'ready',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS engineering_runs (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            objective TEXT NOT NULL DEFAULT '',
+            phase TEXT NOT NULL DEFAULT 'completed',
+            autonomy_level INTEGER NOT NULL DEFAULT 3,
+            branch_or_worktree TEXT NOT NULL DEFAULT '',
+            assigned_agents_json TEXT NOT NULL DEFAULT '[]',
+            selected_skills_json TEXT NOT NULL DEFAULT '[]',
+            handoffs_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'completed',
+            pre_metrics_json TEXT NOT NULL DEFAULT '{}',
+            post_metrics_json TEXT NOT NULL DEFAULT '{}',
+            patch_summary TEXT NOT NULL DEFAULT '',
+            rollback_snapshot_path TEXT NOT NULL DEFAULT '',
+            error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_engineering_runs_created
+            ON engineering_runs (created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS engineering_defects (
+            id TEXT PRIMARY KEY,
+            category TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            line_num INTEGER NOT NULL DEFAULT 1,
+            summary TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            run_id TEXT,
+            detected_at TEXT NOT NULL,
+            resolved_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS engineering_lessons (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            initial_problem TEXT NOT NULL,
+            agent_role TEXT NOT NULL,
+            skills_used_json TEXT NOT NULL DEFAULT '[]',
+            failed_approaches_json TEXT NOT NULL DEFAULT '[]',
+            successful_approach TEXT NOT NULL,
+            metrics_delta_json TEXT NOT NULL DEFAULT '{}',
+            lesson_text TEXT NOT NULL,
+            verified INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS release_candidates (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            version_tag TEXT NOT NULL,
+            branch_or_worktree TEXT NOT NULL,
+            test_pass_rate REAL NOT NULL DEFAULT 1.0,
+            build_ok INTEGER NOT NULL DEFAULT 1,
+            rollback_available INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'staged',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        """,
+    ),
+    (
+        6,
+        "master_92_phases_capabilities_pairing_and_docs_fts",
+        """
+        CREATE TABLE IF NOT EXISTS phase_runs (
+            run_id TEXT PRIMARY KEY,
+            phase_num INTEGER NOT NULL,
+            capability_key TEXT NOT NULL,
+            status TEXT NOT NULL,
+            verified INTEGER NOT NULL DEFAULT 0,
+            input_json TEXT NOT NULL DEFAULT '{}',
+            output_json TEXT NOT NULL DEFAULT '{}',
+            latency_ms REAL NOT NULL DEFAULT 0.0,
+            executed_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_phase_runs_num_time
+            ON phase_runs (phase_num, executed_at DESC);
+
+        CREATE TABLE IF NOT EXISTS paired_devices (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            trust_level TEXT NOT NULL DEFAULT 'pending_challenge',
+            challenge_code TEXT,
+            remote_mic_granted INTEGER NOT NULL DEFAULT 0,
+            push_categories_json TEXT NOT NULL DEFAULT '[]',
+            active_session INTEGER NOT NULL DEFAULT 0,
+            last_seen TEXT NOT NULL,
+            revoked_at TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS error_inbox (
+            id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            tier INTEGER NOT NULL DEFAULT 0,
+            summary TEXT NOT NULL,
+            resolution_action TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_docs_meta (
+            path TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            indexed_at TEXT NOT NULL
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS workspace_docs_fts USING fts5(
+            path,
+            title,
+            content,
+            tokenize='unicode61'
+        );
+        """,
+    ),
+    (
+        7,
+        "central_control_plane_policies_budgets_and_checkpoints",
+        """
+        CREATE TABLE IF NOT EXISTS control_policies (
+            target_id TEXT PRIMARY KEY,
+            target_type TEXT NOT NULL DEFAULT 'tool',
+            decision TEXT NOT NULL DEFAULT 'ask_every_time',
+            scope TEXT NOT NULL DEFAULT 'workspace',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS execution_budgets (
+            id TEXT PRIMARY KEY,
+            autonomy_mode TEXT NOT NULL DEFAULT 'supervised',
+            max_llm_calls_session INTEGER NOT NULL DEFAULT 120,
+            max_tokens_day INTEGER NOT NULL DEFAULT 250000,
+            max_execution_timeout_s REAL NOT NULL DEFAULT 30.0,
+            max_concurrent_tasks INTEGER NOT NULL DEFAULT 4,
+            session_llm_calls INTEGER NOT NULL DEFAULT 0,
+            daily_tokens_used INTEGER NOT NULL DEFAULT 0,
+            emergency_locked INTEGER NOT NULL DEFAULT 0,
+            locked_reason TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+
+        INSERT OR IGNORE INTO execution_budgets (
+            id, autonomy_mode, max_llm_calls_session, max_tokens_day,
+            max_execution_timeout_s, max_concurrent_tasks, session_llm_calls,
+            daily_tokens_used, emergency_locked, locked_reason, updated_at
+        ) VALUES (
+            'global', 'supervised', 120, 250000, 30.0, 4, 0, 0, 0, '', datetime('now')
+        );
+
+        CREATE TABLE IF NOT EXISTS control_checkpoints (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        );
+        """,
+    ),
 ]
+
+COMPANION_V4_COLUMNS: Dict[str, str] = {
+    "profile_id": "TEXT NOT NULL DEFAULT 'caring_companion'",
+    "affection": "INTEGER NOT NULL DEFAULT 76",
+    "sensibility": "INTEGER NOT NULL DEFAULT 74",
+    "quiet_hours_start": "TEXT NOT NULL DEFAULT '23:00'",
+    "quiet_hours_end": "TEXT NOT NULL DEFAULT '07:00'",
+    "last_greeting_at": "TEXT",
+    "last_greeting_slot": "TEXT",
+    "last_social_intent": "TEXT NOT NULL DEFAULT 'casual'",
+}
 
 
 class AyatDatabase:
@@ -205,6 +440,23 @@ class AyatDatabase:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
+
+    def _ensure_companion_v4_columns(self, conn: sqlite3.Connection) -> None:
+        existing = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(companion_state)").fetchall()
+        }
+        for col_name, col_def in COMPANION_V4_COLUMNS.items():
+            if col_name not in existing:
+                conn.execute(f"ALTER TABLE companion_state ADD COLUMN {col_name} {col_def};")
+
+    def _ensure_approval_v7_columns(self, conn: sqlite3.Connection) -> None:
+        existing = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(approvals)").fetchall()
+        }
+        if "task_id" not in existing:
+            conn.execute("ALTER TABLE approvals ADD COLUMN task_id TEXT;")
 
     def _apply_migrations(self) -> None:
         conn = self.connect()
@@ -224,9 +476,12 @@ class AyatDatabase:
             }
             pending = [m for m in MIGRATIONS if m[0] not in applied]
             if not pending:
+                self._ensure_companion_v4_columns(conn)
+                self._ensure_approval_v7_columns(conn)
+                conn.commit()
                 return
 
-            # Backup existing database file before any schema migration (Rule 16)
+            # Backup existing database file before any schema migration
             if self.db_path.exists() and self.db_path.stat().st_size > 0 and applied:
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 pre_mig_backup = self.db_path.with_name(f"{self.db_path.stem}.pre_mig_{stamp}.bak")
@@ -234,6 +489,10 @@ class AyatDatabase:
 
             for version, name, sql in pending:
                 conn.executescript(sql)
+                if version == 4:
+                    self._ensure_companion_v4_columns(conn)
+                if version == 7:
+                    self._ensure_approval_v7_columns(conn)
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                     (version, name, datetime.now(timezone.utc).isoformat()),

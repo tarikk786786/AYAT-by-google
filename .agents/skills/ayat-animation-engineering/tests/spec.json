@@ -1,0 +1,16 @@
+{
+  "name": "ayat-animation-engineering",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "src/components/CopilotDrawer.tsx",
+    "src/App.tsx"
+  ],
+  "requireValidationCmd": true
+}

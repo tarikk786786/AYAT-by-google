@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional
 
 from ayat.db.database import AyatDatabase
 from ayat.security.permissions import PermissionEngine, PermissionTier, redact_secrets
+
+if TYPE_CHECKING:
+    from ayat.security.control_plane import AyatControlPlane
 
 ImplementationStatus = Literal["live_verified", "requires_credentials", "requires_windows_host"]
 
@@ -29,14 +33,25 @@ class ToolDefinition:
     implementation_status: ImplementationStatus = "live_verified"
     enabled: bool = True
     version: str = "1.1.0"
+    supported_platforms: List[str] = field(default_factory=lambda: ["windows", "linux"])
+    resource_tier: str = "lightweight"
+    tested: bool = True
 
 
 class ToolRegistry:
-    def __init__(self, db: AyatDatabase, permissions: PermissionEngine) -> None:
+    MAX_IDEMPOTENCY_CACHE = 512
+
+    def __init__(
+        self,
+        db: AyatDatabase,
+        permissions: PermissionEngine,
+        control_plane: Optional["AyatControlPlane"] = None,
+    ) -> None:
         self.db = db
         self.permissions = permissions
+        self.control_plane = control_plane
         self._tools: Dict[str, ToolDefinition] = {}
-        self._idempotency_cache: Dict[str, Dict[str, Any]] = {}
+        self._idempotency_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
 
     def register(self, tool: ToolDefinition) -> None:
         self._tools[tool.name] = tool
@@ -57,6 +72,10 @@ class ToolRegistry:
                 "availabilityStatus": "available" if (t.enabled and t.implementation_status == "live_verified") else t.implementation_status,
                 "enabled": t.enabled,
                 "version": t.version,
+                "supportedPlatforms": list(t.supported_platforms),
+                "resourceTier": t.resource_tier,
+                "auditEnabled": True,
+                "tested": t.tested,
             }
             for t in self._tools.values()
         ]
@@ -104,6 +123,7 @@ class ToolRegistry:
     ) -> Dict[str, Any]:
         exec_id = f"tex-{uuid.uuid4().hex[:10]}"
         if idempotency_key and idempotency_key in self._idempotency_cache:
+            self._idempotency_cache.move_to_end(idempotency_key)
             return {"ok": True, "executionId": exec_id, "cached": True, "result": self._idempotency_cache[idempotency_key]}
 
         tool = self._tools.get(tool_name)
@@ -115,22 +135,40 @@ class ToolRegistry:
             self._record_execution(exec_id, tool.name, arguments, "invalid_arguments", False, {}, 0.0, arg_err)
             return {"ok": False, "executionId": exec_id, "status": "invalid_arguments", "error": arg_err}
 
-        decision = self.permissions.evaluate(tool.name, tool.permission_tier)
-        if decision == "deny":
-            self._record_audit(session_id, "tool.denied", {"tool": tool.name, "tier": tool.permission_tier})
-            self._record_execution(exec_id, tool.name, arguments, "denied", False, {}, 0.0, "Denied by policy")
-            return {"ok": False, "executionId": exec_id, "status": "denied", "error": f'Tool "{tool.name}" denied by security policy.'}
+        if self.control_plane is not None:
+            action_hint = "send_message" if tool.name == "desktop.send_external_message" else None
+            path_arg = str(arguments.get("filePath") or "") if isinstance(arguments.get("filePath"), str) else None
+            auth_res = self.control_plane.authorize_execution(
+                tool.name,
+                tool.permission_tier,
+                action_type=action_hint,
+                target_path=path_arg,
+                approval_token=approval_token,
+                action_id=action_id,
+            )
+            if not auth_res.get("allowed"):
+                st = str(auth_res.get("status") or "denied")
+                err = str(auth_res.get("error") or "Blocked by AYAT Control Plane.")
+                self._record_audit(session_id, f"tool.{st}", {"tool": tool.name, "tier": tool.permission_tier, "error": err})
+                self._record_execution(exec_id, tool.name, arguments, st, False, {}, 0.0, err)
+                return {"ok": False, "executionId": exec_id, "status": st, "error": err}
+        else:
+            decision = self.permissions.evaluate(tool.name, tool.permission_tier)
+            if decision == "deny":
+                self._record_audit(session_id, "tool.denied", {"tool": tool.name, "tier": tool.permission_tier})
+                self._record_execution(exec_id, tool.name, arguments, "denied", False, {}, 0.0, "Denied by policy")
+                return {"ok": False, "executionId": exec_id, "status": "denied", "error": f'Tool "{tool.name}" denied by security policy.'}
 
-        if decision == "ask_every_time":
-            if not approval_token or not action_id or not self.permissions.verify_approval_token(action_id, approval_token):
-                self._record_audit(session_id, "tool.approval_required", {"tool": tool.name, "tier": tool.permission_tier})
-                self._record_execution(exec_id, tool.name, arguments, "approval_required", False, {}, 0.0, "Approval required")
-                return {
-                    "ok": False,
-                    "executionId": exec_id,
-                    "status": "approval_required",
-                    "error": f'Tool "{tool.name}" ({tool.permission_tier}) requires an explicit owner approval token.',
-                }
+            if decision == "ask_every_time":
+                if not approval_token or not action_id or not self.permissions.verify_approval_token(action_id, approval_token):
+                    self._record_audit(session_id, "tool.approval_required", {"tool": tool.name, "tier": tool.permission_tier})
+                    self._record_execution(exec_id, tool.name, arguments, "approval_required", False, {}, 0.0, "Approval required")
+                    return {
+                        "ok": False,
+                        "executionId": exec_id,
+                        "status": "approval_required",
+                        "error": f'Tool "{tool.name}" ({tool.permission_tier}) requires an explicit owner approval token.',
+                    }
 
         t0 = time.perf_counter()
         try:
@@ -143,6 +181,9 @@ class ToolRegistry:
 
             if handler_ok and idempotency_key:
                 self._idempotency_cache[idempotency_key] = result
+                self._idempotency_cache.move_to_end(idempotency_key)
+                if len(self._idempotency_cache) > self.MAX_IDEMPOTENCY_CACHE:
+                    self._idempotency_cache.popitem(last=False)
 
             err_msg = None if handler_ok else str(result.get("error") or result.get("message") or handler_status)
             self._record_execution(exec_id, tool.name, arguments, handler_status, verified, result if isinstance(result, dict) else {"value": result}, latency_ms, err_msg)

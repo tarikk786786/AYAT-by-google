@@ -191,6 +191,28 @@ class TrueBargeInController:
             )
         return None
 
+    def update_vad_config(self, payload: Dict[str, object]) -> Dict[str, object]:
+        if "spokenLanguage" in payload:
+            ok, norm, err = validate_spoken_language(str(payload["spokenLanguage"]))
+            if not ok:
+                raise ValueError(err or "Only Hinglish and Urdu are supported for spoken audio.")
+            self.vad.spoken_language = norm
+        if "threshold" in payload and payload["threshold"] is not None:
+            self.vad.threshold = max(0.05, min(0.98, float(payload["threshold"])))  # type: ignore[arg-type]
+        if "minSpeechMs" in payload and payload["minSpeechMs"] is not None:
+            self.vad.min_speech_ms = max(50, min(2000, int(payload["minSpeechMs"])))  # type: ignore[arg-type]
+        if "minSilenceMs" in payload and payload["minSilenceMs"] is not None:
+            self.vad.min_silence_ms = max(150, min(5000, int(payload["minSilenceMs"])))  # type: ignore[arg-type]
+        if "maxSpeechS" in payload and payload["maxSpeechS"] is not None:
+            self.vad.max_speech_s = max(3.0, min(120.0, float(payload["maxSpeechS"])))  # type: ignore[arg-type]
+        if "wakeWordEnabled" in payload:
+            self.vad.wake_word_enabled = bool(payload["wakeWordEnabled"])
+        if "wakeWordPhrase" in payload and str(payload["wakeWordPhrase"]).strip():
+            self.vad.wake_word_phrase = str(payload["wakeWordPhrase"]).strip()[:60]
+        if "bargeInEnabled" in payload:
+            self.vad.barge_in_enabled = bool(payload["bargeInEnabled"])
+        return self.diagnostics()
+
     def is_tts_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
@@ -205,8 +227,11 @@ class TrueBargeInController:
                 "sounddeviceInstalled": False,
                 "fasterWhisperInstalled": has_whisper,
                 "openWakeWordInstalled": has_oww,
+                "openwakewordInstalled": has_oww,
                 "inputs": [],
                 "outputs": [],
+                "inputDevices": [],
+                "outputDevices": [],
             }
         try:
             import sounddevice as sd  # type: ignore[import-not-found]
@@ -220,8 +245,11 @@ class TrueBargeInController:
                 "sounddeviceInstalled": True,
                 "fasterWhisperInstalled": has_whisper,
                 "openWakeWordInstalled": has_oww,
+                "openwakewordInstalled": has_oww,
                 "inputs": inputs,
                 "outputs": outputs,
+                "inputDevices": inputs,
+                "outputDevices": outputs,
             }
         except Exception as exc:  # noqa: BLE001
             return {
@@ -231,8 +259,11 @@ class TrueBargeInController:
                 "sounddeviceInstalled": True,
                 "fasterWhisperInstalled": has_whisper,
                 "openWakeWordInstalled": has_oww,
+                "openwakewordInstalled": has_oww,
                 "inputs": [],
                 "outputs": [],
+                "inputDevices": [],
+                "outputDevices": [],
             }
 
     def diagnostics(self) -> Dict[str, object]:
@@ -243,6 +274,9 @@ class TrueBargeInController:
             "allowedSpokenLanguages": ["hinglish", "urdu"],
             "vadEngine": self.vad.engine,
             "threshold": self.vad.threshold,
+            "minSpeechMs": self.vad.min_speech_ms,
+            "minSilenceMs": self.vad.min_silence_ms,
+            "maxSpeechS": self.vad.max_speech_s,
             "echoRejectionFloor": self.vad.echo_rejection_floor,
             "wakeWordEnabled": self.vad.wake_word_enabled,
             "wakeWordPhrase": self.vad.wake_word_phrase,

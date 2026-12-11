@@ -1,0 +1,15 @@
+{
+  "name": "ayat-mcp-integration",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "ayat_runtime/ayat/tools/mcp_client.py"
+  ],
+  "requireValidationCmd": true
+}

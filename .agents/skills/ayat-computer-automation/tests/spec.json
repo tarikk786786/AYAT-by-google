@@ -1,0 +1,16 @@
+{
+  "name": "ayat-computer-automation",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "ayat_runtime/ayat/automation/computer_use.py",
+    "src/screens/NewFeatureScreens.tsx"
+  ],
+  "requireValidationCmd": true
+}

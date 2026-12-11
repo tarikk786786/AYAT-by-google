@@ -6,9 +6,12 @@ import importlib.util
 import platform
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ayat.security.permissions import PermissionEngine
+
+if TYPE_CHECKING:
+    from ayat.security.control_plane import AyatControlPlane
 
 
 @dataclass
@@ -28,17 +31,29 @@ class ComputerControlService:
     - Enforces emergency stop and HMAC approval tokens on all consequential actions.
     """
 
-    def __init__(self, permissions: PermissionEngine) -> None:
+    def __init__(
+        self,
+        permissions: PermissionEngine,
+        control_plane: Optional["AyatControlPlane"] = None,
+    ) -> None:
         self.permissions = permissions
-        self.emergency_stopped = False
+        self.control_plane = control_plane
+        self.emergency_stopped = bool(control_plane.is_emergency_locked()) if control_plane else False
         self.action_history: List[Dict[str, Any]] = []
 
-    def emergency_stop(self) -> Dict[str, Any]:
+    def is_stopped(self) -> bool:
+        return bool(self.emergency_stopped or (self.control_plane and self.control_plane.is_emergency_locked()))
+
+    def emergency_stop(self, reason: str = "Emergency stop activated") -> Dict[str, Any]:
         self.emergency_stopped = True
+        if self.control_plane:
+            self.control_plane.set_emergency_lock(True, reason=reason)
         return {"ok": True, "emergencyStopped": True, "timestamp": datetime.now(timezone.utc).isoformat()}
 
-    def resume(self) -> Dict[str, Any]:
+    def resume(self, reason: str = "Normal operation resumed") -> Dict[str, Any]:
         self.emergency_stopped = False
+        if self.control_plane:
+            self.control_plane.set_emergency_lock(False, reason=reason)
         return {"ok": True, "emergencyStopped": False, "timestamp": datetime.now(timezone.utc).isoformat()}
 
     def diagnostics(self) -> Dict[str, Any]:
@@ -46,16 +61,17 @@ class ComputerControlService:
         has_pywinauto = importlib.util.find_spec("pywinauto") is not None
         has_playwright = importlib.util.find_spec("playwright") is not None
         has_pyautogui = importlib.util.find_spec("pyautogui") is not None
+        stopped = self.is_stopped()
         return {
             "platform": platform.system(),
             "windowsHost": is_win,
-            "emergencyStopped": self.emergency_stopped,
+            "emergencyStopped": stopped,
             "libraries": {
                 "pywinauto": has_pywinauto,
                 "playwright": has_playwright,
                 "pyautogui": has_pyautogui,
             },
-            "status": "ready" if (is_win and has_pywinauto) else "blocked_requires_windows_host",
+            "status": "stopped" if stopped else ("ready" if (is_win and has_pywinauto) else "blocked_requires_windows_host"),
             "historyCount": len(self.action_history),
         }
 
@@ -85,17 +101,33 @@ class ComputerControlService:
         action: AutomationAction,
         approval_token: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if self.emergency_stopped:
+        if self.is_stopped():
             return {"ok": False, "status": "stopped", "error": "Emergency stop active. Resume before executing."}
 
-        decision = self.permissions.evaluate(f"computer_use.{action.operation}", "external")
-        if decision == "ask_every_time":
-            if not approval_token or not self.permissions.verify_approval_token(action.action_id, approval_token):
+        if self.control_plane is not None:
+            auth = self.control_plane.authorize_execution(
+                f"computer_use.{action.operation}",
+                "external",
+                target_url=str(action.parameters.get("url") or "") or None,
+                target_path=str(action.parameters.get("filePath") or "") or None,
+                approval_token=approval_token,
+                action_id=action.action_id,
+            )
+            if not auth.get("allowed"):
                 return {
                     "ok": False,
-                    "status": "approval_required",
-                    "error": f'Computer-use action "{action.operation}" requires an explicit owner approval token.',
+                    "status": auth.get("status", "approval_required"),
+                    "error": auth.get("error", f'Computer-use action "{action.operation}" requires an explicit owner approval token.'),
                 }
+        else:
+            decision = self.permissions.evaluate(f"computer_use.{action.operation}", "external")
+            if decision == "ask_every_time":
+                if not approval_token or not self.permissions.verify_approval_token(action.action_id, approval_token):
+                    return {
+                        "ok": False,
+                        "status": "approval_required",
+                        "error": f'Computer-use action "{action.operation}" requires an explicit owner approval token.',
+                    }
 
         if action.target_surface == "windows_desktop":
             if platform.system() != "Windows":

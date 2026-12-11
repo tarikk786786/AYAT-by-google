@@ -1,0 +1,15 @@
+{
+  "name": "ayat-skill-evaluator",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    ".agents/skills/"
+  ],
+  "requireValidationCmd": true
+}

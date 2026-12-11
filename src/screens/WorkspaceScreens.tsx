@@ -4,72 +4,126 @@ import {
   AlertOctagon,
   AlertTriangle,
   Download,
-  ExternalLink,
   Monitor,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Server,
+  ShieldCheck,
+  Sparkles,
   Square,
   Terminal,
   Wrench,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { AyatTerminal } from '../components/AyatTerminal.tsx';
+import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
+import {
+  Button,
+  EmptyState,
+  Panel,
+  PanelHeader,
+  SegmentedTabs,
+  SelectInput,
+  StatusToneText,
+  TextInput,
+} from '../components/ui/Primitives.tsx';
+import { runBoundedInference } from '../lib/ayatClient.ts';
 import type {
   ApprovalRequest,
-  DesktopWindowItem,
+  CanonicalEventEnvelope,
+  ComputerDiagnosticsPayload,
   McpServerRecord,
-  ResearchSession,
   TaskRecord,
-  ToolManifest,
+  ToolExecutionHistoryItem,
+  WorkerStatusPayload,
 } from '../types/ayat.ts';
 
+// =========================================================================
+// 1. TOOLS & MCP WORKSPACE (Live Python Tools + Monaco Args + History + Probe)
+// =========================================================================
 export function ToolsMcpScreen({
-  tools,
   runtimeTools = [],
+  toolHistory = [],
   mcpServers = [],
-  onToggleTool,
   onExecuteRuntimeTool,
+  onRefreshToolHistory,
   onConnectMcpServer,
+  onProbeMcpServer,
   onDisconnectMcpServer,
-  sampleDataEnabled,
 }: {
-  tools: ToolManifest[];
-  runtimeTools?: { name: string; description: string; riskTier: string; enabled: boolean }[];
-  mcpServers?: McpServerRecord[];
-  onToggleTool: (id: string) => void;
-  onExecuteRuntimeTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
-  onConnectMcpServer?: (payload: {
+  runtimeTools: { name: string; description: string; riskTier: string; enabled: boolean }[];
+  toolHistory: ToolExecutionHistoryItem[];
+  mcpServers: McpServerRecord[];
+  onExecuteRuntimeTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  onRefreshToolHistory: () => Promise<void>;
+  onConnectMcpServer: (payload: {
     name: string;
     transport: 'mcp_stdio' | 'mcp_http';
     endpoint: string;
   }) => Promise<void>;
-  onDisconnectMcpServer?: (id: string) => Promise<void>;
-  sampleDataEnabled: boolean;
+  onProbeMcpServer: (id: string) => Promise<{
+    ok: boolean;
+    status?: string;
+    discoveredTools?: string[];
+    error?: string;
+  }>;
+  onDisconnectMcpServer: (id: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState('');
-  const [cat, setCat] = useState<string>('All');
+  const [selectedTool, setSelectedTool] = useState<string>('system.health');
+  const [argsJson, setArgsJson] = useState<string>('{\n  \n}');
+  const [argsError, setArgsError] = useState<string | null>(null);
   const [toolOutput, setToolOutput] = useState<string | null>(null);
   const [runningTool, setRunningTool] = useState<string | null>(null);
+
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<'mcp_stdio' | 'mcp_http'>('mcp_stdio');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
-  const categories = ['All', 'Core', 'Voice', 'Research', 'Desktop', 'MCP', 'Connector'];
+  const [probingMcpId, setProbingMcpId] = useState<string | null>(null);
+  const [mcpFeedback, setMcpFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const filtered = tools.filter((t) => {
-    if (cat !== 'All' && t.category !== cat) return false;
+  const filteredTools = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
-  });
+    if (!q) return runtimeTools;
+    return runtimeTools.filter(
+      (t) => t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q),
+    );
+  }, [runtimeTools, query]);
 
-  const handleRunLiveTool = async (name: string) => {
-    if (!onExecuteRuntimeTool) return;
-    setRunningTool(name);
+  const selectToolPreset = (toolName: string) => {
+    setSelectedTool(toolName);
+    if (toolName === 'memory.search') {
+      setArgsJson('{\n  "query": "AYAT"\n}');
+    } else if (toolName === 'system.health') {
+      setArgsJson('{}');
+    } else {
+      setArgsJson('{}');
+    }
+    setArgsError(null);
+  };
+
+  const handleRunLiveTool = async (nameOverride?: string) => {
+    const toolName = nameOverride || selectedTool;
+    if (!toolName) return;
+    let parsedArgs: Record<string, unknown> = {};
+    if (!nameOverride) {
+      try {
+        parsedArgs = JSON.parse(argsJson.trim() || '{}') as Record<string, unknown>;
+        setArgsError(null);
+      } catch (err) {
+        setArgsError(err instanceof Error ? `Invalid JSON arguments: ${err.message}` : 'Invalid JSON');
+        return;
+      }
+    } else if (toolName === 'memory.search') {
+      parsedArgs = { query: 'AYAT' };
+    }
+
+    setRunningTool(toolName);
     try {
-      const args = name === 'memory.search' ? { query: 'AYAT' } : {};
-      const out = await onExecuteRuntimeTool(name, args);
+      const out = await onExecuteRuntimeTool(toolName, parsedArgs);
       setToolOutput(JSON.stringify(out, null, 2));
     } finally {
       setRunningTool(null);
@@ -78,7 +132,8 @@ export function ToolsMcpScreen({
 
   const handleAddMcp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onConnectMcpServer || !mcpName.trim() || !mcpEndpoint.trim()) return;
+    if (!mcpName.trim() || !mcpEndpoint.trim()) return;
+    setMcpFeedback(null);
     await onConnectMcpServer({
       name: mcpName.trim(),
       transport: mcpTransport,
@@ -88,242 +143,350 @@ export function ToolsMcpScreen({
     setMcpEndpoint('');
   };
 
+  const handleProbe = async (srv: McpServerRecord) => {
+    setProbingMcpId(srv.id);
+    setMcpFeedback(null);
+    try {
+      const res = await onProbeMcpServer(srv.id);
+      if (res.ok) {
+        setMcpFeedback({
+          ok: true,
+          text: `MCP "${srv.name}" handshake ${res.status ?? 'ok'}: discovered ${res.discoveredTools?.length ?? 0} tool(s).`,
+        });
+      } else {
+        setMcpFeedback({
+          ok: false,
+          text: res.error ?? `Probe failed for "${srv.name}" (unlock Owner Vault if 401 protected).`,
+        });
+      }
+    } finally {
+      setProbingMcpId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Live Python Runtime Tool Registry */}
-      <section className="rounded-xl bg-[#141923] border border-cyan-400/25 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Terminal className="h-4 w-4 text-cyan-400" />
-            <span>Live Python Runtime Tools (Permission-Gated &amp; SQLite Audited)</span>
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Terminal className="h-4 w-4 text-[#C5A46D]" />
+              <span>Python Runtime Tool Registry</span>
+            </span>
+          }
+          subtitle="Permission-gated tools executed directly inside the persistent Python daemon and audited to SQLite"
+          action={
+            <StatusToneText tone="healthy">{runtimeTools.length} LIVE TOOLS</StatusToneText>
+          }
+        />
+        <div className="p-4 space-y-4">
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-500 absolute start-3 top-2.5" />
+            <TextInput
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter live Python runtime tools..."
+              className="ps-9"
+            />
           </div>
-          <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
-            {runtimeTools.length} LIVE TOOLS
-          </span>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {runtimeTools.map((rt) => (
-            <div
-              key={rt.name}
-              className="rounded-lg bg-[#0E1117] border border-white/[0.08] p-3 flex flex-col justify-between gap-2.5"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-semibold text-cyan-300">{rt.name}</span>
-                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 uppercase">
-                    {rt.riskTier}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1">{rt.description}</p>
-              </div>
-              <button
-                type="button"
-                disabled={runningTool === rt.name}
-                onClick={() => void handleRunLiveTool(rt.name)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-              >
-                <Play className="h-3 w-3" />
-                <span>{runningTool === rt.name ? 'Executing...' : 'Execute Live'}</span>
-              </button>
-            </div>
-          ))}
-        </div>
-
-        {toolOutput && (
-          <pre className="rounded-lg bg-[#090B10] border border-white/[0.08] p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-48">
-            {toolOutput}
-          </pre>
-        )}
-      </section>
-
-      {/* Live SQLite MCP Server Registry */}
-      <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Server className="h-4 w-4 text-violet-400" />
-            <span>MCP Server Registry (SQLite Persisted)</span>
-          </h3>
-          <span className="text-[11px] font-mono text-slate-400">
-            {mcpServers.length} registered
-          </span>
-        </div>
-
-        <form onSubmit={handleAddMcp} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-          <input
-            type="text"
-            value={mcpName}
-            onChange={(e) => setMcpName(e.target.value)}
-            placeholder="Server name (e.g. Playwright MCP)"
-            className="sm:col-span-3 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100"
-          />
-          <select
-            value={mcpTransport}
-            onChange={(e) => setMcpTransport(e.target.value as 'mcp_stdio' | 'mcp_http')}
-            className="sm:col-span-2 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100"
-          >
-            <option value="mcp_stdio">mcp_stdio</option>
-            <option value="mcp_http">mcp_http</option>
-          </select>
-          <input
-            type="text"
-            value={mcpEndpoint}
-            onChange={(e) => setMcpEndpoint(e.target.value)}
-            placeholder="npx @playwright/mcp or https://..."
-            className="sm:col-span-5 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs font-mono text-slate-100"
-          />
-          <button
-            type="submit"
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-md bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 px-3 py-1.5 text-xs font-medium cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Register</span>
-          </button>
-        </form>
-
-        {mcpServers.length > 0 && (
-          <div className="space-y-2">
-            {mcpServers.map((srv) => (
-              <div
-                key={srv.id}
-                className="rounded-lg bg-[#0E1117] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <span className="font-semibold text-slate-100">{srv.name}</span>
-                  <span className="mx-2 text-slate-600">·</span>
-                  <span className="font-mono text-cyan-300">{srv.transport}</span>
-                  <span className="mx-2 text-slate-600">·</span>
-                  <span className="font-mono text-slate-400">{srv.endpoint}</span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{srv.lastMessage}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono uppercase text-slate-300">
-                    {srv.status}
-                  </span>
-                  {srv.status !== 'disconnected' && onDisconnectMcpServer && (
+          {filteredTools.length === 0 ? (
+            <EmptyState
+              icon={<Wrench className="h-6 w-6" />}
+              title="No Python runtime tools match"
+              description="Clear the filter or inspect daemon health if runtime tools failed to register."
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {filteredTools.map((rt) => {
+                const isSelected = selectedTool === rt.name;
+                return (
+                  <div
+                    key={rt.name}
+                    className={`rounded-lg p-3 flex flex-col justify-between gap-2.5 border transition-colors ${
+                      isSelected
+                        ? 'bg-[#103B36]/55 border-[#C5A46D]/50'
+                        : 'bg-[#0E1315] border-white/[0.08] hover:border-white/[0.18]'
+                    }`}
+                  >
                     <button
                       type="button"
-                      onClick={() => void onDisconnectMcpServer(srv.id)}
-                      className="rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 px-2 py-0.5 text-[11px] cursor-pointer"
+                      onClick={() => selectToolPreset(rt.name)}
+                      className="text-start cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#C5A46D]/60 rounded"
                     >
-                      Disconnect
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-semibold text-[#C5A46D]">{rt.name}</span>
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 uppercase">
+                          {rt.riskTier}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                        {rt.description}
+                      </p>
                     </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Catalog Filter */}
-      <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-3.5 flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="h-4 w-4 text-slate-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tools, MCP servers, or connectors..."
-            className="w-full rounded-md bg-[#0E1117] border border-white/[0.1] pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-          />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={runningTool === rt.name}
+                      onClick={() => {
+                        selectToolPreset(rt.name);
+                        void handleRunLiveTool(rt.name);
+                      }}
+                    >
+                      <Play className="h-3 w-3 text-[#C5A46D]" />
+                      <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-        <div className="flex flex-wrap gap-1">
-          {categories.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCat(c)}
-              className={`rounded-md px-2.5 py-1.5 text-xs cursor-pointer ${
-                cat === c
-                  ? 'bg-cyan-500/20 text-cyan-200'
-                  : 'bg-[#0E1117] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
+      </Panel>
+
+      {/* Monaco Argument Payload Editor + Live Output */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-6 space-y-2">
+          <MonacoCodePanel
+            title={`Tool Payload Inspector · ${selectedTool || 'Select tool'}`}
+            subtitle="Edit JSON arguments before executing on Python daemon"
+            value={argsJson}
+            onChange={(val) => {
+              setArgsJson(val);
+              setArgsError(null);
+            }}
+            language="json"
+            height={210}
+            headerAction={
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!selectedTool || runningTool !== null}
+                onClick={() => void handleRunLiveTool()}
+              >
+                <Play className="h-3 w-3" />
+                <span>{runningTool ? 'Running...' : 'Execute Payload'}</span>
+              </Button>
+            }
+          />
+          {argsError && (
+            <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs font-mono text-rose-200">
+              {argsError}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-6">
+          <MonacoCodePanel
+            title="Live Tool Execution Result"
+            subtitle="Raw verified output returned by POST /api/tools/:id/execute"
+            value={toolOutput ?? '// Click Quick Execute or Execute Payload to inspect live runtime output'}
+            language="json"
+            readOnly
+            height={210}
+          />
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-          {sampleDataEnabled
-            ? 'No catalog tools match your filter.'
-            : 'Enable SAMPLE preview to inspect additional Windows Mode A tool manifests, or use the Live Python Runtime Tools above.'}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {filtered.map((tool) => (
-            <div
-              key={tool.id}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col justify-between gap-3"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Wrench className="h-4 w-4 text-cyan-400 shrink-0" />
-                    <span className="text-sm font-mono font-medium text-slate-100 truncate">
-                      {tool.name}
-                    </span>
-                  </div>
-                  {tool.isSample && (
-                    <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                      SAMPLE
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">{tool.description}</p>
-                <div className="text-[11px] font-mono text-slate-500">
-                  {tool.protocol} · v{tool.version} · {tool.license} · {tool.compatibility} · tier:{' '}
-                  <span className="text-slate-300">{tool.permissionTier}</span>
-                </div>
-                {tool.lastLog && (
-                  <div className="rounded bg-[#0E1117] border border-white/[0.06] px-2.5 py-1.5 text-[11px] font-mono text-slate-400">
-                    {tool.lastLog}
-                  </div>
-                )}
-              </div>
+      {/* SQLite Tool Execution History Audit Table */}
+      <Panel>
+        <PanelHeader
+          title="SQLite Tool Execution History (`GET /api/tools/history`)"
+          subtitle="Persisted execution ledger with latency, verification status, and arguments"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void onRefreshToolHistory()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Refresh History</span>
+            </Button>
+          }
+        />
+        {toolHistory.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              title="No tool executions recorded yet"
+              description="Execute any live Python runtime tool above to record a verified SQLite execution row."
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#0E1315] text-[11px] font-mono text-slate-400 border-b border-white/[0.06]">
+                <tr>
+                  <th className="px-4 py-2.5">Tool</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Verified</th>
+                  <th className="px-4 py-2.5">Latency</th>
+                  <th className="px-4 py-2.5">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05]">
+                {toolHistory.slice(0, 20).map((row) => (
+                  <tr key={row.executionId} className="hover:bg-white/[0.02]">
+                    <td className="px-4 py-2 font-mono text-[#C5A46D]">{row.toolName}</td>
+                    <td className="px-4 py-2">
+                      <StatusToneText
+                        tone={row.status === 'completed' || row.status === 'ok' ? 'healthy' : 'warning'}
+                      >
+                        {row.status}
+                      </StatusToneText>
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-300">
+                      {row.verified ? 'verified' : 'unverified'}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-300 tabular-nums">
+                      {row.latencyMs} ms
+                    </td>
+                    <td className="px-4 py-2 font-mono text-slate-500">
+                      {new Date(row.createdAt).toLocaleTimeString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
 
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px] font-mono text-slate-500 uppercase">
-                  {tool.installState.replace(/_/g, ' ')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onToggleTool(tool.id)}
-                  className={`rounded-md px-3 py-1 text-xs font-medium cursor-pointer ${
-                    tool.enabled
-                      ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-400/30'
-                      : 'bg-white/[0.05] text-slate-400'
-                  }`}
-                >
-                  {tool.enabled ? 'Enabled' : 'Disabled'}
-                </button>
-              </div>
+      {/* Live SQLite MCP Server Registry */}
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Server className="h-4 w-4 text-emerald-300" />
+              <span>MCP Server Registry (SQLite + Live JSON-RPC Probe)</span>
+            </span>
+          }
+          action={
+            <span className="text-[11px] font-mono text-slate-400">
+              {mcpServers.length} registered
+            </span>
+          }
+        />
+        <div className="p-4 space-y-3">
+          <form onSubmit={handleAddMcp} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <TextInput
+              value={mcpName}
+              onChange={(e) => setMcpName(e.target.value)}
+              placeholder="Server name (e.g. Playwright MCP)"
+              className="sm:col-span-3"
+            />
+            <SelectInput
+              value={mcpTransport}
+              onChange={(e) => setMcpTransport(e.target.value as 'mcp_stdio' | 'mcp_http')}
+              className="sm:col-span-2"
+            >
+              <option value="mcp_stdio">mcp_stdio</option>
+              <option value="mcp_http">mcp_http</option>
+            </SelectInput>
+            <TextInput
+              value={mcpEndpoint}
+              onChange={(e) => setMcpEndpoint(e.target.value)}
+              placeholder="npx @playwright/mcp or https://..."
+              className="sm:col-span-5 font-mono"
+            />
+            <Button type="submit" variant="primary" className="sm:col-span-2">
+              <Plus className="h-3.5 w-3.5" />
+              <span>Register</span>
+            </Button>
+          </form>
+
+          {mcpFeedback && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs font-mono ${
+                mcpFeedback.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
+            >
+              {mcpFeedback.text}
             </div>
-          ))}
+          )}
+
+          {mcpServers.length === 0 ? (
+            <EmptyState
+              title="No MCP servers registered"
+              description="Register an mcp_stdio or mcp_http server above to persist it in SQLite and run JSON-RPC handshake probes."
+            />
+          ) : (
+            <div className="space-y-2">
+              {mcpServers.map((srv) => (
+                <div
+                  key={srv.id}
+                  className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-100">{srv.name}</span>
+                    <span className="mx-2 text-slate-600">·</span>
+                    <span className="font-mono text-[#C5A46D]">{srv.transport}</span>
+                    <span className="mx-2 text-slate-600">·</span>
+                    <span className="font-mono text-slate-400">{srv.endpoint}</span>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{srv.lastMessage}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusToneText tone={srv.status === 'connected' ? 'healthy' : 'warning'}>
+                      {srv.status}
+                    </StatusToneText>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={probingMcpId === srv.id}
+                      onClick={() => void handleProbe(srv)}
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${probingMcpId === srv.id ? 'animate-spin' : ''}`}
+                      />
+                      <span>Probe MCP</span>
+                    </Button>
+                    {srv.status !== 'disconnected' && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => void onDisconnectMcpServer(srv.id)}
+                      >
+                        Disconnect
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </Panel>
     </div>
   );
 }
 
+// =========================================================================
+// 2. TASK CENTER & WORKFLOW ORCHESTRATION + XTERM RUNTIME TERMINAL
+// =========================================================================
 export function TaskCenterScreen({
   tasks,
+  workerStatus,
+  events,
   onCreateTask,
   onUpdateTaskState,
   onRequestApproval,
 }: {
   tasks: TaskRecord[];
-  onCreateTask?: (payload: { title: string; objective: string; assignedAgent: string }) => Promise<void>;
+  workerStatus: WorkerStatusPayload | null;
+  events: CanonicalEventEnvelope[];
+  onCreateTask: (payload: {
+    title: string;
+    objective: string;
+    assignedAgent: string;
+  }) => Promise<void>;
   onUpdateTaskState: (id: string, state: TaskRecord['state']) => void;
   onRequestApproval: (approvalId?: string) => void;
 }) {
+  const [tab, setTab] = useState<'workflow' | 'terminal'>('workflow');
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [agent, setAgent] = useState('AYAT Orchestrator');
   const [creating, setCreating] = useState(false);
+
+  const worker = workerStatus?.worker;
 
   const { nodes, edges } = useMemo(() => {
     const baseNodes: Node[] = [
@@ -332,9 +495,9 @@ export function TaskCenterScreen({
         position: { x: 20, y: 80 },
         data: { label: 'Owner Intent (Voice / Chat)' },
         style: {
-          background: '#0E1117',
-          color: '#E6ECF5',
-          border: '1px solid rgba(34,211,238,0.45)',
+          background: '#0E1315',
+          color: '#F7F2E7',
+          border: '1px solid rgba(197,164,109,0.45)',
           borderRadius: 10,
           fontSize: 11,
           padding: 8,
@@ -345,9 +508,9 @@ export function TaskCenterScreen({
         position: { x: 225, y: 80 },
         data: { label: 'AYAT Unified Brain' },
         style: {
-          background: '#141923',
-          color: '#67E8F9',
-          border: '1px solid rgba(34,211,238,0.6)',
+          background: '#103B36',
+          color: '#F7F2E7',
+          border: '1px solid rgba(197,164,109,0.75)',
           borderRadius: 10,
           fontSize: 11,
           fontWeight: 600,
@@ -359,12 +522,28 @@ export function TaskCenterScreen({
         position: { x: 225, y: 175 },
         data: { label: 'SQLite FTS5 Memory' },
         style: {
-          background: '#0E1117',
-          color: '#C4B5FD',
-          border: '1px solid rgba(167,139,250,0.45)',
+          background: '#0E1315',
+          color: '#C5A46D',
+          border: '1px solid rgba(16,59,54,0.85)',
           borderRadius: 10,
           fontSize: 11,
           padding: 8,
+        },
+      },
+      {
+        id: 'worker',
+        position: { x: 435, y: 185 },
+        data: {
+          label: `TaskWorker [${worker?.running ? 'ACTIVE' : 'IDLE'} · ${worker?.ticks ?? 0}t]`,
+        },
+        style: {
+          background: '#0E1315',
+          color: worker?.running ? '#34D399' : '#94A3B8',
+          border: `1px solid ${worker?.running ? 'rgba(52,211,153,0.5)' : 'rgba(255,255,255,0.16)'}`,
+          borderRadius: 10,
+          fontSize: 11,
+          padding: 8,
+          width: 215,
         },
       },
       {
@@ -372,7 +551,7 @@ export function TaskCenterScreen({
         position: { x: 695, y: 80 },
         data: { label: 'Permission Gate + Audit SQLite' },
         style: {
-          background: '#0E1117',
+          background: '#0E1315',
           color: '#FCD34D',
           border: '1px solid rgba(251,191,36,0.45)',
           borderRadius: 10,
@@ -383,8 +562,9 @@ export function TaskCenterScreen({
     ];
 
     const baseEdges: Edge[] = [
-      { id: 'e-intent-brain', source: 'intent', target: 'brain', animated: true, style: { stroke: '#22D3EE' } },
-      { id: 'e-brain-memory', source: 'brain', target: 'memory', style: { stroke: '#A78BFA' } },
+      { id: 'e-intent-brain', source: 'intent', target: 'brain', animated: true, style: { stroke: '#C5A46D' } },
+      { id: 'e-brain-memory', source: 'brain', target: 'memory', style: { stroke: '#2DD4BF' } },
+      { id: 'e-memory-worker', source: 'memory', target: 'worker', style: { stroke: '#34D399' } },
     ];
 
     const activeTasks = tasks.slice(0, 3);
@@ -392,9 +572,9 @@ export function TaskCenterScreen({
       baseNodes.push({
         id: 'task-idle',
         position: { x: 435, y: 80 },
-        data: { label: 'Task Queue (Idle)' },
+        data: { label: 'Task Queue (Empty)' },
         style: {
-          background: '#0E1117',
+          background: '#0E1315',
           color: '#94A3B8',
           border: '1px solid rgba(255,255,255,0.14)',
           borderRadius: 10,
@@ -409,7 +589,7 @@ export function TaskCenterScreen({
     } else {
       activeTasks.forEach((t, idx) => {
         const nodeId = `task-${t.id}`;
-        const y = 20 + idx * 72;
+        const y = 16 + idx * 54;
         const activeColor =
           t.state === 'running'
             ? '#34D399'
@@ -417,16 +597,15 @@ export function TaskCenterScreen({
               ? '#FBBF24'
               : t.state === 'cancelled'
                 ? '#F43F5E'
-                : '#38BDF8';
-        const shortTitle =
-          t.title.length > 26 ? `${t.title.slice(0, 25).trimEnd()}…` : t.title;
+                : '#C5A46D';
+        const shortTitle = t.title.length > 26 ? `${t.title.slice(0, 25).trimEnd()}…` : t.title;
         baseNodes.push({
           id: nodeId,
           position: { x: 435, y },
           data: { label: `${shortTitle} [${t.state}]` },
           style: {
-            background: '#0E1117',
-            color: '#E6ECF5',
+            background: '#0E1315',
+            color: '#F7F2E7',
             border: `1px solid ${activeColor}`,
             borderRadius: 10,
             fontSize: 11,
@@ -453,11 +632,11 @@ export function TaskCenterScreen({
     }
 
     return { nodes: baseNodes, edges: baseEdges };
-  }, [tasks]);
+  }, [tasks, worker]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onCreateTask || !title.trim()) return;
+    if (!title.trim()) return;
     setCreating(true);
     try {
       await onCreateTask({
@@ -474,169 +653,334 @@ export function TaskCenterScreen({
 
   return (
     <div className="space-y-5">
-      {/* Interactive Visual Agent & Workflow Node Graph (@xyflow/react) */}
-      <section className="rounded-xl bg-[#141923] border border-white/[0.08] overflow-hidden">
-        <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0E1117] flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">
-              Visual Agent &amp; Workflow Execution Graph
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Interactive node topology reflecting live SQLite task states and permission boundaries.
-            </p>
-          </div>
-          <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-[10px] font-mono text-cyan-300">
-            XYFLOW LIVE
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          value={tab}
+          onChange={setTab}
+          options={[
+            { id: 'workflow', label: 'Workflow & SQLite Tasks' },
+            { id: 'terminal', label: 'Runtime Terminal (xterm.js)' },
+          ]}
+        />
+        <div className="flex items-center gap-3 text-xs font-mono text-slate-400">
+          <span>
+            Worker:{' '}
+            <strong className={worker?.running ? 'text-emerald-300' : 'text-amber-300'}>
+              {worker?.running ? 'ACTIVE' : 'IDLE'}
+            </strong>
           </span>
+          <span>Ticks: {worker?.ticks ?? 0}</span>
+          <span>Processed: {worker?.processed ?? 0}</span>
         </div>
-        <div className="h-[260px] w-full bg-[#090B10]">
-          <ReactFlow nodes={nodes} edges={edges} fitView>
-            <Background color="#1E293B" gap={18} />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </div>
-      </section>
+      </div>
 
-      {/* Create New Live SQLite Task */}
-      {onCreateTask && (
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
-        >
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="New task title (persisted to SQLite)..."
-            className="md:col-span-4 rounded-md bg-[#0E1117] border border-white/[0.1] px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
-          />
-          <input
-            type="text"
-            value={objective}
-            onChange={(e) => setObjective(e.target.value)}
-            placeholder="Objective / acceptance goal..."
-            className="md:col-span-4 rounded-md bg-[#0E1117] border border-white/[0.1] px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
-          />
-          <select
-            value={agent}
-            onChange={(e) => setAgent(e.target.value)}
-            className="md:col-span-2 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-2 text-xs text-slate-100"
-          >
-            <option value="AYAT Orchestrator">AYAT Orchestrator</option>
-            <option value="Research Specialist">Research Specialist</option>
-            <option value="Voice Systems">Voice Systems</option>
-            <option value="Desktop Controller">Desktop Controller</option>
-          </select>
-          <button
-            type="submit"
-            disabled={creating || !title.trim()}
-            className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-[#090B10] px-3 py-2 text-xs font-semibold cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{creating ? 'Queueing...' : 'Queue Task'}</span>
-          </button>
-        </form>
+      {tab === 'terminal' ? (
+        <AyatTerminal events={events} height={420} />
+      ) : (
+        <>
+          <Panel className="overflow-hidden">
+            <PanelHeader
+              title="Visual Agent & Workflow Execution Graph"
+              subtitle="Interactive @xyflow/react topology driven by live SQLite tasks & Python PersistentTaskWorker"
+              action={<StatusToneText tone="info">XYFLOW LIVE</StatusToneText>}
+            />
+            <div className="h-[265px] w-full bg-[#0B0F10]">
+              <ReactFlow nodes={nodes} edges={edges} fitView>
+                <Background color="#1D2B29" gap={18} />
+                <Controls showInteractive={false} />
+              </ReactFlow>
+            </div>
+          </Panel>
+
+          <Panel>
+            <div className="p-4">
+              <form
+                onSubmit={handleSubmit}
+                className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
+              >
+                <TextInput
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="New task title (persisted to SQLite)..."
+                  className="md:col-span-4"
+                />
+                <TextInput
+                  value={objective}
+                  onChange={(e) => setObjective(e.target.value)}
+                  placeholder="Objective / acceptance goal..."
+                  className="md:col-span-4"
+                />
+                <SelectInput
+                  value={agent}
+                  onChange={(e) => setAgent(e.target.value)}
+                  className="md:col-span-2"
+                >
+                  <option value="AYAT Orchestrator">AYAT Orchestrator</option>
+                  <option value="Research Specialist">Research Specialist</option>
+                  <option value="Voice Systems">Voice Systems</option>
+                  <option value="Desktop Controller">Desktop Controller</option>
+                </SelectInput>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={creating || !title.trim()}
+                  className="md:col-span-2"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{creating ? 'Queueing...' : 'Queue Task'}</span>
+                </Button>
+              </form>
+            </div>
+          </Panel>
+
+          {tasks.length === 0 ? (
+            <EmptyState
+              title="No autonomous tasks stored in SQLite yet"
+              description="Queue a task above to observe live Python PersistentTaskWorker checkpoints and lifecycle state transitions."
+            />
+          ) : (
+            <div className="space-y-4">
+              {tasks.map((task) => (
+                <Panel key={task.id} className="p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-semibold text-slate-100">{task.title}</h2>
+                        <StatusToneText tone="healthy">LIVE SQLITE</StatusToneText>
+                      </div>
+                      <p className="text-xs text-slate-400 mt-0.5">{task.objective}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <StatusToneText tone="info">{task.state.replace('_', ' ')}</StatusToneText>
+                      {task.state === 'waiting_permission' && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onRequestApproval(task.requiresApprovalAction)}
+                        >
+                          Open Approval
+                        </Button>
+                      )}
+                      {task.state === 'running' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onUpdateTaskState(task.id, 'paused')}
+                        >
+                          <Pause className="h-3 w-3" />
+                          <span>Pause</span>
+                        </Button>
+                      ) : (
+                        task.state !== 'cancelled' &&
+                        task.state !== 'completed' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onUpdateTaskState(task.id, 'running')}
+                          >
+                            <Play className="h-3 w-3" />
+                            <span>Resume</span>
+                          </Button>
+                        )
+                      )}
+                      {task.state !== 'cancelled' && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => onUpdateTaskState(task.id, 'cancelled')}
+                        >
+                          <Square className="h-3 w-3" />
+                          <span>Cancel</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                      <span>{task.checkpoint}</span>
+                      <span className="tabular-nums">{task.progress}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#103B36] via-emerald-400 to-[#C5A46D]"
+                        style={{ width: `${task.progress}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
+                    <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-2.5 space-y-1 text-slate-400">
+                      <div className="text-slate-500 uppercase">Checkpoint Logs</div>
+                      {task.logs.map((line, idx) => (
+                        <div key={idx}>{line}</div>
+                      ))}
+                    </div>
+                    <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-2.5 space-y-1 text-slate-400">
+                      <div className="text-slate-500 uppercase">Artifacts &amp; Ownership</div>
+                      <div>Specialist: {task.assignedAgent}</div>
+                      <div>
+                        Artifacts: {task.artifacts.length > 0 ? task.artifacts.join(', ') : 'None yet'}
+                      </div>
+                    </div>
+                  </div>
+                </Panel>
+              ))}
+            </div>
+          )}
+        </>
       )}
+    </div>
+  );
+}
 
-      {tasks.length === 0 ? (
-        <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-          No autonomous tasks stored in SQLite yet. Create one above to test real checkpoint &amp; lifecycle persistence.
+// =========================================================================
+// 3. RESEARCH CENTER (Live Multi-Provider Structured Research Briefs)
+// =========================================================================
+interface LiveResearchBrief {
+  id: string;
+  objective: string;
+  createdAt: string;
+  providerName: string;
+  model: string;
+  latencyMs: number;
+  synthesis: string;
+}
+
+export function ResearchCenterScreen({
+  selectedProviderId,
+  onAuditEvent,
+}: {
+  selectedProviderId?: string;
+  onAuditEvent?: (type: string, payload: Record<string, unknown>) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [running, setRunning] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [briefs, setBriefs] = useState<LiveResearchBrief[]>([]);
+
+  const handleRunResearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const objective = query.trim();
+    if (!objective || running) return;
+    setRunning(true);
+    setErrorMsg(null);
+    try {
+      const prompt = [
+        `Prepare a concise, structured technical research brief for AYAT on: ${objective}.`,
+        'Include: (1) Executive Synthesis, (2) Trade-offs & Contradictions to Verify, (3) Recommended Next Engineering Actions.',
+      ].join('\n');
+      const res = await runBoundedInference({
+        prompt,
+        task: 'research',
+        manualProviderId: selectedProviderId || null,
+        language: 'hinglish',
+        maxTokens: 700,
+      });
+      if (res.ok && res.output) {
+        const next: LiveResearchBrief = {
+          id: `res-${Date.now()}`,
+          objective,
+          createdAt: new Date().toISOString(),
+          providerName: res.providerName ?? res.providerId ?? 'Provider Router',
+          model: res.model ?? 'default',
+          latencyMs: res.latencyMs ?? 0,
+          synthesis: res.output,
+        };
+        setBriefs((prev) => [next, ...prev]);
+        setQuery('');
+        onAuditEvent?.('research.brief_generated', {
+          provider: next.providerName,
+          latencyMs: next.latencyMs,
+        });
+      } else {
+        setErrorMsg(res.error ?? 'No configured cloud research provider responded.');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Research request failed.');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const exportMarkdown = (b: LiveResearchBrief) => {
+    const md = [
+      `# ${b.objective}`,
+      `Generated: ${b.createdAt} · Provider: ${b.providerName} (${b.model}, ${b.latencyMs}ms)`,
+      '',
+      b.synthesis,
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${b.id}-research-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-5">
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#C5A46D]" />
+              <span>Live Research Synthesis Workbench</span>
+            </span>
+          }
+          subtitle="Runs structured synthesis through the live Provider Router (/api/providers/infer, task=research) with failover"
+        />
+        <div className="p-4 space-y-3">
+          <form onSubmit={handleRunResearch} className="flex flex-col sm:flex-row gap-2.5">
+            <TextInput
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Enter research topic (e.g. Compare Silero VAD v5 vs WebRTC VAD on Windows WASAPI)..."
+            />
+            <Button type="submit" variant="primary" disabled={running || !query.trim()}>
+              <Play className="h-3.5 w-3.5" />
+              <span>{running ? 'Synthesizing...' : 'Generate Brief'}</span>
+            </Button>
+          </form>
+
+          {errorMsg && (
+            <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
         </div>
+      </Panel>
+
+      {briefs.length === 0 ? (
+        <EmptyState
+          title="No live research briefs generated in this session"
+          description="Submit a topic above to run live inference via /api/providers/infer and export verified Markdown reports."
+        />
       ) : (
         <div className="space-y-4">
-          {tasks.map((task) => (
-            <div
-              key={task.id}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-3"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-slate-100">{task.title}</h2>
-                    {task.isSample ? (
-                      <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                        SAMPLE
-                      </span>
-                    ) : (
-                      <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-emerald-500/15 text-emerald-300">
-                        LIVE SQLITE
-                      </span>
-                    )}
+          {briefs.map((b) => (
+            <Panel key={b.id} className="p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[11px] font-mono">
+                    <StatusToneText tone="healthy">LIVE SYNTHESIS</StatusToneText>
+                    <span className="text-slate-400">
+                      {b.providerName} · {b.model} · {b.latencyMs}ms
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">{task.objective}</p>
+                  <h3 className="text-base font-semibold text-slate-100">{b.objective}</h3>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="rounded px-2 py-0.5 text-[11px] font-mono uppercase bg-cyan-500/15 text-cyan-200">
-                    {task.state.replace('_', ' ')}
-                  </span>
-                  {task.state === 'waiting_permission' && (
-                    <button
-                      type="button"
-                      onClick={() => onRequestApproval(task.requiresApprovalAction)}
-                      className="rounded-md bg-amber-500/20 text-amber-200 px-2.5 py-1 text-xs cursor-pointer"
-                    >
-                      Open Approval
-                    </button>
-                  )}
-                  {task.state === 'running' ? (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateTaskState(task.id, 'paused')}
-                      className="inline-flex items-center gap-1 rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
-                    >
-                      <Pause className="h-3 w-3" />
-                      Pause
-                    </button>
-                  ) : (
-                    task.state !== 'cancelled' &&
-                    task.state !== 'completed' && (
-                      <button
-                        type="button"
-                        onClick={() => onUpdateTaskState(task.id, 'running')}
-                        className="inline-flex items-center gap-1 rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
-                      >
-                        <Play className="h-3 w-3" />
-                        Resume
-                      </button>
-                    )
-                  )}
-                  {task.state !== 'cancelled' && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateTaskState(task.id, 'cancelled')}
-                      className="inline-flex items-center gap-1 rounded-md bg-rose-500/15 text-rose-200 px-2.5 py-1 text-xs cursor-pointer"
-                    >
-                      <Square className="h-3 w-3" />
-                      Cancel
-                    </button>
-                  )}
-                </div>
+                <Button size="sm" variant="secondary" onClick={() => exportMarkdown(b)}>
+                  <Download className="h-3.5 w-3.5 text-[#C5A46D]" />
+                  <span>Export Markdown</span>
+                </Button>
               </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-mono text-slate-400">
-                  <span>{task.checkpoint}</span>
-                  <span className="tabular-nums">{task.progress}%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
-                  <div className="h-full bg-cyan-400" style={{ width: `${task.progress}%` }} />
-                </div>
+              <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3.5 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                {b.synthesis}
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
-                <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 space-y-1 text-slate-400">
-                  <div className="text-slate-500 uppercase">Checkpoint Logs</div>
-                  {task.logs.map((line, idx) => (
-                    <div key={idx}>{line}</div>
-                  ))}
-                </div>
-                <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-2.5 space-y-1 text-slate-400">
-                  <div className="text-slate-500 uppercase">Artifacts &amp; Ownership</div>
-                  <div>Specialist: {task.assignedAgent}</div>
-                  <div>Artifacts: {task.artifacts.length > 0 ? task.artifacts.join(', ') : 'None yet'}</div>
-                </div>
-              </div>
-            </div>
+            </Panel>
           ))}
         </div>
       )}
@@ -644,205 +988,159 @@ export function TaskCenterScreen({
   );
 }
 
-export function ResearchCenterScreen({ sessions }: { sessions: ResearchSession[] }) {
-  if (sessions.length === 0) {
-    return (
-      <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-        No research briefs loaded in disconnected mode. Enable SAMPLE preview to inspect source
-        credibility, quotations, and contradiction detection.
-      </div>
-    );
-  }
+// =========================================================================
+// 4. DESKTOP CONTROL (Live Computer Control Diagnostics + Emergency Stop/Resume)
+// =========================================================================
+export function DesktopControlScreen({
+  computerDiag,
+  onTriggerApproval,
+  onEmergencyStop,
+  onResumeControl,
+  onRefreshDiagnostics,
+}: {
+  computerDiag: ComputerDiagnosticsPayload | null;
+  onTriggerApproval: (req: ApprovalRequest) => void;
+  onEmergencyStop: () => void;
+  onResumeControl: () => Promise<{ ok: boolean; error?: string }>;
+  onRefreshDiagnostics: () => Promise<void>;
+}) {
+  const [resumeMsg, setResumeMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [targetApp, setTargetApp] = useState('Visual Studio Code');
 
-  const exportMarkdown = (s: ResearchSession) => {
-    const md = [
-      `# ${s.objective}`,
-      `Date: ${s.createdAt}`,
-      '',
-      '## Synthesis',
-      s.synthesis,
-      '',
-      '## Contradictions',
-      ...s.contradictions.map((c) => `- ${c}`),
-      '',
-      '## Sources',
-      ...s.sources.map((src) => `- **${src.title}** (${src.domain}, ${src.publishedDate}, credibility: ${src.credibility}): "${src.quotation}"`),
-    ].join('\n');
-    const blob = new Blob([md], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${s.id}-research-report.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const cc = computerDiag?.computerControl;
+
+  const handleResume = async () => {
+    setResumeMsg(null);
+    const res = await onResumeControl();
+    if (res.ok) {
+      setResumeMsg({ ok: true, text: 'Computer control emergency stop cleared on backend.' });
+      await onRefreshDiagnostics();
+    } else {
+      setResumeMsg({
+        ok: false,
+        text: res.error ?? 'Failed to resume control (unlock Owner Vault session if 401 protected).',
+      });
+    }
   };
 
   return (
     <div className="space-y-5">
-      {sessions.map((s) => (
-        <article
-          key={s.id}
-          className="rounded-xl bg-[#141923] border border-white/[0.08] p-5 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                {s.isSample && (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                    SAMPLE BRIEF
-                  </span>
-                )}
-                <span className="text-[11px] font-mono text-cyan-300 uppercase">
-                  {s.status.replace('_', ' ')}
-                </span>
-              </div>
-              <h2 className="text-base font-semibold text-slate-100">{s.objective}</h2>
+      <Panel className="border-rose-500/25">
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Monitor className="h-4 w-4 text-[#C5A46D]" />
+              <span>Guarded Desktop &amp; OS Automation Diagnostics</span>
+            </span>
+          }
+          subtitle="Live diagnostics from GET /api/computer/diagnostics. Physical UIA mouse/keyboard execution runs strictly on authenticated Mode A Windows host."
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => void onRefreshDiagnostics()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Probe Host</span>
+              </Button>
+              {cc?.emergencyStopped && (
+                <Button size="sm" variant="primary" onClick={() => void handleResume()}>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Resume Control</span>
+                </Button>
+              )}
+              <Button size="sm" variant="danger" onClick={onEmergencyStop}>
+                <AlertOctagon className="h-3.5 w-3.5" />
+                <span>Emergency Stop</span>
+              </Button>
             </div>
-            <button
-              type="button"
-              onClick={() => exportMarkdown(s)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.07] hover:bg-white/[0.12] px-3 py-1.5 text-xs text-slate-100 cursor-pointer shrink-0"
+          }
+        />
+
+        <div className="p-4 space-y-4">
+          {resumeMsg && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs font-mono ${
+                resumeMsg.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
             >
-              <Download className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Export Markdown</span>
-            </button>
-          </div>
-
-          <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3.5 text-xs text-slate-200 leading-relaxed">
-            <div className="text-[11px] font-mono uppercase text-slate-500 mb-1">Synthesis</div>
-            {s.synthesis}
-          </div>
-
-          {s.contradictions.length > 0 && (
-            <div className="rounded-lg bg-amber-500/10 border border-amber-400/25 p-3.5 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                <AlertTriangle className="h-4 w-4 text-amber-300" />
-                <span>Contradiction / Trade-Off Detected</span>
-              </div>
-              {s.contradictions.map((c, idx) => (
-                <p key={idx} className="text-xs text-amber-100/90 leading-relaxed">
-                  {c}
-                </p>
-              ))}
+              {resumeMsg.text}
             </div>
           )}
 
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-200">Evidence &amp; Quotations</div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {s.sources.map((src) => (
-                <div
-                  key={src.id}
-                  className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-3 space-y-1.5 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                    <span className="text-cyan-300 uppercase">Credibility: {src.credibility}</span>
-                    <span className="text-slate-500">{src.publishedDate}</span>
-                  </div>
-                  <div className="font-medium text-slate-100">{src.title}</div>
-                  <div className="text-[11px] font-mono text-slate-500 flex items-center gap-1 truncate">
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{src.domain}</span>
-                  </div>
-                  <blockquote className="text-slate-400 italic leading-relaxed pt-1">
-                    &ldquo;{src.quotation}&rdquo;
-                  </blockquote>
-                </div>
-              ))}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Runtime Platform</div>
+              <div className="text-sm font-mono text-slate-100 mt-1">{cc?.platform ?? 'probing'}</div>
+              <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                Windows Host: {String(cc?.windowsHost ?? false)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Safety Gate State</div>
+              <div className="mt-1">
+                <StatusToneText tone={cc?.emergencyStopped ? 'danger' : 'healthy'}>
+                  {cc?.emergencyStopped ? 'EMERGENCY STOPPED' : cc?.status ?? 'READY'}
+                </StatusToneText>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                Actions logged: {cc?.historyCount ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">UIA / PyAutoGUI</div>
+              <div className="text-sm font-mono text-slate-100 mt-1">
+                pywinauto={String(cc?.libraries?.pywinauto ?? false)}
+              </div>
+              <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                pyautogui={String(cc?.libraries?.pyautogui ?? false)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Browser Engine</div>
+              <div className="text-sm font-mono text-slate-100 mt-1">
+                playwright={String(cc?.libraries?.playwright ?? false)}
+              </div>
+              <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                Explicit approval enforced
+              </div>
             </div>
           </div>
-        </article>
-      ))}
-    </div>
-  );
-}
+        </div>
+      </Panel>
 
-export function DesktopControlScreen({
-  windows,
-  onTriggerApproval,
-  onEmergencyStop,
-}: {
-  windows: DesktopWindowItem[];
-  onTriggerApproval: (req: ApprovalRequest) => void;
-  onEmergencyStop: () => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <div className="rounded-xl bg-[#141923] border border-rose-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="text-xs font-mono uppercase text-rose-300">
-            Guarded Desktop Automation · Mode A Local Windows Host Only
-          </div>
-          <p className="text-xs text-slate-300">
-            All window focus, app launch, and UIA desktop actions execute exclusively on your
-            authenticated local Windows host. Cloud preview never executes OS commands.
-          </p>
+      <Panel>
+        <PanelHeader
+          title="Approval-Gated Window Action Dispatcher"
+          subtitle="Request an explicit approval modal before dispatching any desktop control action"
+        />
+        <div className="p-4 flex flex-col sm:flex-row gap-2.5 items-center">
+          <TextInput
+            value={targetApp}
+            onChange={(e) => setTargetApp(e.target.value)}
+            placeholder="Target window or application name..."
+            className="flex-1"
+          />
+          <Button
+            variant="secondary"
+            disabled={!targetApp.trim() || Boolean(cc?.emergencyStopped)}
+            onClick={() =>
+              onTriggerApproval({
+                id: `apr-desk-${Date.now()}`,
+                actionType: 'desktop_control',
+                title: `Focus Window: ${targetApp.trim()}`,
+                description: `Request Mode A local Windows host to locate and focus "${targetApp.trim()}" after verification.`,
+                target: targetApp.trim(),
+                riskTier: 'external',
+                requestedBy: 'Desktop Control Center',
+                requestedAt: new Date().toISOString(),
+                status: 'pending',
+              })
+            }
+          >
+            Queue Approval Request
+          </Button>
         </div>
-        <button
-          type="button"
-          onClick={onEmergencyStop}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/40 px-4 py-2 text-xs font-semibold cursor-pointer"
-        >
-          <AlertOctagon className="h-4 w-4" />
-          <span>Emergency Stop</span>
-        </button>
-      </div>
-
-      {windows.length === 0 ? (
-        <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-          No open desktop windows reported (AYAT host disconnected).
-        </div>
-      ) : (
-        <div className="rounded-xl bg-[#141923] border border-white/[0.08] overflow-hidden">
-          <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0E1117] flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-200 flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-cyan-400" />
-              <span>Detected Windows &amp; Monitor Layout</span>
-            </span>
-            <span className="font-mono text-amber-300 text-[11px]">SAMPLE LAYOUT</span>
-          </div>
-          <div className="divide-y divide-white/[0.06]">
-            {windows.map((win) => (
-              <div
-                key={win.id}
-                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="font-medium text-slate-100 truncate">{win.appName}</div>
-                  <div className="text-slate-400 truncate font-mono text-[11px]">
-                    {win.title} · {win.displayId} · PID {win.pid} · {win.state}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {(['Focus', 'Snap Left', 'Move Display 2'] as const).map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      onClick={() =>
-                        onTriggerApproval({
-                          id: `apr-desk-${win.id}-${Date.now()}`,
-                          actionType: 'desktop_control',
-                          title: `${action}: ${win.appName}`,
-                          description: `Request AYAT host to ${action.toLowerCase()} window "${win.title}" (PID ${win.pid}).`,
-                          target: `${win.displayId} · ${win.appName}`,
-                          riskTier: 'external',
-                          requestedBy: 'Desktop Control Center',
-                          requestedAt: new Date().toISOString(),
-                          status: 'pending',
-                          isSample: win.isSample,
-                        })
-                      }
-                      className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] text-slate-200 cursor-pointer"
-                    >
-                      {action}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      </Panel>
     </div>
   );
 }

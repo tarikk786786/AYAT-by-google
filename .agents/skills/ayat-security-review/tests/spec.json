@@ -1,0 +1,17 @@
+{
+  "name": "ayat-security-review",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "server.ts",
+    "ayat_runtime/ayat/security/permissions.py",
+    "src/lib/ayatClient.ts"
+  ],
+  "requireValidationCmd": true
+}

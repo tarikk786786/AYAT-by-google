@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PHASES_92 } from '../data/phases92.ts';
-import { DEFAULT_PROVIDER_CATALOG } from '../data/sampleStudioData.ts';
+import { DEFAULT_PROVIDER_CATALOG } from '../data/registryCatalog.ts';
 import { computeRms } from './audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
@@ -318,3 +318,51 @@ test('Audio RMS helper computes bounded 0..1 level', () => {
   assert.equal(computeRms(silence), 0);
   assert.ok(computeRms(loud) > 0.4 && computeRms(loud) <= 1);
 });
+
+test('Registry catalog loads cleanly with zero sample/mock studio artifacts and memory-only auth URLs', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    getAuthenticatedSseUrl,
+    getAuthenticatedWsUrl,
+    getOwnerSessionToken,
+    setOwnerSessionToken,
+  } = await import('./ayatClient.ts');
+
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src/data/sampleStudioData.ts')), false);
+  assert.ok(DEFAULT_PROVIDER_CATALOG.length >= 10);
+
+  setOwnerSessionToken('test-owner-token-123');
+  assert.equal(getOwnerSessionToken(), 'test-owner-token-123');
+  assert.ok(getAuthenticatedSseUrl('/api/gateway/events').includes('token=test-owner-token-123'));
+  assert.ok(getAuthenticatedWsUrl('/api/gateway/ws').includes('token=test-owner-token-123'));
+  setOwnerSessionToken(null);
+  assert.equal(getOwnerSessionToken(), null);
+});
+
+test('Control Plane policy metadata, budget percentage clamping, and high-impact classification stay consistent', async () => {
+  const {
+    AUTONOMY_MODE_DETAILS,
+    computeBudgetUsagePercent,
+    getAutonomyModeMeta,
+    isHighImpactAction,
+    summarizePolicyDecision,
+  } = await import('./controlPlanePolicy.ts');
+
+  assert.equal(Object.keys(AUTONOMY_MODE_DETAILS).length, 4);
+  assert.equal(getAutonomyModeMeta('unknown').id, 'supervised');
+  assert.equal(getAutonomyModeMeta('autonomous').requiresApprovalForHighImpact, true);
+
+  assert.equal(computeBudgetUsagePercent(0, 100), 0);
+  assert.equal(computeBudgetUsagePercent(25, 0), 0);
+  assert.equal(computeBudgetUsagePercent(150, 100), 100);
+  assert.equal(computeBudgetUsagePercent(60, 120), 50);
+
+  assert.equal(isHighImpactAction('delete_data'), true);
+  assert.equal(isHighImpactAction('custom_tool', 'irreversible'), true);
+  assert.equal(isHighImpactAction('system.health', 'read_only'), false);
+
+  assert.ok(summarizePolicyDecision('deny').toLowerCase().includes('blocked'));
+});
+
+

@@ -27,4 +27,9 @@ All routes run on Express Gateway (`http://localhost:3000`) and delegate authori
 | `/api/backups*` | `GET`/`POST` | Python `BackupAndOpsService` | SHA-256 + `PRAGMA integrity_check` | `200`/`201` |
 | `/api/audit` | `GET` | Python SQLite `audit_events` | Redacted | `200` |
 | `/api/auth/status\|claim\|login\|logout` | `GET`/`POST` | Express + SQLite `owner_auth` | `scrypt` + In-Memory Bearer Token | `200`/`201`/`401` |
+| `/api/phases`, `/api/phases/:id`, `/api/phases/:id/execute`, `/api/phases/verify-all` | `GET`/`POST` | Python `PhaseCapabilityEngine` + SQLite `phase_runs` | Owner Auth + Audit Log | `200` (all 92 phases executable) |
+| `/api/search/unified` & `/api/docs/index\|search` | `GET`/`POST` | Python `DomainCapabilityService` + `workspace_docs_fts` | Path-confined + Secret Redacted | `200` / `400` |
+| `/api/analytics/summary` & `/api/brief/daily` | `GET` | Python SQLite v6 Aggregator | Owner Auth | `200` |
+| `/api/devices/pairing*` | `GET`/`POST` | Python SQLite `paired_devices` | Cryptographic Challenge + Revoke | `200`/`201`/`400` |
+| `/api/supervisor/diagnostics\|repair` & `/api/safety/lock` | `GET`/`POST` | Python Supervisor + `error_inbox` | Tier 0–2 Bounded Repair + Lock | `200` |
 | `/api/gateway/ws` & `/api/gateway/events` | `WS`/`SSE` | Express Realtime Bus | Heartbeat + Canonical Envelopes | `LIVE` |

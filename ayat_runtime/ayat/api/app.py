@@ -7,6 +7,7 @@ import os
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ayat import __version__
@@ -15,10 +16,14 @@ from ayat.automation.task_worker import PersistentTaskWorker
 from ayat.brain.companion import CompanionStateService
 from ayat.brain.llm_router import PythonLlmRouter
 from ayat.brain.orchestrator import AyatBrainOrchestrator
+from ayat.brain.research_discovery import ResearchDiscoveryService
 from ayat.config import AyatConfig
 from ayat.db.database import AyatDatabase
+from ayat.evolve import AutonomousEvolutionEngine
 from ayat.memory.service import MemoryService
 from ayat.ops.backup_update import BackupAndOpsService
+from ayat.phases import PhaseCapabilityEngine
+from ayat.security.control_plane import AyatControlPlane
 from ayat.security.permissions import PermissionEngine, redact_secrets
 from ayat.tools.mcp_client import McpClientManager
 from ayat.tools.registry import ToolDefinition, ToolRegistry
@@ -26,16 +31,19 @@ from ayat.voice.pipeline import TrueBargeInController, VadConfig
 
 
 class AyatRuntimeContainer:
-    """Single-authority dependency container wiring DB, Memory, Brain, LLM Router, Companion, Voice, Tools, MCP, Worker & Ops."""
+    """Single-authority dependency container wiring DB, ControlPlane, Memory, Brain, LLM Router, Companion, Voice, Tools, MCP, Worker & Ops."""
 
     def __init__(self, config: Optional[AyatConfig] = None, start_worker: bool = False) -> None:
         self.config = config or AyatConfig.from_env()
         self.db = AyatDatabase(self.config.db_path)
         self.permissions = PermissionEngine()
+        workspace_root = Path(__file__).resolve().parents[3]
+        self.control_plane = AyatControlPlane(self.db, self.permissions, workspace_root)
         self.memory = MemoryService(self.db)
-        self.tools = ToolRegistry(self.db, self.permissions)
+        self.tools = ToolRegistry(self.db, self.permissions, control_plane=self.control_plane)
         self.llm_router = PythonLlmRouter()
         self.companion = CompanionStateService(self.db)
+        self.research = ResearchDiscoveryService(self.db)
         self.mcp = McpClientManager(self.db, self.tools)
         self.voice = TrueBargeInController(
             VadConfig(
@@ -48,8 +56,10 @@ class AyatRuntimeContainer:
                 spoken_language=self.config.default_language_mode,
             )
         )
-        self.computer_control = ComputerControlService(self.permissions)
+        self._load_persisted_voice_config()
+        self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
+        self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
         self.brain = AyatBrainOrchestrator(
             self.config,
             self.db,
@@ -57,14 +67,47 @@ class AyatRuntimeContainer:
             self.tools,
             llm_router=self.llm_router,
             companion=self.companion,
+            control_plane=self.control_plane,
         )
         self.worker = PersistentTaskWorker(
             self.db,
             execute_tool=lambda name, args: self.tools.execute(name, args),
+            on_maintenance=self.evolve.background_maintenance_tick,
+            control_plane=self.control_plane,
+        )
+        self.phases = PhaseCapabilityEngine(
+            config=self.config,
+            db=self.db,
+            memory=self.memory,
+            tools=self.tools,
+            permissions=self.permissions,
+            llm_router=self.llm_router,
+            companion=self.companion,
+            research=self.research,
+            mcp=self.mcp,
+            voice=self.voice,
+            computer_control=self.computer_control,
+            ops=self.ops,
+            evolve=self.evolve,
+            brain=self.brain,
+            workspace_root=workspace_root,
         )
         self._register_builtin_tools()
         if start_worker:
             self.worker.start()
+
+    def _load_persisted_voice_config(self) -> None:
+        conn = self.db.connect()
+        try:
+            row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'voice.vad_config'").fetchone()
+            if row:
+                saved = json.loads(row["value_json"])
+                if isinstance(saved, dict):
+                    self.voice.update_vad_config(saved)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            conn.close()
 
     def shutdown(self) -> None:
         self.worker.stop()
@@ -190,6 +233,19 @@ class AyatRuntimeContainer:
         )
         self.tools.register(
             ToolDefinition(
+                name="research.discover",
+                description="Discover free open-source repositories & engineering threads via GitHub Search and HN Algolia (OSS licenses only).",
+                category="Research",
+                protocol="official_rest",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"topic": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"discoveries": {"type": "array"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.research.discover(str(args.get("topic", "silero vad piper tts fast mcp python"))),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
                 name="desktop.send_external_message",
                 description="Send an external message via an authenticated connector (strictly requires approval token + active connector).",
                 category="Connector",
@@ -201,18 +257,176 @@ class AyatRuntimeContainer:
                 handler=self._send_external_message_real,
             )
         )
+        self.tools.register(
+            ToolDefinition(
+                name="evolve.scan",
+                description="Scan AYAT repository architecture map, SQLite integrity, and open technical defects.",
+                category="Engineering",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {}},
+                output_schema={"type": "object", "properties": {"openDefectsCount": {"type": "integer"}}},
+                implementation_status="live_verified",
+                handler=lambda _args: self.evolve.architecture.scan_defects(),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="docs.index_workspace",
+                description="Index path-confined workspace documents into SQLite FTS5 with secret redaction and SHA-256 digests.",
+                category="Research",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"subdir": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"indexedCount": {"type": "integer"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.index_workspace_documents(str(args.get("subdir", ""))),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="docs.search",
+                description="Search indexed workspace documents via SQLite FTS5 and extract file citations.",
+                category="Research",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+                output_schema={"type": "object", "properties": {"matches": {"type": "array"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.search_documents(str(args.get("query", ""))),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="analytics.summarize",
+                description="Aggregate live SQLite metrics and descriptive statistics across AYAT tables or numeric series.",
+                category="Core",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"series": {"type": "array"}}},
+                output_schema={"type": "object", "properties": {"tableCounts": {"type": "object"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.summarize_analytics(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="brief.daily",
+                description="Generate bilingual Hinglish/Urdu daily productivity brief from live SQLite tasks and schedules.",
+                category="Core",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"language": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"headline": {"type": "string"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.daily_productivity_brief(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="news.digest",
+                description="Fetch SSRF-guarded free OSS engineering headlines from HackerNews Algolia or SQLite cache.",
+                category="Research",
+                protocol="official_rest",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"topic": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"items": {"type": "array"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.situational_news_digest(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="search.unified",
+                description="Search across memories, workspace docs, tasks, audit logs, skills, tools, and all 92 phases.",
+                category="Core",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+                output_schema={"type": "object", "properties": {"results": {"type": "array"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.unified_search(str(args.get("query", ""))),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="device.pair_challenge",
+                description="Generate cryptographic pairing challenge for mobile/tablet remote companion access.",
+                category="Core",
+                protocol="native_python",
+                permission_tier="reversible",
+                input_schema={"type": "object", "properties": {"name": {"type": "string"}, "platform": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"challengeCode": {"type": "string"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.create_pairing_challenge(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="supervisor.diagnose",
+                description="Run AYAT diagnostics across SQLite integrity, backup directory, and bounded error inbox.",
+                category="Engineering",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {}},
+                output_schema={"type": "object", "properties": {"dbIntegrity": {"type": "string"}}},
+                implementation_status="live_verified",
+                handler=lambda _args: self.phases.capabilities.supervisor_diagnostics(),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="vision.inspect",
+                description="Inspect workspace image/text file metadata & vision provider readiness safely.",
+                category="Core",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {"filePath": {"type": "string"}}},
+                output_schema={"type": "object", "properties": {"visionProvidersConfigured": {"type": "object"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.inspect_multimodal_or_ocr(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="iot.status",
+                description="Inspect optional Phase 91 Smart Home/IoT status (disabled and read-only by default).",
+                category="Core",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {}},
+                output_schema={"type": "object", "properties": {"enabled": {"type": "boolean"}}},
+                implementation_status="live_verified",
+                handler=lambda args: self.phases.capabilities.iot_optional_status(args),
+            )
+        )
+        self.tools.register(
+            ToolDefinition(
+                name="phases.verify_all",
+                description="Execute backend self-verification across all 92 AYAT master specification phases.",
+                category="Engineering",
+                protocol="native_python",
+                permission_tier="read_only",
+                input_schema={"type": "object", "properties": {}},
+                output_schema={"type": "object", "properties": {"verifiedRuns": {"type": "integer"}}},
+                implementation_status="live_verified",
+                handler=lambda _args: self.phases.verify_all_phases(),
+            )
+        )
 
 
 def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
-    """Constructs the FastAPI + WebSocket ASGI application when FastAPI is installed."""
+    """Constructs the FastAPI + WebSocket ASGI application with full Control Plane parity routes."""
     from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.staticfiles import StaticFiles
+    from bridge_cli import _handle as bridge_handle
 
     rt = container or AyatRuntimeContainer(start_worker=True)
     app = FastAPI(title="AYAT Local Unified Runtime", version=__version__)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
+        allow_origins=["http://127.0.0.1:3000", "http://localhost:3000", f"http://127.0.0.1:{rt.config.port}"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -231,8 +445,55 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             "hardware": rt.ops.hardware_profile(),
             "worker": rt.worker.status(),
             "companion": rt.companion.get_state(),
+            "controlPlane": rt.control_plane.status(),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+
+    # --- Control Plane Routes ---
+    @app.get("/api/control-plane/status")
+    async def cp_status() -> Dict[str, Any]:
+        return rt.control_plane.status()
+
+    @app.post("/api/control-plane/autonomy")
+    async def cp_autonomy(payload: Dict[str, Any]) -> Dict[str, Any]:
+        res = bridge_handle(rt, "control_plane.set_autonomy", payload)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Invalid autonomy mode"))
+        return res
+
+    @app.post("/api/control-plane/policies")
+    async def cp_policy(payload: Dict[str, Any]) -> Dict[str, Any]:
+        res = bridge_handle(rt, "control_plane.set_policy", payload)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Invalid policy payload"))
+        return res
+
+    @app.post("/api/control-plane/budgets")
+    async def cp_budgets(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "control_plane.set_budgets", payload)
+
+    @app.post("/api/control-plane/reset-usage")
+    async def cp_reset_usage() -> Dict[str, Any]:
+        return bridge_handle(rt, "control_plane.reset_usage", {})
+
+    @app.post("/api/control-plane/emergency-stop")
+    async def cp_emergency_stop(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return bridge_handle(rt, "control_plane.emergency_stop", payload or {})
+
+    @app.post("/api/control-plane/resume")
+    async def cp_resume(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return bridge_handle(rt, "control_plane.resume", payload or {})
+
+    # --- Brain Chat, Memories, Tasks, Approvals ---
+    @app.post("/api/chat")
+    async def chat_turn(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return rt.brain.execute_turn(
+            user_text=str(payload.get("message", "")),
+            session_id=str(payload.get("sessionId", "primary")),
+            language=str(payload.get("language", "hinglish")),
+            preferred_provider=payload.get("preferredProvider"),
+            preferred_model=payload.get("preferredModel"),
+        )
 
     @app.get("/api/memories")
     async def list_memories(q: str = "") -> Dict[str, Any]:
@@ -252,6 +513,62 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
         except (ValueError, PermissionError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/tasks")
+    async def list_tasks() -> Dict[str, Any]:
+        return bridge_handle(rt, "tasks.list", {})
+
+    @app.post("/api/tasks")
+    async def create_task(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "tasks.create", payload)
+
+    @app.get("/api/approvals")
+    async def list_approvals() -> Dict[str, Any]:
+        return bridge_handle(rt, "approvals.list", {})
+
+    @app.post("/api/approvals")
+    async def create_approval(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "approvals.create", payload)
+
+    @app.post("/api/approvals/{apr_id}/decide")
+    async def decide_approval(apr_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "approvals.decide", {"id": apr_id, **payload})
+
+    # --- Devices, Supervisor, Voice, Audit, Tools & Phases ---
+    @app.get("/api/devices/pairing")
+    async def list_devices() -> Dict[str, Any]:
+        return bridge_handle(rt, "pairing.list", {})
+
+    @app.post("/api/devices/pairing/challenge")
+    async def pairing_challenge(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "pairing.challenge", payload)
+
+    @app.post("/api/devices/pairing/{device_id}/verify")
+    async def pairing_verify(device_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return bridge_handle(rt, "pairing.verify", {"id": device_id, **payload})
+
+    @app.post("/api/devices/pairing/{device_id}/revoke")
+    async def pairing_revoke(device_id: str) -> Dict[str, Any]:
+        return bridge_handle(rt, "pairing.revoke", {"id": device_id})
+
+    @app.get("/api/supervisor/diagnostics")
+    async def supervisor_diag() -> Dict[str, Any]:
+        return bridge_handle(rt, "supervisor.diagnostics", {})
+
+    @app.post("/api/supervisor/repair")
+    async def supervisor_repair(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return bridge_handle(rt, "supervisor.repair", payload or {})
+
+    @app.patch("/api/voice/config")
+    async def voice_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+        res = bridge_handle(rt, "voice.update_config", payload)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=res.get("error", "Invalid voice config"))
+        return res
+
+    @app.get("/api/audit")
+    async def list_audit(limit: int = 120) -> Dict[str, Any]:
+        return bridge_handle(rt, "audit.list", {"limit": limit})
+
     @app.get("/api/tools")
     async def list_tools() -> Dict[str, Any]:
         return {"ok": True, "tools": rt.tools.list_tools()}
@@ -260,6 +577,22 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     async def create_backup() -> Dict[str, Any]:
         snap = rt.ops.create_backup()
         return {"ok": True, "backup": snap}
+
+    @app.get("/api/phases")
+    async def list_phases() -> Dict[str, Any]:
+        return rt.phases.list_phases()
+
+    @app.post("/api/phases/{phase_num}/execute")
+    async def execute_phase(phase_num: int, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return rt.phases.execute_phase(phase_num, payload or {})
+
+    @app.post("/api/phases/verify-all")
+    async def verify_all_phases() -> Dict[str, Any]:
+        return rt.phases.verify_all_phases()
+
+    @app.get("/api/search/unified")
+    async def search_unified(q: str = "") -> Dict[str, Any]:
+        return rt.phases.capabilities.unified_search(q)
 
     @app.websocket("/ws/events")
     async def ws_events(ws: WebSocket) -> None:
@@ -275,6 +608,13 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
                     await ws.send_json({"type": "voice.state_acknowledged", "state": rt.voice.state})
         except WebSocketDisconnect:
             return
+
+    # Serve prebuilt Studio frontend in standalone Mode A desktop executable when available
+    workspace_root = Path(__file__).resolve().parents[3]
+    for candidate in (workspace_root / "studio_dist", workspace_root / "dist"):
+        if (candidate / "index.html").is_file():
+            app.mount("/", StaticFiles(directory=str(candidate), html=True), name="studio_spa")
+            break
 
     return app
 

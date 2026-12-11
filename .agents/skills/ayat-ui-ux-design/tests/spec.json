@@ -1,0 +1,17 @@
+{
+  "name": "ayat-ui-ux-design",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "index.html",
+    "src/index.css",
+    "src/components/ui/Primitives.tsx"
+  ],
+  "requireValidationCmd": true
+}

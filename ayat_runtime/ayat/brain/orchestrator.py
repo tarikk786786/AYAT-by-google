@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ayat.brain.companion import CompanionStateService
 from ayat.brain.llm_router import PythonLlmRouter
@@ -14,6 +15,9 @@ from ayat.db.database import AyatDatabase
 from ayat.memory.service import MemoryService
 from ayat.security.permissions import redact_secrets
 from ayat.tools.registry import ToolRegistry
+
+if TYPE_CHECKING:
+    from ayat.security.control_plane import AyatControlPlane
 
 
 class AyatBrainOrchestrator:
@@ -33,6 +37,7 @@ class AyatBrainOrchestrator:
         tools: ToolRegistry,
         llm_router: Optional[PythonLlmRouter] = None,
         companion: Optional[CompanionStateService] = None,
+        control_plane: Optional["AyatControlPlane"] = None,
     ) -> None:
         self.config = config
         self.db = db
@@ -40,6 +45,7 @@ class AyatBrainOrchestrator:
         self.tools = tools
         self.llm = llm_router or PythonLlmRouter()
         self.companion = companion or CompanionStateService(db)
+        self.control_plane = control_plane
 
     def ensure_session(self, session_id: str, title: str = "Primary AYAT Thread", language: str = "hinglish") -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -81,12 +87,14 @@ class AyatBrainOrchestrator:
             for m in recalled
         ]
         companion_state = self.companion.get_state()
+        social_intent = self.companion.classify_social_intent(user_text)
         return {
             "assistantName": self.config.assistant_name,
             "ownerName": self.config.owner_name,
             "transparentAiDisclosure": True,
             "spokenLanguagePolicy": lang,
             "intent": self.classify_intent(user_text),
+            "socialIntent": social_intent,
             "companion": companion_state,
             "retrievedMemories": memory_block,
             "availableTools": [t["name"] for t in self.tools.list_tools() if t["enabled"]],
@@ -158,6 +166,7 @@ class AyatBrainOrchestrator:
         preferred_provider: Optional[str] = None,
         preferred_model: Optional[str] = None,
         on_chunk: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         """Full 18-step traceable AYAT Brain execution cycle owned by Python."""
         execution_id = f"exec-{uuid.uuid4().hex[:10]}"
@@ -165,9 +174,35 @@ class AyatBrainOrchestrator:
         if not normalized:
             return {"ok": False, "executionId": execution_id, "error": "Message cannot be empty."}
 
-        # Track active companion state
+        if cancel_event and cancel_event.is_set():
+            return {"ok": False, "executionId": execution_id, "status": "cancelled", "error": "Cancelled before execution."}
+
+        timeout_s = 25.0
+        if self.control_plane is not None:
+            gate = self.control_plane.authorize_llm()
+            if not gate.get("ok"):
+                return {
+                    "ok": False,
+                    "executionId": execution_id,
+                    "sessionId": session_id,
+                    "status": gate.get("status", "stopped"),
+                    "error": gate.get("error", "Blocked by AYAT Control Plane."),
+                }
+            timeout_s = float(gate.get("timeoutSeconds") or 25.0)
+
+        # Track active companion state + social intent emotion mapping
         now_iso = datetime.now(timezone.utc).isoformat()
-        self.companion.update_state({"activeActivity": "thinking", "lastInteractionAt": now_iso})
+        social_intent = self.companion.classify_social_intent(normalized)
+        cur_state = self.companion.get_state()
+        active_mood = self.companion.mood_for_social_intent(social_intent, str(cur_state.get("mood", "caring")))
+        self.companion.update_state(
+            {
+                "activeActivity": "thinking",
+                "mood": active_mood,
+                "lastSocialIntent": social_intent,
+                "lastInteractionAt": now_iso,
+            }
+        )
 
         # Session + memory + intent
         self.ensure_session(session_id, language=language)
@@ -176,6 +211,10 @@ class AyatBrainOrchestrator:
 
         # Persist user message immediately so conversation survives restarts
         user_msg = self.record_turn(session_id=session_id, role="user", content=normalized, language=language)
+
+        if cancel_event and cancel_event.is_set():
+            self.companion.update_state({"activeActivity": "idle"})
+            return {"ok": False, "executionId": execution_id, "sessionId": session_id, "status": "cancelled", "error": "Cancelled by owner.", "userMessage": user_msg}
 
         # Execute verified tools when intent matches
         tool_results = self._select_and_run_safe_tools(intent, normalized, session_id)
@@ -190,22 +229,33 @@ class AyatBrainOrchestrator:
             preferred_provider=preferred_provider,
             preferred_model=preferred_model,
             intent=intent,
+            timeout_s=timeout_s,
             on_chunk=on_chunk,
+            cancel_event=cancel_event,
         )
 
         if not llm_res.get("ok"):
-            self.companion.update_state({"activeActivity": "idle", "mood": "recovering"})
+            self.companion.update_state({"activeActivity": "idle", "mood": "apologetic" if llm_res.get("status") != "cancelled" else active_mood})
             return {
                 "ok": False,
                 "executionId": execution_id,
                 "sessionId": session_id,
                 "intent": intent,
+                "socialIntent": social_intent,
+                "companionMood": active_mood if llm_res.get("status") == "cancelled" else "apologetic",
                 "status": llm_res.get("status", "error"),
                 "error": llm_res.get("error", "LLM inference failed."),
                 "toolResults": tool_results,
                 "memoryRefs": [m["id"] for m in ctx["retrievedMemories"]],
                 "userMessage": user_msg,
             }
+
+        usage = llm_res.get("usage") or {}
+        if self.control_plane is not None:
+            tot = usage.get("totalTokens")
+            if tot is None:
+                tot = int(usage.get("promptTokens") or 0) + int(usage.get("completionTokens") or 0)
+            self.control_plane.record_llm_usage(int(tot or 0))
 
         reply_text = str(llm_res.get("reply", "")).strip()
         provider_used = str(llm_res.get("providerId", "unknown"))
@@ -226,11 +276,13 @@ class AyatBrainOrchestrator:
             "executionId": execution_id,
             "sessionId": session_id,
             "intent": intent,
+            "socialIntent": social_intent,
+            "companionMood": active_mood,
             "providerId": provider_used,
             "model": model_used,
             "reply": reply_text,
             "latencyMs": llm_res.get("latencyMs", 0.0),
-            "usage": llm_res.get("usage", {}),
+            "usage": usage,
             "attemptedProviders": llm_res.get("attemptedProviders", []),
             "memoryRefs": [m["id"] for m in ctx["retrievedMemories"]],
             "toolResults": tool_results,

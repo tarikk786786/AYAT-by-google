@@ -76,7 +76,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'backup-recovery', label: 'Backup & Recovery', shortLabel: 'Backups', group: 'Operations', icon: HardDriveDownload },
   { id: 'updates-reliability', label: 'Updates & Reliability', shortLabel: 'Updates', group: 'Operations', icon: RefreshCw },
   { id: 'daily-intelligence', label: 'Daily Intelligence', shortLabel: 'Daily Intel', group: 'Operations', icon: Sparkles },
-  { id: 'developer-workforce', label: 'Developer Workforce', shortLabel: 'Workforce', group: 'Operations', icon: Bot },
+  { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Operations', icon: Bot },
 ];
 
 const NAV_GROUPS = ['Core', 'Models & APIs', 'Workspace', 'Experience', 'Trust & Data', 'Operations'];
@@ -107,7 +107,7 @@ export function Sidebar({
         return (
           <div key={group}>
             {!isCollapsed && (
-              <div className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+              <div className="px-2.5 pb-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[#7E8B97]">
                 {group}
               </div>
             )}
@@ -126,18 +126,20 @@ export function Sidebar({
                     title={isCollapsed ? item.label : undefined}
                     className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors cursor-pointer ${
                       active
-                        ? 'bg-cyan-500/12 text-cyan-200 ring-1 ring-inset ring-cyan-400/25'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                        ? 'bg-[#103B36]/55 text-[#F7F2E7] ring-1 ring-inset ring-[#C5A46D]/40'
+                        : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.04] hover:text-[#F7F2E7]'
                     }`}
                   >
-                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-cyan-300' : 'text-slate-500'}`} />
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-[#C5A46D]' : 'text-[#7E8B97]'}`}
+                    />
                     {!isCollapsed && (
                       <span className="truncate flex-1 text-start">{item.label}</span>
                     )}
                     {!isCollapsed &&
                       item.id === 'permissions-security' &&
                       pendingApprovalCount > 0 && (
-                        <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/20 text-amber-300 tabular-nums">
+                        <span className="font-mono text-[11px] text-[#C5A46D] tabular-nums">
                           {pendingApprovalCount}
                         </span>
                       )}
@@ -155,22 +157,22 @@ export function Sidebar({
     <>
       {/* Desktop sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#0E1117] border-e border-white/[0.08] transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#101518] border-e border-[#F7F2E7]/[0.08] transition-[width] duration-200 ${
           collapsed ? 'w-16' : 'w-60'
         }`}
       >
-        <div className="h-14 flex items-center justify-between px-3 border-b border-white/[0.08]">
+        <div className="h-14 flex items-center justify-between px-3 border-b border-[#F7F2E7]/[0.08]">
           {!collapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 flex items-center justify-center text-[#090B10] font-bold text-xs shrink-0">
-                AY
+              <div className="h-7 w-7 rounded-lg bg-[#103B36] border border-[#C5A46D]/50 flex items-center justify-center text-[#F7F2E7] font-editorial font-bold text-sm shrink-0">
+                A
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-100 leading-tight truncate">
-                  AYAT Studio
+                <div className="text-base font-editorial font-semibold text-[#F7F2E7] leading-tight truncate tracking-wide">
+                  AYAT
                 </div>
-                <div className="text-[11px] text-slate-500 leading-tight truncate">
-                  Control Console
+                <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#C5A46D] leading-tight truncate">
+                  Companion Console
                 </div>
               </div>
             </div>
@@ -179,7 +181,7 @@ export function Sidebar({
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] cursor-pointer mx-auto lg:mx-0"
+            className="p-1.5 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7] hover:bg-[#F7F2E7]/[0.06] cursor-pointer mx-auto lg:mx-0"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -188,9 +190,9 @@ export function Sidebar({
         {renderNavList(collapsed)}
 
         {!collapsed && (
-          <div className="p-3 border-t border-white/[0.08] text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Single-Authority UI</span>
-            <kbd className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+          <div className="p-3 border-t border-[#F7F2E7]/[0.08] text-[11px] text-[#9AA5B1] flex items-center justify-between">
+            <span className="truncate font-mono text-[10px]">Python Runtime</span>
+            <kbd className="rounded bg-[#1B2326] border border-[#F7F2E7]/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-[#C5A46D]">
               Ctrl K
             </kbd>
           </div>
@@ -201,23 +203,25 @@ export function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-68 max-w-[82vw] flex flex-col bg-[#0E1117] border-e border-white/[0.1] h-full">
-            <div className="h-14 flex items-center justify-between px-4 border-b border-white/[0.08]">
+          <aside className="relative z-10 w-68 max-w-[82vw] flex flex-col bg-[#101518] border-e border-[#C5A46D]/25 h-full">
+            <div className="h-14 flex items-center justify-between px-4 border-b border-[#F7F2E7]/[0.08]">
               <div className="flex items-center gap-2.5">
-                <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 flex items-center justify-center text-[#090B10] font-bold text-xs">
-                  AY
+                <div className="h-7 w-7 rounded-lg bg-[#103B36] border border-[#C5A46D]/50 flex items-center justify-center text-[#F7F2E7] font-editorial font-bold text-sm">
+                  A
                 </div>
-                <span className="text-sm font-semibold text-slate-100">AYAT Studio</span>
+                <span className="text-base font-editorial font-semibold text-[#F7F2E7] tracking-wide">
+                  AYAT
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation menu"
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-100"
+                className="p-1.5 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7]"
               >
                 <X className="h-4 w-4" />
               </button>

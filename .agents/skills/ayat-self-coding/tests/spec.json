@@ -1,0 +1,17 @@
+{
+  "name": "ayat-self-coding",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "ayat_runtime/",
+    "src/",
+    "server.ts"
+  ],
+  "requireValidationCmd": true
+}

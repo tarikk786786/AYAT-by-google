@@ -81,16 +81,21 @@ async function main(): Promise<void> {
   );
   console.log(`[ENV FILE]   .env present=${fs.existsSync(path.join(ROOT_DIR, '.env'))} | .env.example present=${fs.existsSync(path.join(ROOT_DIR, '.env.example'))}`);
 
-  // 5. Persistent Python Daemon & SQLite Database Check
+  // 5. Persistent Python Daemon, SQLite v4 Schema & Security Posture Check
   if (py.found) {
     const rt = new PersistentPythonRuntime(ROOT_DIR);
     try {
       const health = await rt.request('health', {}, { timeoutMs: 8000 });
+      const authHash = await rt.request<{ ok: boolean; claimed?: boolean }>('auth.get_hash', {}, { timeoutMs: 4000 });
       const st = rt.getStatus();
+      const envPasscode = Boolean(process.env.AYAT_OWNER_PASSCODE?.trim());
       console.log(
         `[DAEMON]     OK — pid=${st.pid} schemaVersion=${String(health.schemaVersion)} counts=${JSON.stringify(health.counts ?? {})}`,
       );
       console.log(`[DATABASE]   path=${String(health.dbPath)} integrity=${String(health.dbIntegrity ?? 'ok')}`);
+      console.log(
+        `[SECURITY]   ownerAuth=${envPasscode || authHash.claimed ? 'ACTIVE' : 'UNCLAIMED_PREVIEW'} (envPasscode=${envPasscode}, dbClaimed=${Boolean(authHash.claimed)}) | sampleDataRemoved=${!fs.existsSync(path.join(ROOT_DIR, 'src/data/sampleStudioData.ts'))}`,
+      );
     } catch (err) {
       console.log(`[DAEMON]     FAIL — ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;

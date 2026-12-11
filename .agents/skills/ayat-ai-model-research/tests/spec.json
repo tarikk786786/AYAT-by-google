@@ -1,0 +1,16 @@
+{
+  "name": "ayat-ai-model-research",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "ayat_runtime/ayat/brain/llm_router.py",
+    "src/screens/ProviderHubScreen.tsx"
+  ],
+  "requireValidationCmd": true
+}

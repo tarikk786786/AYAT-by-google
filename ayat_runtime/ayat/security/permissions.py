@@ -28,6 +28,16 @@ SECRET_PATTERNS = [
 ]
 
 CONSEQUENTIAL_TIERS = {"external", "irreversible", "admin"}
+HIGH_IMPACT_ACTIONS = {
+    "delete_data",
+    "send_email",
+    "send_message",
+    "financial_transaction",
+    "publish",
+    "apply_update",
+    "emergency_lock",
+    "revoke_device",
+}
 
 
 def redact_secrets(text: str) -> str:
@@ -56,8 +66,18 @@ class PermissionEngine:
         self._signing_key = signing_key or secrets.token_bytes(32)
         self._overrides: Dict[str, PolicyDecision] = {}
 
+    def set_signing_key(self, signing_key: bytes) -> None:
+        if len(signing_key) >= 16:
+            self._signing_key = signing_key
+
     def set_policy(self, capability: str, decision: PolicyDecision) -> None:
         self._overrides[capability] = decision
+
+    def remove_policy(self, capability: str) -> None:
+        self._overrides.pop(capability, None)
+
+    def list_policies(self) -> Dict[str, PolicyDecision]:
+        return dict(self._overrides)
 
     def evaluate(self, capability: str, tier: PermissionTier) -> PolicyDecision:
         if capability in self._overrides:

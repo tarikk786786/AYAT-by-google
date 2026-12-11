@@ -1,0 +1,17 @@
+{
+  "name": "ayat-architecture-analysis",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "server.ts",
+    "ayat_runtime/daemon.py",
+    "ayat_runtime/ayat/api/app.py"
+  ],
+  "requireValidationCmd": true
+}

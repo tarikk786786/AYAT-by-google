@@ -1,41 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
-import { Sidebar } from './components/Sidebar.tsx';
+import { CopilotDrawer } from './components/CopilotDrawer.tsx';
+import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
+import { NAV_ITEMS, Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import {
   DEFAULT_PERMISSION_RULES,
   DEFAULT_PROVIDER_CATALOG,
-  SAMPLE_APPROVALS,
-  SAMPLE_BACKUPS,
-  SAMPLE_CODING_AGENTS,
-  SAMPLE_CONVERSATION,
-  SAMPLE_DAILY_PROPOSALS,
-  SAMPLE_DEVICES,
-  SAMPLE_EVENTS,
-  SAMPLE_HARDWARE,
-  SAMPLE_INTEGRATIONS,
-  SAMPLE_MEMORIES,
-  SAMPLE_RESEARCH,
-  SAMPLE_TASKS,
-  SAMPLE_TOOLS,
-  SAMPLE_UPDATES,
-  SAMPLE_WINDOWS,
-} from './data/sampleStudioData.ts';
+} from './data/registryCatalog.ts';
 import {
   clearConversationHistory,
+  type CompanionProfilePreset,
+  type CompanionStateData,
   connectMcpServer,
+  createApprovalRequest,
   createLiveBackup,
   createScheduleRecord,
   createTaskRecord,
+  decideApproval,
   deleteMemoryRecord,
   deleteScheduleRecord,
   disconnectMcpServer,
   executeRuntimeTool,
+  exportMemoriesJson,
+  fetchApprovals,
   fetchAuditEvents,
+  fetchAuthStatus,
   fetchBackups,
+  fetchCompanionProfiles,
   fetchCompanionState,
+  fetchComputerDiagnostics,
+  fetchControlPlaneStatus,
   fetchConversationHistory,
   fetchGatewayHealth,
   fetchLiveIntegrations,
@@ -46,18 +45,36 @@ import {
   fetchRuntimeTools,
   fetchSchedules,
   fetchServerProviders,
+  fetchSystemHealth,
   fetchSystemMetrics,
   fetchTasks,
+  fetchToolHistory,
+  fetchVoiceStatus,
+  fetchWorkerStatus,
+  getAuthenticatedSseUrl,
+  getAuthenticatedWsUrl,
   mergeCanonicalEvents,
+  onOwnerAuthRequired,
+  onOwnerTokenChange,
+  probeMcpServerAuthed,
+  resetControlUsage,
   resetProviderCircuit,
+  resumeComputerControl,
+  resumeControlPlane,
+  selectPreferredProvider,
+  setAutonomyMode,
+  setControlPolicy,
   storeMemoryRecord,
   streamChatMessage,
   testServerProvider,
   toggleScheduleRecord,
   transitionTaskRecord,
-  triggerComputerEmergencyStop,
+  triggerCompanionGreeting,
+  triggerEmergencyStopAll,
   triggerVoiceBargeIn,
-  updateCompanionState,
+  updateCompanionStateAuthed,
+  updateExecutionBudgets,
+  updateMemoryRecord,
   verifyAllServerProviders,
   verifyLiveBackup,
 } from './lib/ayatClient.ts';
@@ -101,23 +118,27 @@ import { useAyatStore } from './store/useAyatStore.ts';
 import type {
   AppearanceConfig,
   ApprovalRequest,
+  AutonomyMode,
   BackupSnapshot,
   CanonicalEventEnvelope,
   ChatMessage,
+  ComputerDiagnosticsPayload,
   ConnectionMode,
   ConnectionStatus,
-  DailyProposal,
+  ControlPlaneStatusPayload,
   IntegrationConnector,
   McpServerRecord,
   MemoryRecord,
-  PairedDevice,
+  OwnerAuthStatusPayload,
   PersonaConfig,
   ProviderRegistryItem,
   ScheduleRecord,
   ScreenId,
+  SystemHealthPayload,
   TaskRecord,
-  ToolManifest,
-  VoiceState,
+  ToolExecutionHistoryItem,
+  VoiceStatusPayload,
+  WorkerStatusPayload,
   WrittenLanguage,
 } from './types/ayat.ts';
 
@@ -147,16 +168,6 @@ const DEFAULT_PERSONA: PersonaConfig = {
   expressionState: 'attentive',
 };
 
-function loadAppearance(): AppearanceConfig {
-  try {
-    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    if (!raw) return DEFAULT_APPEARANCE;
-    return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
-  } catch {
-    return DEFAULT_APPEARANCE;
-  }
-}
-
 export default function App() {
   const [activeScreen, setActiveScreen] = useState<ScreenId>('command-center');
   const [highlightPhase, setHighlightPhase] = useState<number | null>(null);
@@ -164,17 +175,16 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectionModalOpen, setConnectionModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
 
-  // Honest production defaults: sampleDataEnabled = false (no unmarked demonstration fixtures in production)
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [sampleDataEnabled, setSampleDataEnabled] = useState<boolean>(false);
   const [localUrl, setLocalUrl] = useState('http://127.0.0.1:8000');
   const [pairedUrl, setPairedUrl] = useState('');
   const [runtimeNotice, setRuntimeNotice] = useState('Checking AYAT Integration Gateway status...');
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
 
-  // Zustand Canonical Runtime Store
   const {
     voiceState,
     audioLevel,
@@ -188,11 +198,35 @@ export default function App() {
     setSystemMetrics,
   } = useAyatStore();
 
-  const [appearance, setAppearance] = useState<AppearanceConfig>(loadAppearance);
+  const [appearance, setAppearance] = useState<AppearanceConfig>(() => {
+    try {
+      const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+      if (!raw) return DEFAULT_APPEARANCE;
+      return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+    } catch {
+      return DEFAULT_APPEARANCE;
+    }
+  });
   const [persona, setPersona] = useState<PersonaConfig>(DEFAULT_PERSONA);
+  const [companionMeta, setCompanionMeta] = useState<Partial<CompanionStateData> | null>(null);
+  const [companionProfiles, setCompanionProfiles] = useState<CompanionProfilePreset[]>([]);
+  const [emotions20, setEmotions20] = useState<string[]>([]);
+  const [greetingResult, setGreetingResult] = useState<{
+    ok: boolean;
+    suppressed?: boolean;
+    reason?: string;
+    slot?: string;
+    language?: string;
+    greeting?: string;
+  } | null>(null);
+  const [companionSyncStatus, setCompanionSyncStatus] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   // Authoritative Server Provider Registry & Dynamic Runtime Configuration
   const [providers, setProviders] = useState<ProviderRegistryItem[]>(DEFAULT_PROVIDER_CATALOG);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [runtimeConfig, setRuntimeConfig] = useState<DynamicAppConfig | null>(null);
   const [envVariables, setEnvVariables] = useState<EnvVariableReportRow[]>([]);
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({});
@@ -200,7 +234,13 @@ export default function App() {
   const [isStreamingChat, setIsStreamingChat] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Live SQLite-Backed Domain State (strictly separate from SAMPLE fixtures!)
+  // Multi-session conversations
+  const [sessionIds, setSessionIds] = useState<string[]>(['primary', 'research', 'coding']);
+  const [activeSessionId, setActiveSessionId] = useState<string>('primary');
+  const activeSessionRef = useRef<string>('primary');
+  activeSessionRef.current = activeSessionId;
+
+  // Live SQLite & Python Daemon Domain State
   const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
   const [liveMemories, setLiveMemories] = useState<MemoryRecord[]>([]);
   const [liveTasks, setLiveTasks] = useState<TaskRecord[]>([]);
@@ -209,63 +249,146 @@ export default function App() {
   const [liveRuntimeTools, setLiveRuntimeTools] = useState<
     { name: string; description: string; riskTier: string; enabled: boolean }[]
   >([]);
+  const [toolHistory, setToolHistory] = useState<ToolExecutionHistoryItem[]>([]);
   const [liveMcpServers, setLiveMcpServers] = useState<McpServerRecord[]>([]);
-  const [liveIntegrations, setLiveIntegrations] = useState<IntegrationConnector[]>(SAMPLE_INTEGRATIONS);
-
-  // Sample / UI Domain State (kept strictly isolated behind sampleDataEnabled toggle)
-  const [tools, setTools] = useState<ToolManifest[]>(SAMPLE_TOOLS);
-  const [devices, setDevices] = useState<PairedDevice[]>(SAMPLE_DEVICES);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>(SAMPLE_APPROVALS);
-  const [proposals, setProposals] = useState<DailyProposal[]>(SAMPLE_DAILY_PROPOSALS);
+  const [liveIntegrations, setLiveIntegrations] = useState<IntegrationConnector[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [events, setEvents] = useState<CanonicalEventEnvelope[]>([]);
   const [activeApproval, setActiveApproval] = useState<ApprovalRequest | null>(null);
 
-  const hydrateLiveSqliteState = useCallback(async () => {
-    void fetchCompanionState()
-      .then((res) => {
-        if (res.ok && res.companion) {
-          const c = res.companion;
-          setPersona((prev) => ({
-            ...prev,
-            warmth: c.warmth ?? prev.warmth,
-            playfulness: c.humor ?? prev.playfulness,
-            affection: c.expressiveness ?? prev.affection,
-            formality: c.formality ?? prev.formality,
-            proactiveCheckIns: (c.proactivity ?? 50) >= 50,
-          }));
-        }
-      })
-      .catch(() => {});
+  // Live System Telemetry, Control Plane & Auth
+  const [systemHealth, setSystemHealth] = useState<SystemHealthPayload | null>(null);
+  const [workerStatus, setWorkerStatus] = useState<WorkerStatusPayload | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
+  const [computerDiag, setComputerDiag] = useState<ComputerDiagnosticsPayload | null>(null);
+  const [authStatus, setAuthStatus] = useState<OwnerAuthStatusPayload | null>(null);
+  const [controlPlane, setControlPlane] = useState<ControlPlaneStatusPayload | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    tone: 'info' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
-    const [memRes, taskRes, schedRes, backupRes, toolRes, mcpRes, auditRes, histRes, capRes, metRes, intRes] =
-      await Promise.allSettled([
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const auth = await fetchAuthStatus();
+      if (auth.ok) setAuthStatus(auth);
+    } catch (err) {
+      setStatusBanner({
+        tone: 'warning',
+        text: `Auth status check unavailable: ${err instanceof Error ? err.message : 'gateway unreachable'}`,
+      });
+    }
+  }, []);
+
+  const hydrateLiveRuntime = useCallback(
+    async (targetSessionId?: string) => {
+      const sessId = targetSessionId ?? activeSessionRef.current;
+
+      const [
+        memRes,
+        taskRes,
+        schedRes,
+        backupRes,
+        toolRes,
+        toolHistRes,
+        mcpRes,
+        auditRes,
+        histRes,
+        capRes,
+        metRes,
+        intRes,
+        healthRes,
+        workerRes,
+        voiceRes,
+        compRes,
+        aprRes,
+        companionRes,
+        profilesRes,
+        authRes,
+        cpRes,
+      ] = await Promise.allSettled([
         fetchMemories(),
         fetchTasks(),
         fetchSchedules(),
         fetchBackups(),
         fetchRuntimeTools(),
+        fetchToolHistory(30),
         fetchMcpServers(),
         fetchAuditEvents(120),
-        fetchConversationHistory('primary'),
+        fetchConversationHistory(sessId),
         fetchRuntimeCapabilities(),
         fetchSystemMetrics(),
         fetchLiveIntegrations(),
+        fetchSystemHealth(),
+        fetchWorkerStatus(),
+        fetchVoiceStatus(),
+        fetchComputerDiagnostics(),
+        fetchApprovals(),
+        fetchCompanionState(),
+        fetchCompanionProfiles(),
+        fetchAuthStatus(),
+        fetchControlPlaneStatus(),
       ]);
 
-    if (memRes.status === 'fulfilled' && memRes.value.ok) setLiveMemories(memRes.value.records ?? []);
-    if (taskRes.status === 'fulfilled' && taskRes.value.ok) setLiveTasks(taskRes.value.tasks ?? []);
-    if (schedRes.status === 'fulfilled' && schedRes.value.ok) setLiveSchedules(schedRes.value.schedules ?? []);
-    if (backupRes.status === 'fulfilled' && backupRes.value.ok) setLiveBackups(backupRes.value.snapshots ?? []);
-    if (toolRes.status === 'fulfilled' && toolRes.value.ok) setLiveRuntimeTools(toolRes.value.tools ?? []);
-    if (mcpRes.status === 'fulfilled' && mcpRes.value.ok) setLiveMcpServers(mcpRes.value.servers ?? []);
-    if (auditRes.status === 'fulfilled' && auditRes.value.ok) {
-      setEvents((prev) => mergeCanonicalEvents(prev, auditRes.value.events ?? []));
-    }
-    if (histRes.status === 'fulfilled' && histRes.value.ok) setLiveMessages(histRes.value.messages ?? []);
-    if (capRes.status === 'fulfilled' && capRes.value.ok) setCapabilities(capRes.value.capabilities ?? []);
-    if (metRes.status === 'fulfilled' && metRes.value.ok) setSystemMetrics(metRes.value);
-    if (intRes.status === 'fulfilled' && intRes.value.ok) setLiveIntegrations(intRes.value.connectors ?? []);
-  }, [setCapabilities, setSystemMetrics]);
+      if (memRes.status === 'fulfilled' && memRes.value.ok)
+        setLiveMemories(memRes.value.records ?? []);
+      if (taskRes.status === 'fulfilled' && taskRes.value.ok)
+        setLiveTasks(taskRes.value.tasks ?? []);
+      if (schedRes.status === 'fulfilled' && schedRes.value.ok)
+        setLiveSchedules(schedRes.value.schedules ?? []);
+      if (backupRes.status === 'fulfilled' && backupRes.value.ok)
+        setLiveBackups(backupRes.value.snapshots ?? []);
+      if (toolRes.status === 'fulfilled' && toolRes.value.ok)
+        setLiveRuntimeTools(toolRes.value.tools ?? []);
+      if (toolHistRes.status === 'fulfilled' && toolHistRes.value.ok)
+        setToolHistory(toolHistRes.value.history ?? []);
+      if (mcpRes.status === 'fulfilled' && mcpRes.value.ok)
+        setLiveMcpServers(mcpRes.value.servers ?? []);
+      if (auditRes.status === 'fulfilled' && auditRes.value.ok) {
+        setEvents((prev) => mergeCanonicalEvents(prev, auditRes.value.events ?? []));
+      }
+      if (histRes.status === 'fulfilled' && histRes.value.ok)
+        setLiveMessages(histRes.value.messages ?? []);
+      if (capRes.status === 'fulfilled' && capRes.value.ok)
+        setCapabilities(capRes.value.capabilities ?? []);
+      if (metRes.status === 'fulfilled' && metRes.value.ok)
+        setSystemMetrics(metRes.value);
+      if (intRes.status === 'fulfilled' && intRes.value.ok)
+        setLiveIntegrations(intRes.value.connectors ?? []);
+      if (healthRes.status === 'fulfilled' && healthRes.value.ok)
+        setSystemHealth(healthRes.value);
+      if (workerRes.status === 'fulfilled' && workerRes.value.ok)
+        setWorkerStatus(workerRes.value);
+      if (voiceRes.status === 'fulfilled' && voiceRes.value.ok)
+        setVoiceStatus(voiceRes.value);
+      if (compRes.status === 'fulfilled' && compRes.value.ok)
+        setComputerDiag(compRes.value);
+      if (aprRes.status === 'fulfilled' && aprRes.value.ok)
+        setApprovals(aprRes.value.approvals ?? []);
+      if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
+        const c = companionRes.value.companion;
+        setCompanionMeta(c);
+        setPersona((prev) => ({
+          ...prev,
+          warmth: c.warmth ?? prev.warmth,
+          playfulness: c.humor ?? prev.playfulness,
+          affection: c.affection ?? c.expressiveness ?? prev.affection,
+          formality: c.formality ?? prev.formality,
+          proactiveCheckIns: (c.proactivity ?? 50) >= 50,
+        }));
+      }
+      if (profilesRes.status === 'fulfilled' && profilesRes.value.ok) {
+        setCompanionProfiles(profilesRes.value.profiles ?? []);
+        setEmotions20(profilesRes.value.emotions ?? []);
+      }
+      if (authRes.status === 'fulfilled' && authRes.value.ok)
+        setAuthStatus(authRes.value);
+      if (cpRes.status === 'fulfilled' && cpRes.value.ok)
+        setControlPlane(cpRes.value);
+    },
+    [setCapabilities, setSystemMetrics],
+  );
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
   useEffect(() => {
@@ -279,7 +402,7 @@ export default function App() {
     document.documentElement.dataset.uiDirection = appearance.uiDirection;
   }, [appearance]);
 
-  // Keyboard shortcut Ctrl+K / Cmd+K for Command Palette
+  // Keyboard shortcuts: Ctrl+K / Cmd+K for Command Palette, Escape closes modals/drawers
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -288,6 +411,8 @@ export default function App() {
       } else if (e.key === 'Escape') {
         setPaletteOpen(false);
         setConnectionModalOpen(false);
+        setAuthModalOpen(false);
+        setCopilotOpen(false);
         setActiveApproval(null);
       }
     };
@@ -295,13 +420,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Load real Gateway Health, Dynamic Runtime Config, Server Providers, SQLite Runtime State, WS + SSE
+  // Bootstrap gateway health, runtime config, server providers, live telemetry + WS/SSE
   useEffect(() => {
     let active = true;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
 
-    void hydrateLiveSqliteState();
+    void hydrateLiveRuntime();
 
     fetchGatewayHealth()
       .then((h) => {
@@ -322,13 +447,22 @@ export default function App() {
         setEnvVariables(res.variables);
         setLocalUrl(res.config.ayatLocalUrl);
         if (res.config.ayatPairedRelayUrl) setPairedUrl(res.config.ayatPairedRelayUrl);
+        if (res.config.defaultLlmProvider) {
+          setSelectedProviderId((prev) => prev || res.config.defaultLlmProvider);
+        }
         setPersona((prev) => ({
           ...prev,
           assistantName: res.config.assistantName || prev.assistantName,
           ownerName: res.config.ownerName || prev.ownerName,
         }));
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setStatusBanner({
+          tone: 'warning',
+          text: `Runtime configuration load failed: ${err instanceof Error ? err.message : 'gateway unreachable'}`,
+        });
+      });
 
     fetchServerProviders()
       .then((res) => {
@@ -336,70 +470,151 @@ export default function App() {
         setProviders(res.providers);
         setLastSyncAt(res.checkedAt);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        setStatusBanner({
+          tone: 'warning',
+          text: `Provider registry load failed: ${err instanceof Error ? err.message : 'gateway unreachable'}`,
+        });
+      });
 
-    const connectWs = () => {
+    const pollInterval = setInterval(() => {
       if (!active) return;
-      try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${protocol}//${window.location.host}/api/gateway/ws`);
-        wsRef.current = ws;
+      void Promise.allSettled([
+        fetchSystemHealth().then((h) => h.ok && setSystemHealth(h)),
+        fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
+        fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
+        fetchControlPlaneStatus().then((cp) => cp.ok && setControlPlane(cp)),
+      ]);
+    }, 15_000);
 
-        ws.onopen = () => {
-          if (!active) return;
-          reconnectAttempt = 0;
-          setRealtimeTransport('ws_connected');
-          ws.send(JSON.stringify({ type: 'ping' }));
-        };
+    let sse: EventSource | null = null;
 
-        ws.onmessage = (evt) => {
-          if (!active) return;
-          try {
-            const envelope = JSON.parse(String(evt.data)) as CanonicalEventEnvelope;
-            if (envelope?.eventId) {
-              setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
-              setLastSyncAt(envelope.timestamp);
-            }
-          } catch {}
-        };
-
-        ws.onclose = () => {
-          if (!active) return;
-          wsRef.current = null;
-          setRealtimeTransport('sse_fallback');
-          reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
-          const delayMs = Math.min(1000 * 2 ** reconnectAttempt, 10_000);
-          reconnectTimer = setTimeout(connectWs, delayMs);
-        };
-
-        ws.onerror = () => {};
-      } catch {
-        setRealtimeTransport('sse_fallback');
+    const stopSseFallback = () => {
+      if (sse) {
+        sse.close();
+        sse = null;
       }
     };
 
-    connectWs();
-
-    const sse = new EventSource('/api/gateway/events');
-    sse.onmessage = (evt) => {
-      try {
-        const envelope = JSON.parse(evt.data) as CanonicalEventEnvelope;
-        setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
-        setLastSyncAt(envelope.timestamp);
-      } catch {}
+    const startSseFallback = () => {
+      if (!active || sse) return;
+      sse = new EventSource(getAuthenticatedSseUrl('/api/gateway/events'));
+      sse.onmessage = (evt) => {
+        try {
+          const envelope = JSON.parse(evt.data) as CanonicalEventEnvelope;
+          if (envelope?.eventId) {
+            setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
+            setLastSyncAt(envelope.timestamp);
+          }
+        } catch {
+          // Ignore malformed SSE frame
+        }
+      };
     };
+
+    const connectRealtime = () => {
+      if (!active) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      stopSseFallback();
+
+      const connectWs = () => {
+        if (!active) return;
+        try {
+          const ws = new WebSocket(getAuthenticatedWsUrl('/api/gateway/ws'));
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            if (!active) return;
+            reconnectAttempt = 0;
+            stopSseFallback();
+            setRealtimeTransport('ws_connected');
+            ws.send(JSON.stringify({ type: 'ping' }));
+          };
+
+          ws.onmessage = (evt) => {
+            if (!active) return;
+            try {
+              const envelope = JSON.parse(String(evt.data)) as CanonicalEventEnvelope;
+              if (envelope?.eventId) {
+                setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
+                setLastSyncAt(envelope.timestamp);
+                if (
+                  envelope.type === 'companion.updated' &&
+                  envelope.payload &&
+                  typeof envelope.payload === 'object' &&
+                  'companion' in envelope.payload
+                ) {
+                  setCompanionMeta(envelope.payload.companion as Partial<CompanionStateData>);
+                }
+                if (envelope.type.startsWith('control_plane.')) {
+                  void fetchControlPlaneStatus().then((cp) => {
+                    if (cp.ok) setControlPlane(cp);
+                  });
+                }
+              }
+            } catch {
+              // Ignore malformed WS message
+            }
+          };
+
+          ws.onclose = () => {
+            if (!active) return;
+            wsRef.current = null;
+            setRealtimeTransport('sse_fallback');
+            startSseFallback();
+            reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
+            const delayMs = Math.min(1000 * 2 ** reconnectAttempt, 10_000);
+            reconnectTimer = setTimeout(connectWs, delayMs);
+          };
+
+          ws.onerror = () => {
+            if (!active) return;
+            setRealtimeTransport('sse_fallback');
+            startSseFallback();
+          };
+        } catch {
+          setRealtimeTransport('sse_fallback');
+          startSseFallback();
+        }
+      };
+
+      connectWs();
+    };
+
+    connectRealtime();
+
+    const unsubAuthReq = onOwnerAuthRequired(() => {
+      setAuthModalOpen(true);
+    });
+    const unsubToken = onOwnerTokenChange(() => {
+      reconnectAttempt = 0;
+      void hydrateLiveRuntime();
+      connectRealtime();
+    });
 
     return () => {
       active = false;
+      unsubAuthReq();
+      unsubToken();
+      clearInterval(pollInterval);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) {
         wsRef.current.onclose = null;
         wsRef.current.close();
         wsRef.current = null;
       }
-      sse.close();
+      stopSseFallback();
     };
-  }, [hydrateLiveSqliteState, setRealtimeTransport]);
+  }, [hydrateLiveRuntime, setRealtimeTransport, setSystemMetrics]);
 
   // Forward voice state updates over live WebSocket when connected
   useEffect(() => {
@@ -413,7 +628,7 @@ export default function App() {
     const env: CanonicalEventEnvelope = {
       eventId: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
-      sessionId: 'studio-ui',
+      sessionId: activeSessionId,
       taskId: null,
       source: 'studio_ui',
       type,
@@ -422,6 +637,47 @@ export default function App() {
       payload,
     };
     setEvents((prev) => mergeCanonicalEvents(prev, [env]));
+  };
+
+  const handleSelectSession = async (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    try {
+      const hist = await fetchConversationHistory(sessionId);
+      if (hist.ok) {
+        setLiveMessages(hist.messages ?? []);
+      } else {
+        setStatusBanner({ tone: 'warning', text: `Unable to load history for session "${sessionId}".` });
+      }
+    } catch (err) {
+      setLiveMessages([]);
+      setStatusBanner({
+        tone: 'error',
+        text: `Failed to fetch session "${sessionId}": ${err instanceof Error ? err.message : 'gateway unreachable'}`,
+      });
+    }
+  };
+
+  const handleCreateSession = (sessionId: string) => {
+    const normalized = sessionId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    if (!normalized) return;
+    setSessionIds((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    void handleSelectSession(normalized);
+  };
+
+  const handleSelectPreferredProvider = async (providerId: string) => {
+    setSelectedProviderId(providerId);
+    try {
+      const res = await selectPreferredProvider(providerId);
+      if (!res.ok) {
+        setStatusBanner({ tone: 'warning', text: `Provider preference "${providerId}" applied locally; backend sync rejected.` });
+      }
+      pushAuditEvent('provider.preferred_selected', { providerId });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'warning',
+        text: `Failed to persist provider selection "${providerId}": ${err instanceof Error ? err.message : 'network error'}`,
+      });
+    }
   };
 
   const handleTestProvider = async (providerId: string, force = false) => {
@@ -481,8 +737,23 @@ export default function App() {
     setAppearance((prev) => ({ ...prev, uiDirection: next }));
   };
 
-  // Real Live Streaming Chat backed by Python SQLite FTS5 + Configured LLM Provider
+  const handleCancelChatStream = () => {
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+      chatAbortRef.current = null;
+    }
+    setIsStreamingChat(false);
+    setVoiceState('idle');
+  };
+
   const handleSendMessage = async (content: string, language: WrittenLanguage) => {
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    const targetSession = activeSessionId;
     const tempUserId = `msg-u-${Date.now()}`;
     const tempAsstId = `msg-a-${Date.now() + 1}`;
     const now = new Date().toISOString();
@@ -491,7 +762,7 @@ export default function App() {
       ...prev,
       {
         id: tempUserId,
-        sessionId: 'primary',
+        sessionId: targetSession,
         role: 'user',
         content,
         language,
@@ -499,7 +770,7 @@ export default function App() {
       },
       {
         id: tempAsstId,
-        sessionId: 'primary',
+        sessionId: targetSession,
         role: 'assistant',
         content: '',
         language,
@@ -513,7 +784,12 @@ export default function App() {
     let accumulated = '';
     try {
       await streamChatMessage(
-        { message: content, language, sessionId: 'primary' },
+        {
+          message: content,
+          language,
+          sessionId: targetSession,
+          manualProviderId: selectedProviderId || null,
+        },
         {
           onMeta: (meta) => {
             if (meta.memoryRefs.length > 0) {
@@ -525,10 +801,13 @@ export default function App() {
           onDelta: (delta) => {
             setVoiceState('speaking');
             accumulated += delta.text;
+            const providerLabel = delta.providerId
+              ? `${delta.providerId}${delta.model ? ` (${delta.model})` : ''}`
+              : 'Python AI Brain';
             setLiveMessages((prev) =>
               prev.map((m) =>
                 m.id === tempAsstId
-                  ? { ...m, content: accumulated, providerUsed: `${delta.providerId} (${delta.model})` }
+                  ? { ...m, content: accumulated, providerUsed: providerLabel }
                   : m,
               ),
             );
@@ -548,6 +827,9 @@ export default function App() {
             void fetchAuditEvents(80).then((a) => {
               if (a.ok) setEvents((prev) => mergeCanonicalEvents(prev, a.events ?? []));
             });
+            void fetchControlPlaneStatus().then((cp) => {
+              if (cp.ok) setControlPlane(cp);
+            });
           },
           onError: (errMsg) => {
             setLiveMessages((prev) =>
@@ -564,112 +846,209 @@ export default function App() {
             );
             setVoiceState('error');
           },
+          onCancelled: () => {
+            setLiveMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstId
+                  ? {
+                      ...m,
+                      content: accumulated
+                        ? `${accumulated}\n\n[Generation cancelled by owner]`
+                        : '[Generation cancelled by owner]',
+                      providerUsed: 'Cancelled',
+                    }
+                  : m,
+              ),
+            );
+            setVoiceState('idle');
+          },
         },
+        controller.signal,
       );
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
       setIsStreamingChat(false);
     }
   };
 
   const handleClearSession = async () => {
-    await clearConversationHistory('primary');
+    await clearConversationHistory(activeSessionId);
     setLiveMessages([]);
-    pushAuditEvent('conversation.cleared', { sessionId: 'primary' });
+    pushAuditEvent('conversation.cleared', { sessionId: activeSessionId });
   };
 
   const handleTriggerBargeIn = async () => {
     try {
-      const out = await triggerVoiceBargeIn('command_center_barge_in');
+      const out = await triggerVoiceBargeIn('studio_barge_in');
+      const v = await fetchVoiceStatus();
+      if (v.ok) setVoiceStatus(v);
       pushAuditEvent('voice.barge_in_verified', {
         flushedChunks: out.result?.flushedChunks ?? 0,
         ttsCancelled: out.result?.ttsCancelled ?? false,
       });
-    } catch {}
+    } catch (err) {
+      setStatusBanner({
+        tone: 'warning',
+        text: `Barge-in request failed: ${err instanceof Error ? err.message : 'voice runtime unreachable'}`,
+      });
+    }
+  };
+
+  const handleOpenApprovalRequest = async (req: ApprovalRequest) => {
+    try {
+      const res = await createApprovalRequest({
+        id: req.id,
+        actionType: req.actionType,
+        title: req.title,
+        description: req.description,
+        target: req.target,
+        riskTier: req.riskTier,
+        requestedBy: req.requestedBy,
+      });
+      if (res.ok && res.approval) {
+        const refreshed = await fetchApprovals().catch(() => null);
+        if (refreshed?.ok) setApprovals(refreshed.approvals ?? []);
+        setActiveApproval(res.approval);
+      } else {
+        setStatusBanner({
+          tone: 'error',
+          text: res.error ?? 'Failed to persist approval request in SQLite.',
+        });
+      }
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        text: `Unable to create persistent approval: ${err instanceof Error ? err.message : 'gateway error'}`,
+      });
+    }
   };
 
   const handleApproveAction = async (id: string) => {
     const target = approvals.find((a) => a.id === id) ?? activeApproval;
-    setApprovals((prev) => {
-      const exists = prev.some((a) => a.id === id);
-      const updated = prev.map((a) => (a.id === id ? { ...a, status: 'approved' as const } : a));
-      return exists ? updated : target ? [{ ...target, status: 'approved' }, ...updated] : updated;
-    });
-    if (target?.actionType === 'delete_data') {
-      if (!target.isSample) {
-        await deleteMemoryRecord(target.target);
-        setLiveMemories((prev) => prev.filter((m) => m.id !== target.target));
+    try {
+      const decisionRes = await decideApproval(id, 'approved');
+      if (!decisionRes.ok) {
+        setStatusBanner({
+          tone: 'error',
+          text: decisionRes.error ?? `Approval "${id}" could not be recorded.`,
+        });
+        return;
       }
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        text: `Approval decision request failed: ${err instanceof Error ? err.message : 'gateway error'}`,
+      });
+      return;
     }
-    if (target?.actionType === 'revoke_device') {
-      setDevices((prev) => prev.filter((d) => d.id !== target.target));
+
+    const refreshedApprovals = await fetchApprovals().catch(() => null);
+    if (refreshedApprovals?.ok) {
+      setApprovals(refreshedApprovals.approvals ?? []);
+    } else {
+      setApprovals((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, status: 'approved' as const } : a)),
+      );
+    }
+
+    if (target?.actionType === 'delete_data') {
+      const delRes = await deleteMemoryRecord(target.target);
+      if (delRes.ok) {
+        setLiveMemories((prev) => prev.filter((m) => m.id !== target.target));
+      } else {
+        setStatusBanner({ tone: 'warning', text: 'Approval granted, but memory record deletion failed or was already removed.' });
+      }
     }
     if (target?.actionType === 'emergency_lock') {
       setVoiceState('offline');
-      await triggerComputerEmergencyStop().catch(() => {});
-      for (const t of liveTasks.filter((tk) => tk.state === 'running')) {
-        await transitionTaskRecord(t.id, 'pause');
-      }
-      const refreshed = await fetchTasks();
-      if (refreshed.ok) setLiveTasks(refreshed.tasks);
+      await triggerEmergencyStopAll('Emergency lock approved via owner modal').catch((err) => {
+        setStatusBanner({
+          tone: 'error',
+          text: `Emergency stop call failed: ${err instanceof Error ? err.message : 'error'}`,
+        });
+      });
+      const [comp, cp, refreshed] = await Promise.all([
+        fetchComputerDiagnostics().catch(() => null),
+        fetchControlPlaneStatus().catch(() => null),
+        fetchTasks().catch(() => null),
+      ]);
+      if (comp?.ok) setComputerDiag(comp);
+      if (cp?.ok) setControlPlane(cp);
+      if (refreshed?.ok) setLiveTasks(refreshed.tasks);
+    } else {
+      const [refreshed, cp] = await Promise.all([
+        fetchTasks().catch(() => null),
+        fetchControlPlaneStatus().catch(() => null),
+      ]);
+      if (refreshed?.ok) setLiveTasks(refreshed.tasks);
+      if (cp?.ok) setControlPlane(cp);
     }
     pushAuditEvent('approval.approved', {
       approvalId: id,
       actionType: target?.actionType ?? 'unknown',
-      executedOnHost: !target?.isSample,
     });
     setActiveApproval(null);
   };
 
-  const handleRejectAction = (id: string) => {
-    setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'rejected' } : a)));
+  const handleRejectAction = async (id: string) => {
+    try {
+      const decisionRes = await decideApproval(id, 'rejected');
+      if (!decisionRes.ok) {
+        setStatusBanner({
+          tone: 'error',
+          text: decisionRes.error ?? `Rejection for "${id}" could not be recorded.`,
+        });
+        return;
+      }
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        text: `Rejection request failed: ${err instanceof Error ? err.message : 'gateway error'}`,
+      });
+      return;
+    }
+    const refreshedApprovals = await fetchApprovals().catch(() => null);
+    if (refreshedApprovals?.ok) {
+      setApprovals(refreshedApprovals.approvals ?? []);
+    } else {
+      setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'rejected' } : a)));
+    }
     pushAuditEvent('approval.rejected', { approvalId: id });
     setActiveApproval(null);
   };
 
   const triggerEmergencyLockModal = () => {
-    setActiveApproval({
+    void handleOpenApprovalRequest({
       id: `apr-lock-${Date.now()}`,
       actionType: 'emergency_lock',
       title: 'Activate AYAT Emergency Lock & Stop Active Tasks',
       description:
-        'Immediately pauses running autonomous tasks, mutes voice capture state, and records an emergency lock audit event.',
+        'Immediately pauses running autonomous tasks, sets Control Plane & computer control emergency stop, and records an emergency lock audit event.',
       target: 'All Active AYAT Sessions & Desktop Controls',
       riskTier: 'admin',
       requestedBy: 'Owner Safety Trigger',
       requestedAt: new Date().toISOString(),
       status: 'pending',
-      isSample: false,
     });
   };
 
-  // Visibility Merge: Live SQLite records ALWAYS render; SAMPLE records append only when toggle is ON
-  const visibleMessages = useMemo(
-    () => (sampleDataEnabled ? [...SAMPLE_CONVERSATION, ...liveMessages] : liveMessages),
-    [liveMessages, sampleDataEnabled],
-  );
-  const visibleMemories = useMemo(
-    () => (sampleDataEnabled ? [...liveMemories, ...SAMPLE_MEMORIES] : liveMemories),
-    [liveMemories, sampleDataEnabled],
-  );
-  const visibleTasks = useMemo(
-    () => (sampleDataEnabled ? [...liveTasks, ...SAMPLE_TASKS] : liveTasks),
-    [liveTasks, sampleDataEnabled],
-  );
-  const visibleBackups = useMemo(
-    () => (sampleDataEnabled ? [...liveBackups, ...SAMPLE_BACKUPS] : liveBackups),
-    [liveBackups, sampleDataEnabled],
-  );
-  const visibleTools = sampleDataEnabled ? tools : [];
-  const visibleResearch = sampleDataEnabled ? SAMPLE_RESEARCH : [];
-  const visibleWindows = sampleDataEnabled ? SAMPLE_WINDOWS : [];
-  const visibleHardware = sampleDataEnabled ? SAMPLE_HARDWARE : null;
-  const visibleDevices = sampleDataEnabled ? devices : [];
-  const visibleApprovals = sampleDataEnabled ? approvals : approvals.filter((a) => !a.isSample);
-  const visibleUpdates = sampleDataEnabled ? SAMPLE_UPDATES : [];
-  const visibleProposals = sampleDataEnabled ? proposals : [];
-  const visibleAgents = sampleDataEnabled ? SAMPLE_CODING_AGENTS : [];
+  const handleExportMemories = async () => {
+    const res = await exportMemoriesJson();
+    const payload = res.ok && res.export ? res.export : { records: liveMemories };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ayat-memory-export-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
-  const pendingApprovalCount = visibleApprovals.filter((a) => a.status === 'pending').length;
+  const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+  const pendingApprovalCount = pendingApprovals.length;
+  const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
 
   const navigate = (screen: ScreenId, phase?: number) => {
     setActiveScreen(screen);
@@ -696,8 +1075,10 @@ export default function App() {
           realtimeTransport={realtimeTransport}
           uiDirection={appearance.uiDirection}
           onCycleUiDirection={handleCycleUiDirection}
-          sampleDataEnabled={sampleDataEnabled}
-          onToggleSampleData={() => setSampleDataEnabled((v) => !v)}
+          authStatus={authStatus}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+          copilotOpen={copilotOpen}
+          onToggleCopilot={() => setCopilotOpen((v) => !v)}
           onOpenConnectionModal={() => setConnectionModalOpen(true)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
@@ -707,350 +1088,613 @@ export default function App() {
           lastSyncAt={lastSyncAt}
         />
 
-        <main className="flex-1 p-4 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto">
-          {activeScreen === 'command-center' && (
-            <CommandCenterScreen
-              voiceState={voiceState}
-              onSetVoiceState={setVoiceState}
-              audioLevel={audioLevel}
-              appearance={appearance}
-              onToggle3dCore={() =>
-                setAppearance((prev) => ({
-                  ...prev,
-                  orbLayout: prev.orbLayout === 'core_3d' ? 'command_hud' : 'core_3d',
-                }))
-              }
-              connectionMode={connectionMode}
-              connectionStatus={connectionStatus}
-              sampleDataEnabled={sampleDataEnabled}
-              providers={providers}
-              tasks={visibleTasks}
-              messages={visibleMessages}
-              hardware={visibleHardware}
-              systemMetrics={systemMetrics}
-              capabilities={capabilities}
-              events={events}
-              approvals={visibleApprovals}
-              onNavigate={(id) => navigate(id)}
-              onOpenConnectionModal={() => setConnectionModalOpen(true)}
-              onReviewApproval={(req) => setActiveApproval(req)}
-              onTriggerBargeIn={() => void handleTriggerBargeIn()}
-            />
+        <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto overflow-x-hidden">
+          {statusBanner && (
+            <div
+              role="status"
+              className={`mb-4 rounded-lg px-4 py-2.5 text-xs font-mono border flex items-center justify-between gap-3 ${
+                statusBanner.tone === 'error'
+                  ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                  : statusBanner.tone === 'warning'
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                    : 'bg-[#103B36]/45 border-[#C5A46D]/40 text-[#F7F2E7]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="break-words">{statusBanner.text}</span>
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss notice"
+                onClick={() => setStatusBanner(null)}
+                className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
 
-          {activeScreen === 'conversation' && (
-            <ConversationScreen
-              messages={visibleMessages}
-              connectionStatus={connectionStatus}
-              voiceState={voiceState}
-              sampleDataEnabled={sampleDataEnabled}
-              isStreaming={isStreamingChat}
-              onSendMessage={(content, lang) => void handleSendMessage(content, lang)}
-              onClearSession={() => void handleClearSession()}
-            />
-          )}
+          <motion.div
+            key={activeScreen}
+            className="min-w-0 w-full"
+            initial={appearance.reducedMotion ? false : { opacity: 0.96, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: appearance.reducedMotion ? 0 : 0.12 }}
+          >
+              {activeScreen === 'command-center' && (
+                <CommandCenterScreen
+                  voiceState={voiceState}
+                  onSetVoiceState={setVoiceState}
+                  audioLevel={audioLevel}
+                  appearance={appearance}
+                  companionMood={companionMeta?.mood}
+                  onToggle3dCore={() =>
+                    setAppearance((prev) => ({
+                      ...prev,
+                      orbLayout: prev.orbLayout === 'core_3d' ? 'command_hud' : 'core_3d',
+                    }))
+                  }
+                  connectionMode={connectionMode}
+                  connectionStatus={connectionStatus}
+                  providers={providers}
+                  tasks={liveTasks}
+                  messages={liveMessages}
+                  systemHealth={systemHealth}
+                  workerStatus={workerStatus}
+                  voiceStatus={voiceStatus}
+                  systemMetrics={systemMetrics}
+                  capabilities={capabilities}
+                  events={events}
+                  approvals={approvals}
+                  onNavigate={(id) => navigate(id)}
+                  onOpenConnectionModal={() => setConnectionModalOpen(true)}
+                  onReviewApproval={(req) => setActiveApproval(req)}
+                  onTriggerBargeIn={() => void handleTriggerBargeIn()}
+                />
+              )}
 
-          {activeScreen === 'voice-lab' && (
-            <VoiceLabScreen
-              voiceState={voiceState}
-              onSetVoiceState={setVoiceState}
-              onAudioLevelChange={setAudioLevel}
-              sampleDataEnabled={sampleDataEnabled}
-              runtimeConfig={runtimeConfig}
-            />
-          )}
+              {activeScreen === 'conversation' && (
+                <ConversationScreen
+                  messages={liveMessages}
+                  activeSessionId={activeSessionId}
+                  sessionIds={sessionIds}
+                  onSelectSession={(id) => void handleSelectSession(id)}
+                  onCreateSession={handleCreateSession}
+                  providers={providers}
+                  selectedProviderId={selectedProviderId}
+                  onSelectProvider={handleSelectPreferredProvider}
+                  connectionStatus={connectionStatus}
+                  voiceState={voiceState}
+                  isStreaming={isStreamingChat}
+                  onSendMessage={(content, lang) => void handleSendMessage(content, lang)}
+                  onCancelStream={handleCancelChatStream}
+                  onClearSession={() => void handleClearSession()}
+                  onPolicyNotice={(msg) => setStatusBanner({ tone: 'warning', text: msg })}
+                />
+              )}
 
-          {(activeScreen === 'provider-hub' || activeScreen === 'credentials') && (
-            <ProviderHubScreen
-              mode={activeScreen === 'credentials' ? 'credentials' : 'hub'}
-              providers={providers}
-              runtimeConfig={runtimeConfig}
-              envVariables={envVariables}
-              onTestProvider={handleTestProvider}
-              onVerifyAllProviders={handleVerifyAllProviders}
-              onResetCircuit={handleResetCircuit}
-              onToggleProviderEnabled={(id) =>
-                setProviders((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p)),
-                )
-              }
-              testingIds={testingIds}
-              verifyingAll={verifyingAll}
-            />
-          )}
+              {activeScreen === 'voice-lab' && (
+                <VoiceLabScreen
+                  voiceState={voiceState}
+                  onSetVoiceState={setVoiceState}
+                  onAudioLevelChange={setAudioLevel}
+                  appearance={appearance}
+                  voiceStatus={voiceStatus}
+                  runtimeConfig={runtimeConfig}
+                  onTriggerBargeIn={handleTriggerBargeIn}
+                  onRefreshVoiceStatus={async () => {
+                    const v = await fetchVoiceStatus();
+                    if (v.ok) setVoiceStatus(v);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'tools-mcp' && (
-            <ToolsMcpScreen
-              tools={visibleTools}
-              runtimeTools={liveRuntimeTools}
-              mcpServers={liveMcpServers}
-              sampleDataEnabled={sampleDataEnabled}
-              onToggleTool={(id) =>
-                setTools((prev) =>
-                  prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t)),
-                )
-              }
-              onExecuteRuntimeTool={async (name, args) => {
-                const res = await executeRuntimeTool(name, args);
-                const aud = await fetchAuditEvents(60);
-                if (aud.ok) setEvents((prev) => mergeCanonicalEvents(prev, aud.events ?? []));
-                return res;
-              }}
-              onConnectMcpServer={async (payload) => {
-                const res = await connectMcpServer(payload);
-                if (res.ok) {
-                  const list = await fetchMcpServers();
-                  if (list.ok) setLiveMcpServers(list.servers ?? []);
-                }
-              }}
-              onDisconnectMcpServer={async (id) => {
-                await disconnectMcpServer(id);
-                const list = await fetchMcpServers();
-                if (list.ok) setLiveMcpServers(list.servers ?? []);
-              }}
-            />
-          )}
+              {(activeScreen === 'provider-hub' || activeScreen === 'credentials') && (
+                <ProviderHubScreen
+                  mode={activeScreen === 'credentials' ? 'credentials' : 'hub'}
+                  providers={providers}
+                  runtimeConfig={runtimeConfig}
+                  envVariables={envVariables}
+                  selectedProviderId={selectedProviderId}
+                  onSelectPreferredProvider={handleSelectPreferredProvider}
+                  onTestProvider={handleTestProvider}
+                  onVerifyAllProviders={handleVerifyAllProviders}
+                  onResetCircuit={handleResetCircuit}
+                  onToggleProviderEnabled={(id) =>
+                    setProviders((prev) =>
+                      prev.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p)),
+                    )
+                  }
+                  testingIds={testingIds}
+                  verifyingAll={verifyingAll}
+                />
+              )}
 
-          {activeScreen === 'task-center' && (
-            <TaskCenterScreen
-              tasks={visibleTasks}
-              onCreateTask={async (payload) => {
-                const res = await createTaskRecord(payload);
-                if (res.ok) {
-                  const refreshed = await fetchTasks();
-                  if (refreshed.ok) setLiveTasks(refreshed.tasks ?? []);
-                }
-              }}
-              onUpdateTaskState={async (id, state) => {
-                const isLive = liveTasks.some((t) => t.id === id);
-                if (isLive) {
-                  const action = state === 'paused' ? 'pause' : state === 'cancelled' ? 'cancel' : 'resume';
-                  await transitionTaskRecord(id, action);
-                  const refreshed = await fetchTasks();
-                  if (refreshed.ok) setLiveTasks(refreshed.tasks ?? []);
-                }
-              }}
-              onRequestApproval={(approvalId) => {
-                const match = visibleApprovals.find((a) => a.id === approvalId) ?? visibleApprovals[0];
-                if (match) setActiveApproval(match);
-              }}
-            />
-          )}
+              {activeScreen === 'tools-mcp' && (
+                <ToolsMcpScreen
+                  runtimeTools={liveRuntimeTools}
+                  toolHistory={toolHistory}
+                  mcpServers={liveMcpServers}
+                  onExecuteRuntimeTool={async (name, args) => {
+                    const res = await executeRuntimeTool(name, args);
+                    const [aud, hist] = await Promise.all([
+                      fetchAuditEvents(60),
+                      fetchToolHistory(30),
+                    ]);
+                    if (aud.ok) setEvents((prev) => mergeCanonicalEvents(prev, aud.events ?? []));
+                    if (hist.ok) setToolHistory(hist.history ?? []);
+                    return res;
+                  }}
+                  onRefreshToolHistory={async () => {
+                    const hist = await fetchToolHistory(30);
+                    if (hist.ok) setToolHistory(hist.history ?? []);
+                  }}
+                  onConnectMcpServer={async (payload) => {
+                    const res = await connectMcpServer(payload);
+                    if (res.ok) {
+                      const list = await fetchMcpServers();
+                      if (list.ok) setLiveMcpServers(list.servers ?? []);
+                    }
+                  }}
+                  onProbeMcpServer={async (id) => {
+                    const res = await probeMcpServerAuthed(id);
+                    const list = await fetchMcpServers();
+                    if (list.ok) setLiveMcpServers(list.servers ?? []);
+                    return res;
+                  }}
+                  onDisconnectMcpServer={async (id) => {
+                    await disconnectMcpServer(id);
+                    const list = await fetchMcpServers();
+                    if (list.ok) setLiveMcpServers(list.servers ?? []);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'research-center' && (
-            <ResearchCenterScreen sessions={visibleResearch} />
-          )}
+              {activeScreen === 'task-center' && (
+                <TaskCenterScreen
+                  tasks={liveTasks}
+                  workerStatus={workerStatus}
+                  events={events}
+                  onCreateTask={async (payload) => {
+                    const res = await createTaskRecord(payload);
+                    if (res.ok) {
+                      const [refreshed, w] = await Promise.all([
+                        fetchTasks(),
+                        fetchWorkerStatus(),
+                      ]);
+                      if (refreshed.ok) setLiveTasks(refreshed.tasks ?? []);
+                      if (w.ok) setWorkerStatus(w);
+                    }
+                  }}
+                  onUpdateTaskState={async (id, state) => {
+                    const action =
+                      state === 'paused' ? 'pause' : state === 'cancelled' ? 'cancel' : 'resume';
+                    await transitionTaskRecord(id, action);
+                    const refreshed = await fetchTasks();
+                    if (refreshed.ok) setLiveTasks(refreshed.tasks ?? []);
+                  }}
+                  onRequestApproval={(approvalId) => {
+                    const match =
+                      approvals.find((a) => a.id === approvalId) ?? pendingApprovals[0];
+                    if (match) setActiveApproval(match);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'desktop-control' && (
-            <DesktopControlScreen
-              windows={visibleWindows}
-              onTriggerApproval={(req) => setActiveApproval(req)}
-              onEmergencyStop={triggerEmergencyLockModal}
-            />
-          )}
+              {activeScreen === 'research-center' && (
+                <ResearchCenterScreen
+                  selectedProviderId={selectedProviderId}
+                  onAuditEvent={pushAuditEvent}
+                />
+              )}
 
-          {activeScreen === 'browser-automation' && (
-            <BrowserAutomationScreen
-              connectionStatus={connectionStatus}
-              onTriggerApproval={(req) => setActiveApproval(req)}
-              onEmergencyStop={triggerEmergencyLockModal}
-            />
-          )}
+              {activeScreen === 'desktop-control' && (
+                <DesktopControlScreen
+                  computerDiag={computerDiag}
+                  onTriggerApproval={(req) => void handleOpenApprovalRequest(req)}
+                  onEmergencyStop={triggerEmergencyLockModal}
+                  onResumeControl={async () => {
+                    try {
+                      const res = await resumeComputerControl();
+                      const [diag, cp] = await Promise.all([
+                        fetchComputerDiagnostics().catch(() => null),
+                        fetchControlPlaneStatus().catch(() => null),
+                      ]);
+                      if (diag?.ok) setComputerDiag(diag);
+                      if (cp?.ok) setControlPlane(cp);
+                      return res;
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Resume request failed';
+                      setStatusBanner({ tone: 'error', text: msg });
+                      return { ok: false, error: msg };
+                    }
+                  }}
+                  onRefreshDiagnostics={async () => {
+                    const diag = await fetchComputerDiagnostics();
+                    if (diag.ok) setComputerDiag(diag);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'notifications-scheduler' && (
-            <NotificationsSchedulerScreen
-              schedules={liveSchedules}
-              onCreateSchedule={async (payload) => {
-                const res = await createScheduleRecord(payload);
-                if (res.ok) {
-                  const list = await fetchSchedules();
-                  if (list.ok) setLiveSchedules(list.schedules ?? []);
-                }
-              }}
-              onToggleSchedule={async (id) => {
-                await toggleScheduleRecord(id);
-                const list = await fetchSchedules();
-                if (list.ok) setLiveSchedules(list.schedules ?? []);
-              }}
-              onDeleteSchedule={async (id) => {
-                await deleteScheduleRecord(id);
-                const list = await fetchSchedules();
-                if (list.ok) setLiveSchedules(list.schedules ?? []);
-              }}
-              onRefresh={async () => {
-                const list = await fetchSchedules();
-                if (list.ok) setLiveSchedules(list.schedules ?? []);
-              }}
-            />
-          )}
+              {activeScreen === 'browser-automation' && (
+                <BrowserAutomationScreen
+                  connectionStatus={connectionStatus}
+                  computerDiag={computerDiag}
+                  mcpServers={liveMcpServers}
+                  browserTasks={liveTasks.filter(
+                    (t) => t.assignedAgent === 'Browser Automation Agent' || t.title.startsWith('Browser ('),
+                  )}
+                  onCreateTask={async (payload) => {
+                    const res = await createTaskRecord(payload);
+                    if (res.ok) {
+                      const [refreshed, w] = await Promise.all([
+                        fetchTasks(),
+                        fetchWorkerStatus(),
+                      ]);
+                      if (refreshed.ok) setLiveTasks(refreshed.tasks ?? []);
+                      if (w.ok) setWorkerStatus(w);
+                    }
+                  }}
+                  onTriggerApproval={(req) => void handleOpenApprovalRequest(req)}
+                  onEmergencyStop={triggerEmergencyLockModal}
+                />
+              )}
 
-          {activeScreen === 'multi-display' && <MultiDisplayScreen hardware={visibleHardware} />}
+              {activeScreen === 'notifications-scheduler' && (
+                <NotificationsSchedulerScreen
+                  schedules={liveSchedules}
+                  onCreateSchedule={async (payload) => {
+                    const res = await createScheduleRecord(payload);
+                    if (res.ok) {
+                      const list = await fetchSchedules();
+                      if (list.ok) setLiveSchedules(list.schedules ?? []);
+                    }
+                  }}
+                  onToggleSchedule={async (id) => {
+                    await toggleScheduleRecord(id);
+                    const list = await fetchSchedules();
+                    if (list.ok) setLiveSchedules(list.schedules ?? []);
+                  }}
+                  onDeleteSchedule={async (id) => {
+                    await deleteScheduleRecord(id);
+                    const list = await fetchSchedules();
+                    if (list.ok) setLiveSchedules(list.schedules ?? []);
+                  }}
+                  onRefresh={async () => {
+                    const list = await fetchSchedules();
+                    if (list.ok) setLiveSchedules(list.schedules ?? []);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'companion-avatar' && (
-            <CompanionAvatarScreen
-              persona={persona}
-              onChangePersona={(next) => {
-                setPersona(next);
-                void updateCompanionState({
-                  warmth: next.warmth,
-                  humor: next.playfulness,
-                  expressiveness: next.affection,
-                  formality: next.formality,
-                  proactivity: next.proactiveCheckIns ? 70 : 25,
-                  mood: next.expressionState === 'attentive' ? 'focused' : next.expressionState,
-                }).catch(() => {});
-              }}
-              voiceState={voiceState}
-              audioLevel={audioLevel}
-              appearance={appearance}
-            />
-          )}
+              {activeScreen === 'multi-display' && (
+                <MultiDisplayScreen systemMetrics={systemMetrics} computerDiag={computerDiag} />
+              )}
 
-          {activeScreen === 'appearance' && (
-            <AppearanceStudioScreen
-              appearance={appearance}
-              onChangeAppearance={setAppearance}
-              voiceState={voiceState}
-            />
-          )}
+              {activeScreen === 'companion-avatar' && (
+                <CompanionAvatarScreen
+                  persona={persona}
+                  companionMeta={companionMeta}
+                  companionProfiles={companionProfiles}
+                  emotions={emotions20}
+                  greetingResult={greetingResult}
+                  syncStatus={companionSyncStatus}
+                  onSelectProfile={(profileId) => {
+                    void updateCompanionStateAuthed({ profileId }).then((res) => {
+                      if (res.ok && res.companion) {
+                        const c = res.companion;
+                        setCompanionMeta(c);
+                        setPersona((prev) => ({
+                          ...prev,
+                          warmth: c.warmth,
+                          playfulness: c.humor,
+                          affection: c.affection,
+                          formality: c.formality,
+                        }));
+                        setCompanionSyncStatus({
+                          ok: true,
+                          text: `Applied companion preset "${profileId.replace(/_/g, ' ')}" in SQLite.`,
+                        });
+                      } else {
+                        setCompanionSyncStatus({
+                          ok: false,
+                          text: res.error ?? 'Failed to apply companion profile.',
+                        });
+                      }
+                    });
+                  }}
+                  onSelectMood={(mood) => {
+                    void updateCompanionStateAuthed({ mood }).then((res) => {
+                      if (res.ok && res.companion) {
+                        setCompanionMeta(res.companion);
+                        setCompanionSyncStatus({
+                          ok: true,
+                          text: `Mood "${mood}" persisted to SQLite.`,
+                        });
+                      } else {
+                        setCompanionSyncStatus({
+                          ok: false,
+                          text: res.error ?? 'Failed to update companion mood.',
+                        });
+                      }
+                    });
+                  }}
+                  onUpdateTraits={(patch) => {
+                    void updateCompanionStateAuthed(patch).then((res) => {
+                      if (res.ok && res.companion) {
+                        setCompanionMeta(res.companion);
+                        setCompanionSyncStatus({
+                          ok: true,
+                          text: 'Companion traits & quiet hours synced to SQLite.',
+                        });
+                      } else {
+                        setCompanionSyncStatus({
+                          ok: false,
+                          text: res.error ?? 'Failed to sync companion traits.',
+                        });
+                      }
+                    });
+                  }}
+                  onTriggerGreeting={async (language, force) => {
+                    const res = await triggerCompanionGreeting({ language, force });
+                    setGreetingResult(res);
+                    if (res.companion) setCompanionMeta(res.companion);
+                  }}
+                  onChangePersona={(next) => {
+                    setPersona(next);
+                    void updateCompanionStateAuthed({
+                      warmth: next.warmth,
+                      humor: next.playfulness,
+                      affection: next.affection,
+                      expressiveness: next.affection,
+                      formality: next.formality,
+                      proactivity: next.proactiveCheckIns ? 70 : 25,
+                      mood: next.expressionState === 'attentive' ? 'focused' : next.expressionState,
+                    })
+                      .then((res) => {
+                        if (res.ok) {
+                          if (res.companion) setCompanionMeta(res.companion);
+                          setCompanionSyncStatus({
+                            ok: true,
+                            text: 'Companion profile synced to SQLite.',
+                          });
+                        } else {
+                          setCompanionSyncStatus({
+                            ok: false,
+                            text:
+                              res.error ??
+                              'Owner Vault unlock required to persist companion edits.',
+                          });
+                        }
+                      })
+                      .catch(() => {
+                        setCompanionSyncStatus({
+                          ok: false,
+                          text: 'Failed to sync companion profile.',
+                        });
+                      });
+                  }}
+                  voiceState={voiceState}
+                  audioLevel={audioLevel}
+                  appearance={appearance}
+                />
+              )}
 
-          {activeScreen === 'hardware-system' && (
-            <HardwareSystemScreen hardware={visibleHardware} systemMetrics={systemMetrics} />
-          )}
+              {activeScreen === 'appearance' && (
+                <AppearanceStudioScreen
+                  appearance={appearance}
+                  onChangeAppearance={setAppearance}
+                  voiceState={voiceState}
+                  audioLevel={audioLevel}
+                  companionMood={companionMeta?.mood}
+                />
+              )}
 
-          {activeScreen === 'media-display' && <MediaDisplayScreen hardware={visibleHardware} />}
+              {activeScreen === 'hardware-system' && (
+                <HardwareSystemScreen systemMetrics={systemMetrics} systemHealth={systemHealth} />
+              )}
 
-          {activeScreen === 'integrations' && (
-            <IntegrationsScreen
-              connectors={liveIntegrations}
-              onRequestApproval={(req) => setActiveApproval(req)}
-            />
-          )}
+              {activeScreen === 'media-display' && (
+                <MediaDisplayScreen systemMetrics={systemMetrics} computerDiag={computerDiag} />
+              )}
 
-          {activeScreen === 'phone-devices' && (
-            <PhoneDevicesScreen
-              devices={visibleDevices}
-              onToggleRemoteMic={(id) =>
-                setDevices((prev) =>
-                  prev.map((d) =>
-                    d.id === id ? { ...d, remoteMicGranted: !d.remoteMicGranted } : d,
-                  ),
-                )
-              }
-              onRequestRevoke={(dev) =>
-                setActiveApproval({
-                  id: `apr-revoke-${dev.id}-${Date.now()}`,
-                  actionType: 'revoke_device',
-                  title: `Revoke Paired Device: ${dev.name}`,
-                  description: `Immediately invalidate short-lived relay tokens and push permissions for ${dev.name}.`,
-                  target: dev.id,
-                  riskTier: 'admin',
-                  requestedBy: 'Phone & Devices Center',
-                  requestedAt: new Date().toISOString(),
-                  status: 'pending',
-                  isSample: dev.isSample,
-                })
-              }
-            />
-          )}
+              {activeScreen === 'integrations' && (
+                <IntegrationsScreen
+                  connectors={liveIntegrations}
+                  onRequestApproval={(req) => void handleOpenApprovalRequest(req)}
+                  onRefreshIntegrations={async () => {
+                    const res = await fetchLiveIntegrations();
+                    if (res.ok) setLiveIntegrations(res.connectors ?? []);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'memory-center' && (
-            <MemoryCenterScreen
-              memories={visibleMemories}
-              onStoreMemory={async (payload) => {
-                const res = await storeMemoryRecord(payload);
-                if (res.ok) {
-                  const list = await fetchMemories();
-                  if (list.ok) setLiveMemories(list.records ?? []);
-                }
-                return res;
-              }}
-              onSearchMemory={async (q) => {
-                const list = await fetchMemories(q);
-                if (list.ok) setLiveMemories(list.records ?? []);
-              }}
-              onRequestDeleteMemory={(mem) =>
-                setActiveApproval({
-                  id: `apr-mem-${mem.id}-${Date.now()}`,
-                  actionType: 'delete_data',
-                  title: `Delete Memory Record (${mem.category})`,
-                  description: `Permanently delete memory: "${mem.summary}"`,
-                  target: mem.id,
-                  riskTier: 'irreversible',
-                  requestedBy: 'Memory Center',
-                  requestedAt: new Date().toISOString(),
-                  status: 'pending',
-                  isSample: mem.isSample,
-                })
-              }
-            />
-          )}
+              {activeScreen === 'phone-devices' && (
+                <PhoneDevicesScreen runtimeConfig={runtimeConfig} />
+              )}
 
-          {activeScreen === 'permissions-security' && (
-            <PermissionsSecurityScreen
-              rules={DEFAULT_PERMISSION_RULES}
-              approvals={visibleApprovals}
-              events={events}
-              onReviewApproval={(req) => setActiveApproval(req)}
-              onEmergencyLock={triggerEmergencyLockModal}
-            />
-          )}
+              {activeScreen === 'memory-center' && (
+                <MemoryCenterScreen
+                  memories={liveMemories}
+                  onStoreMemory={async (payload) => {
+                    const res = await storeMemoryRecord(payload);
+                    if (res.ok) {
+                      const list = await fetchMemories();
+                      if (list.ok) setLiveMemories(list.records ?? []);
+                    }
+                    return res;
+                  }}
+                  onUpdateMemory={async (id, summary) => {
+                    const res = await updateMemoryRecord(id, summary);
+                    if (res.ok) {
+                      const list = await fetchMemories();
+                      if (list.ok) setLiveMemories(list.records ?? []);
+                    }
+                    return res;
+                  }}
+                  onSearchMemory={async (q) => {
+                    const list = await fetchMemories(q);
+                    if (list.ok) setLiveMemories(list.records ?? []);
+                  }}
+                  onExportMemories={handleExportMemories}
+                  onRequestDeleteMemory={(mem) =>
+                    void handleOpenApprovalRequest({
+                      id: `apr-mem-${mem.id}-${Date.now()}`,
+                      actionType: 'delete_data',
+                      title: `Delete Memory Record (${mem.category})`,
+                      description: `Permanently delete memory: "${mem.summary}"`,
+                      target: mem.id,
+                      riskTier: 'irreversible',
+                      requestedBy: 'Memory Center',
+                      requestedAt: new Date().toISOString(),
+                      status: 'pending',
+                    })
+                  }
+                />
+              )}
 
-          {activeScreen === 'audit-logs' && (
-            <AuditLogsScreen
-              events={events}
-              onRefreshAudit={async () => {
-                const aud = await fetchAuditEvents(150);
-                if (aud.ok) setEvents((prev) => mergeCanonicalEvents(prev, aud.events ?? []));
-              }}
-            />
-          )}
+              {activeScreen === 'permissions-security' && (
+                <PermissionsSecurityScreen
+                  rules={DEFAULT_PERMISSION_RULES}
+                  approvals={approvals}
+                  events={events}
+                  authStatus={authStatus}
+                  controlPlane={controlPlane}
+                  onOpenAuthModal={() => setAuthModalOpen(true)}
+                  onReviewApproval={(req) => setActiveApproval(req)}
+                  onDecideApproval={async (id, decision) => {
+                    if (decision === 'approved') await handleApproveAction(id);
+                    else await handleRejectAction(id);
+                  }}
+                  onEmergencyLock={triggerEmergencyLockModal}
+                  onRefreshControlPlane={async () => {
+                    const cp = await fetchControlPlaneStatus();
+                    if (cp.ok) setControlPlane(cp);
+                  }}
+                  onSetAutonomyMode={async (mode: AutonomyMode) => {
+                    const res = await setAutonomyMode(mode);
+                    if (res.ok && res.status) setControlPlane(res.status);
+                    return res;
+                  }}
+                  onSetPolicy={async (payload) => {
+                    const res = await setControlPolicy(payload);
+                    if (res.ok && res.status) setControlPlane(res.status);
+                    return res;
+                  }}
+                  onUpdateBudgets={async (payload) => {
+                    const res = await updateExecutionBudgets(payload);
+                    const cp = await fetchControlPlaneStatus().catch(() => null);
+                    if (cp?.ok) setControlPlane(cp);
+                    return res;
+                  }}
+                  onResetUsage={async () => {
+                    const res = await resetControlUsage();
+                    const cp = await fetchControlPlaneStatus().catch(() => null);
+                    if (cp?.ok) setControlPlane(cp);
+                    return res;
+                  }}
+                  onTriggerEmergencyStop={async (reason) => {
+                    const res = await triggerEmergencyStopAll(reason);
+                    setVoiceState('offline');
+                    const [cp, comp, tks] = await Promise.all([
+                      fetchControlPlaneStatus().catch(() => null),
+                      fetchComputerDiagnostics().catch(() => null),
+                      fetchTasks().catch(() => null),
+                    ]);
+                    if (cp?.ok) setControlPlane(cp);
+                    if (comp?.ok) setComputerDiag(comp);
+                    if (tks?.ok) setLiveTasks(tks.tasks ?? []);
+                    return res;
+                  }}
+                  onResumeControlPlane={async (reason) => {
+                    const res = await resumeControlPlane(reason);
+                    if (res.ok) setVoiceState('idle');
+                    const [cp, comp] = await Promise.all([
+                      fetchControlPlaneStatus().catch(() => null),
+                      fetchComputerDiagnostics().catch(() => null),
+                    ]);
+                    if (cp?.ok) setControlPlane(cp);
+                    if (comp?.ok) setComputerDiag(comp);
+                    return res;
+                  }}
+                />
+              )}
 
-          {activeScreen === 'backup-recovery' && (
-            <BackupRecoveryScreen
-              snapshots={visibleBackups}
-              onCreateBackup={async () => {
-                await createLiveBackup();
-                const list = await fetchBackups();
-                if (list.ok) setLiveBackups(list.snapshots ?? []);
-              }}
-              onVerifyBackup={async (id) => {
-                const res = await verifyLiveBackup(id);
-                const list = await fetchBackups();
-                if (list.ok) setLiveBackups(list.snapshots ?? []);
-                return res;
-              }}
-            />
-          )}
+              {activeScreen === 'audit-logs' && (
+                <AuditLogsScreen
+                  events={events}
+                  onRefreshAudit={async () => {
+                    const aud = await fetchAuditEvents(150);
+                    if (aud.ok) setEvents((prev) => mergeCanonicalEvents(prev, aud.events ?? []));
+                  }}
+                />
+              )}
 
-          {activeScreen === 'updates-reliability' && (
-            <UpdatesReliabilityScreen
-              releases={visibleUpdates}
-              onRequestUpdateApproval={(req) => setActiveApproval(req)}
-            />
-          )}
+              {activeScreen === 'backup-recovery' && (
+                <BackupRecoveryScreen
+                  snapshots={liveBackups}
+                  onCreateBackup={async () => {
+                    await createLiveBackup();
+                    const list = await fetchBackups();
+                    if (list.ok) setLiveBackups(list.snapshots ?? []);
+                  }}
+                  onVerifyBackup={async (id) => {
+                    const res = await verifyLiveBackup(id);
+                    const list = await fetchBackups();
+                    if (list.ok) setLiveBackups(list.snapshots ?? []);
+                    return res;
+                  }}
+                />
+              )}
 
-          {activeScreen === 'daily-intelligence' && (
-            <DailyIntelligenceScreen
-              proposals={visibleProposals}
-              onDecideProposal={(id, decision) => {
-                setProposals((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, decision } : p)),
-                );
-                pushAuditEvent('daily_intel.decision', { proposalId: id, decision });
-              }}
-            />
-          )}
+              {activeScreen === 'updates-reliability' && (
+                <UpdatesReliabilityScreen
+                  systemHealth={systemHealth}
+                  onRefreshHealth={async () => {
+                    const h = await fetchSystemHealth();
+                    if (h.ok) setSystemHealth(h);
+                  }}
+                />
+              )}
 
-          {activeScreen === 'developer-workforce' && (
-            <DeveloperWorkforceScreen agents={visibleAgents} />
-          )}
+              {activeScreen === 'daily-intelligence' && (
+                <DailyIntelligenceScreen
+                  selectedProviderId={selectedProviderId}
+                  onAuditEvent={pushAuditEvent}
+                />
+              )}
 
-          {activeScreen === 'phase-tracker' && (
-            <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />
-          )}
+              {activeScreen === 'developer-workforce' && (
+                <DeveloperWorkforceScreen
+                  runtimeConfig={runtimeConfig}
+                  systemHealth={systemHealth}
+                  events={events}
+                />
+              )}
+
+              {activeScreen === 'phase-tracker' && (
+                <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />
+              )}
+          </motion.div>
         </main>
       </div>
+
+      <CopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        reducedMotion={appearance.reducedMotion}
+        activeScreenLabel={activeScreenLabel}
+        systemHealth={systemHealth}
+        workerStatus={workerStatus}
+        pendingApprovals={pendingApprovals}
+        onRefreshRuntime={() => void hydrateLiveRuntime()}
+        onReviewApproval={(req) => {
+          setCopilotOpen(false);
+          setActiveApproval(req);
+        }}
+        onSyncConversation={() => void hydrateLiveRuntime()}
+      />
 
       <CommandPalette
         open={paletteOpen}
@@ -1061,8 +1705,15 @@ export default function App() {
       <ApprovalModal
         request={activeApproval}
         onApprove={(id) => void handleApproveAction(id)}
-        onReject={handleRejectAction}
+        onReject={(id) => void handleRejectAction(id)}
         onClose={() => setActiveApproval(null)}
+      />
+
+      <OwnerAuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        authStatus={authStatus}
+        onRefreshAuthStatus={refreshAuthStatus}
       />
 
       <ConnectionModal
@@ -1072,14 +1723,12 @@ export default function App() {
         connectionStatus={connectionStatus}
         localUrl={localUrl}
         pairedUrl={pairedUrl}
-        sampleDataEnabled={sampleDataEnabled}
         runtimeNotice={runtimeNotice}
         onUpdateConnection={(upd) => {
           setConnectionMode(upd.mode);
           setConnectionStatus(upd.status);
           if (upd.localUrl !== undefined) setLocalUrl(upd.localUrl);
           if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
-          if (upd.sampleDataEnabled !== undefined) setSampleDataEnabled(upd.sampleDataEnabled);
           pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
         }}
       />

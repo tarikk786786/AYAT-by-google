@@ -89,36 +89,66 @@ class MemoryService:
             conn.close()
 
     def search(self, query: str, limit: int = 20) -> List[Dict[str, object]]:
-        """Searches memories via SQLite FTS5 (Unicode61) with safe fallback for Arabic/Urdu substrings."""
+        """Searches memories via SQLite FTS5 (Unicode61) with tokenized multi-word & Arabic/Urdu fallback."""
         q = query.strip()
         if not q:
             return self.list_memories(limit=limit)
 
+        tokens = [tok.replace('"', '""') for tok in q.split() if tok.strip()]
         conn = self.db.connect()
         try:
-            # First try FTS5 match (safe quoting to avoid FTS syntax injection)
-            safe_fts = '"' + q.replace('"', '""') + '"'
-            rows = conn.execute(
-                """
-                SELECT m.* FROM memories m
-                JOIN memories_fts f ON m.id = f.id
-                WHERE memories_fts MATCH ?
-                ORDER BY m.confidence DESC, m.updated_at DESC
-                LIMIT ?
-                """,
-                (safe_fts, limit),
-            ).fetchall()
-            if not rows:
-                like = f"%{q}%"
-                rows = conn.execute(
-                    """
+            rows = []
+            # 1. Try tokenized FTS5 AND query across all terms (handles non-adjacent words cleanly)
+            if tokens:
+                fts_and = " ".join(f'"{t}"' for t in tokens)
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT m.* FROM memories m
+                        JOIN memories_fts f ON m.id = f.id
+                        WHERE memories_fts MATCH ?
+                        ORDER BY m.confidence DESC, m.updated_at DESC
+                        LIMIT ?
+                        """,
+                        (fts_and, limit),
+                    ).fetchall()
+                except Exception:  # noqa: BLE001
+                    rows = []
+
+            # 2. Fallback: per-token LIKE AND query (handles Arabic/Urdu diacritics & partial substrings)
+            if not rows and tokens:
+                where_clauses = []
+                params: List[object] = []
+                for t in tokens:
+                    like_t = f"%{t}%"
+                    where_clauses.append("(summary LIKE ? OR provenance LIKE ? OR category LIKE ?)")
+                    params.extend([like_t, like_t, like_t])
+                sql = f"""
                     SELECT * FROM memories
-                    WHERE summary LIKE ? OR provenance LIKE ? OR category LIKE ?
+                    WHERE {' AND '.join(where_clauses)}
                     ORDER BY confidence DESC, updated_at DESC
                     LIMIT ?
-                    """,
-                    (like, like, like, limit),
-                ).fetchall()
+                """
+                params.append(limit)
+                rows = conn.execute(sql, tuple(params)).fetchall()
+
+            # 3. Broad OR FTS5 match if strict multi-word AND yielded nothing
+            if not rows and len(tokens) > 1:
+                fts_or = " OR ".join(f'"{t}"' for t in tokens)
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT m.* FROM memories m
+                        JOIN memories_fts f ON m.id = f.id
+                        WHERE memories_fts MATCH ?
+                        ORDER BY m.confidence DESC, m.updated_at DESC
+                        LIMIT ?
+                        """,
+                        (fts_or, limit),
+                    ).fetchall()
+                except Exception:  # noqa: BLE001
+                    rows = []
+
             return [self._row_to_dict(r) for r in rows]
         finally:
             conn.close()

@@ -1,0 +1,16 @@
+{
+  "name": "ayat-3d-engineering",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "src/components/VxeCore3D.tsx",
+    "src/components/VxeOrb.tsx"
+  ],
+  "requireValidationCmd": true
+}

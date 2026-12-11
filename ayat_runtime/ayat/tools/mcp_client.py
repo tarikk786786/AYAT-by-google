@@ -31,6 +31,11 @@ from ayat.tools.registry import ToolDefinition, ToolRegistry
 ALLOWED_STDIO_BINARIES = {"python", "python3", "node", "npx", "uvx", "deno"}
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise urllib.error.HTTPError(newurl, code, "HTTP redirects blocked on MCP endpoints (SSRF policy)", headers, fp)
+
+
 def validate_mcp_http_url(url: str) -> Tuple[bool, str]:
     try:
         parsed = urllib.parse.urlparse(url.strip())
@@ -41,15 +46,21 @@ def validate_mcp_http_url(url: str) -> Tuple[bool, str]:
     host = (parsed.hostname or "").lower()
     if not host:
         return False, "Missing hostname."
-    # Allow explicit localhost only for local Mode A MCP servers, block cloud metadata & private LAN ranges
     if host == "169.254.169.254" or host.endswith(".internal"):
         return False, f"Blocked restricted host: {host}"
+
+    is_loopback = host in ("localhost", "127.0.0.1", "::1")
     try:
         ip_obj = ipaddress.ip_address(host)
-        if ip_obj.is_link_local or ip_obj.is_reserved or (ip_obj.is_private and not ip_obj.is_loopback):
-            return False, f"Blocked private/link-local IP: {host}"
+        if ip_obj.is_loopback:
+            is_loopback = True
+        if ip_obj.is_unspecified or ip_obj.is_link_local or ip_obj.is_reserved or (ip_obj.is_private and not ip_obj.is_loopback):
+            return False, f"Blocked private/link-local/unspecified IP: {host}"
     except ValueError:
         pass
+
+    if parsed.scheme == "http" and not is_loopback:
+        return False, "Remote MCP HTTP endpoints must use HTTPS (HTTP allowed only for localhost loopback)."
     return True, url.strip()
 
 
@@ -348,7 +359,8 @@ class McpClientManager:
     def _http_rpc(self, url: str, method: str, params: Dict[str, Any], timeout_s: float = 6.0) -> Dict[str, Any]:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+        opener = urllib.request.build_opener(_NoRedirectHandler)
+        with opener.open(req, timeout=timeout_s) as resp:  # noqa: S310
             parsed = json.loads(resp.read().decode("utf-8"))
         if "error" in parsed:
             raise RuntimeError(f"MCP HTTP error: {parsed['error']}")

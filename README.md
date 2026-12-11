@@ -8,7 +8,7 @@ AYAT Studio is the dark-first, responsive React + TypeScript control console and
 - **Three Honest Connection Modes**:
   - **Mode A (Local AYAT)**: Authenticated loopback connection (`http://127.0.0.1:8000`) when running on your local machine.
   - **Mode B (Paired Remote Access)**: Outbound HTTPS/WSS relay with short-lived tokens and instant device revocation.
-  - **Mode C (Preview / Disconnected)**: Default inside cloud preview containers, displaying an explicit `DISCONNECTED` status with an optional `SAMPLE: ON/OFF` toggle.
+  - **Mode C (Preview / Disconnected)**: Default inside cloud preview containers, displaying an explicit `DISCONNECTED` host state while serving real live SQLite and configured cloud API integrations.
 - **Spoken-Language Contract**: Strictly **Hinglish** and **Urdu** (script + Roman Urdu).
 - **Unified Multi-Provider Capability Router**: Integrates local-first open-source voice engines alongside server-side official API adapters (Gemini, Groq, OpenRouter, DeepSeek, NVIDIA NIM, Hugging Face, optional Sarvam AI, GitHub) while deferring redundant aggregators.
 

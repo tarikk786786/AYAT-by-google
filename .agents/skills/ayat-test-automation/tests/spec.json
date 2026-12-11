@@ -1,0 +1,16 @@
+{
+  "name": "ayat-test-automation",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "src/lib/ayatEngine.test.ts",
+    "ayat_runtime/tests/test_ayat_runtime.py"
+  ],
+  "requireValidationCmd": true
+}

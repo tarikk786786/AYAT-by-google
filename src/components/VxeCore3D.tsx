@@ -9,24 +9,48 @@ interface VxeCore3DProps {
   audioLevel: number;
   appearance: AppearanceConfig;
   height?: number;
-  telemetry?: { cpuPercent?: number; ramPercent?: number; isSample?: boolean };
+  companionMood?: string;
+  telemetry?: { cpuPercent?: number; ramPercent?: number };
 }
+
+const MOOD_HEX_TINTS: Record<string, { core: number; ring: number }> = {
+  happy: { core: 0x2d8c78, ring: 0xc5a46d },
+  excited: { core: 0xc5a46d, ring: 0xf7f2e7 },
+  affectionate: { core: 0xd4a58d, ring: 0xc5a46d },
+  caring: { core: 0x2a7d6c, ring: 0xd8b982 },
+  curious: { core: 0x4ca38d, ring: 0xc5a46d },
+  playful: { core: 0x34d399, ring: 0xe3c896 },
+  shy: { core: 0xb89668, ring: 0x2d8c78 },
+  empathetic: { core: 0x2d8c78, ring: 0xd8b982 },
+  concerned: { core: 0xf59e0b, ring: 0xc5a46d },
+  comforting: { core: 0x10b981, ring: 0xc5a46d },
+  calm: { core: 0x103b36, ring: 0xc5a46d },
+  focused: { core: 0x195e54, ring: 0xe3c896 },
+  thoughtful: { core: 0x2a7d6c, ring: 0xb39058 },
+  proud: { core: 0xc5a46d, ring: 0x34d399 },
+  disappointed: { core: 0x64748b, ring: 0x94a3b8 },
+  apologetic: { core: 0xd97706, ring: 0xc5a46d },
+  surprised: { core: 0xf7f2e7, ring: 0xc5a46d },
+  romantic: { core: 0xd99b82, ring: 0xc5a46d },
+  reassuring: { core: 0x34d399, ring: 0xc5a46d },
+  neutral: { core: 0x1e6b5e, ring: 0xc5a46d },
+};
 
 const STATE_PALETTE: Record<
   VoiceState,
-  { core: number; ring: number; glow: number; speed: number; label: string }
+  { core: number; ring: number; speed: number; label: string }
 > = {
-  idle: { core: 0x22d3ee, ring: 0x38bdf8, glow: 0x06b6d4, speed: 0.45, label: 'IDLE' },
-  listening: { core: 0x38bdf8, ring: 0x22d3ee, glow: 0x0ea5e9, speed: 1.35, label: 'LISTENING' },
-  thinking: { core: 0xa78bfa, ring: 0x818cf8, glow: 0x7c3aed, speed: 1.75, label: 'THINKING' },
-  speaking: { core: 0x34d399, ring: 0x22d3ee, glow: 0x10b981, speed: 1.5, label: 'SPEAKING' },
-  interrupting: { core: 0xfbbf24, ring: 0xf59e0b, glow: 0xd97706, speed: 2.8, label: 'BARGE-IN' },
-  executing: { core: 0x60a5fa, ring: 0x818cf8, glow: 0x3b82f6, speed: 1.9, label: 'EXECUTING' },
-  completed: { core: 0x34d399, ring: 0x6ee7b7, glow: 0x059669, speed: 0.7, label: 'COMPLETED' },
-  recovering: { core: 0xf59e0b, ring: 0xfbbf24, glow: 0xd97706, speed: 1.1, label: 'RECOVERING' },
-  error: { core: 0xf43f5e, ring: 0xfb7185, glow: 0xe11d48, speed: 0.9, label: 'ERROR' },
-  offline: { core: 0x64748b, ring: 0x475569, glow: 0x334155, speed: 0.18, label: 'OFFLINE' },
-  reconnecting: { core: 0x38bdf8, ring: 0xa78bfa, glow: 0x6366f1, speed: 1.25, label: 'RECONNECTING' },
+  idle: { core: 0x1c695d, ring: 0xc5a46d, speed: 0.42, label: 'IDLE' },
+  listening: { core: 0x34d399, ring: 0xf7f2e7, speed: 1.35, label: 'LISTENING' },
+  thinking: { core: 0xc5a46d, ring: 0x2d8c78, speed: 1.65, label: 'THINKING' },
+  speaking: { core: 0x2d8c78, ring: 0xe3c896, speed: 1.48, label: 'SPEAKING' },
+  interrupting: { core: 0xf59e0b, ring: 0xf7f2e7, speed: 2.6, label: 'BARGE-IN' },
+  executing: { core: 0x34d399, ring: 0xc5a46d, speed: 1.85, label: 'EXECUTING' },
+  completed: { core: 0x34d399, ring: 0xd8b982, speed: 0.72, label: 'COMPLETED' },
+  recovering: { core: 0xf59e0b, ring: 0xc5a46d, speed: 1.1, label: 'RECOVERING' },
+  error: { core: 0xf43f5e, ring: 0xfb7185, speed: 0.85, label: 'ERROR' },
+  offline: { core: 0x475569, ring: 0x64748b, speed: 0.16, label: 'OFFLINE' },
+  reconnecting: { core: 0xc5a46d, ring: 0x34d399, speed: 1.25, label: 'RECONNECTING' },
 };
 
 function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
@@ -45,13 +69,14 @@ export function VxeCore3D({
   audioLevel,
   appearance,
   height = 240,
+  companionMood,
   telemetry,
 }: VxeCore3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const stateRef = useRef({ voiceState, audioLevel, appearance });
+  const stateRef = useRef({ voiceState, audioLevel, appearance, companionMood });
   const [fallback2d, setFallback2d] = useState(false);
 
-  stateRef.current = { voiceState, audioLevel, appearance };
+  stateRef.current = { voiceState, audioLevel, appearance, companionMood };
 
   useEffect(() => {
     if (appearance.reducedMotion) return;
@@ -93,7 +118,7 @@ export function VxeCore3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
     renderer.setSize(width, canvasHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.12;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = `${canvasHeight}px`;
@@ -103,62 +128,60 @@ export function VxeCore3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(36, width / canvasHeight, 0.1, 40);
-    camera.position.set(0, 0.25, 5.2);
+    camera.position.set(0, 0.24, 5.2);
     camera.lookAt(0, 0, 0);
 
-    // Physical environment reflections via PMREMGenerator + RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
     pmrem.dispose();
 
-    // Lighting rig: warm key + cool hemisphere fill + subtle rim
-    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 1.1);
+    // Luxury Emerald / Warm Ivory / Champagne Gold lighting rig
+    const hemiLight = new THREE.HemisphereLight(0xf7f2e7, 0x103b36, 1.05);
     scene.add(hemiLight);
-    const keyLight = new THREE.DirectionalLight(0xfff1e0, 2.2);
+    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.2);
     keyLight.position.set(4, 5, 4);
     scene.add(keyLight);
-    const rimLight = new THREE.PointLight(0x38bdf8, 4.5, 14);
+    const rimLight = new THREE.PointLight(0xc5a46d, 4.2, 14);
     rimLight.position.set(-3.2, -1.8, 2.6);
     scene.add(rimLight);
 
-    // Composite 8-part AYAT 3D Core Assembly
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
 
-    // 1. Inner neural plasma core
+    // 1. Inner Emerald optical heart
     const coreGeo = new THREE.IcosahedronGeometry(0.68, 2);
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 1.4,
-      roughness: 0.22,
-      metalness: 0.4,
+      color: 0x103b36,
+      emissive: 0x1c695d,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+      metalness: 0.45,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     rootGroup.add(coreMesh);
 
-    // 2. Faceted optical crystal containment shell
+    // 2. Faceted Warm Ivory optical lattice shell
     const shellGeo = new THREE.IcosahedronGeometry(0.98, 1);
     const shellMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.25,
-      metalness: 0.85,
-      roughness: 0.18,
+      color: 0xf7f2e7,
+      emissive: 0x103b36,
+      emissiveIntensity: 0.35,
+      metalness: 0.86,
+      roughness: 0.2,
       wireframe: true,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.52,
     });
     const shellMesh = new THREE.Mesh(shellGeo, shellMat);
     rootGroup.add(shellMesh);
 
-    // 3. Primary brushed-titanium meridian gimbal ring
+    // 3. Primary brushed Champagne Gold meridian gimbal ring
     const ring1Geo = new THREE.TorusGeometry(1.32, 0.036, 16, 72);
     const ring1Mat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.45,
+      color: 0xc5a46d,
+      emissive: 0x8f7140,
+      emissiveIntensity: 0.35,
       metalness: 0.92,
       roughness: 0.24,
     });
@@ -166,28 +189,28 @@ export function VxeCore3D({
     ring1.rotation.x = Math.PI * 0.36;
     rootGroup.add(ring1);
 
-    // 4. Secondary counter-rotating orbital gimbal ring
+    // 4. Secondary counter-rotating Emerald-Bronze orbital gimbal ring
     const ring2Geo = new THREE.TorusGeometry(1.52, 0.024, 16, 72);
     const ring2Mat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      emissive: 0x818cf8,
-      emissiveIntensity: 0.4,
+      color: 0xb39058,
+      emissive: 0x103b36,
+      emissiveIntensity: 0.42,
       metalness: 0.88,
-      roughness: 0.28,
+      roughness: 0.26,
     });
     const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
     ring2.rotation.y = Math.PI * 0.28;
     ring2.rotation.x = -Math.PI * 0.24;
     rootGroup.add(ring2);
 
-    // 5. Outer precision halo ring
+    // 5. Outer Champagne Gold speaking aperture halo ring
     const ring3Geo = new THREE.TorusGeometry(1.74, 0.015, 12, 84);
     const ring3Mat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 0.65,
-      metalness: 0.7,
-      roughness: 0.3,
+      color: 0xe3c896,
+      emissive: 0xc5a46d,
+      emissiveIntensity: 0.55,
+      metalness: 0.78,
+      roughness: 0.28,
       transparent: true,
       opacity: 0.72,
     });
@@ -195,15 +218,15 @@ export function VxeCore3D({
     ring3.rotation.x = Math.PI * 0.5;
     rootGroup.add(ring3);
 
-    // 6. Equatorial telemetry tick markers (InstancedMesh: 36 precision ticks)
+    // 6. Equatorial telemetry bezel ticks (36 ticks)
     const tickCount = 36;
     const tickGeo = new THREE.BoxGeometry(0.022, 0.022, 0.09);
     const tickMat = new THREE.MeshStandardMaterial({
-      color: 0x7dd3fc,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 0.6,
-      metalness: 0.8,
-      roughness: 0.25,
+      color: 0xe3c896,
+      emissive: 0xc5a46d,
+      emissiveIntensity: 0.5,
+      metalness: 0.86,
+      roughness: 0.22,
     });
     const tickMesh = new THREE.InstancedMesh(tickGeo, tickMat, tickCount);
     const dummy = new THREE.Object3D();
@@ -219,13 +242,13 @@ export function VxeCore3D({
     tickMesh.instanceMatrix.needsUpdate = true;
     rootGroup.add(tickMesh);
 
-    // 7. Polar energy beacons (north & south)
-    const beaconGeo = new THREE.OctahedronGeometry(0.09, 0);
+    // 7. Polar Ivory-Gold beacons
+    const beaconGeo = new THREE.OctahedronGeometry(0.085, 0);
     const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 1.5,
-      metalness: 0.7,
+      color: 0xf7f2e7,
+      emissive: 0xc5a46d,
+      emissiveIntensity: 1.1,
+      metalness: 0.75,
       roughness: 0.2,
     });
     const northBeacon = new THREE.Mesh(beaconGeo, beaconMat);
@@ -234,15 +257,15 @@ export function VxeCore3D({
     southBeacon.position.set(0, -1.24, 0);
     rootGroup.add(northBeacon, southBeacon);
 
-    // 8. Orbital neural energy motes (InstancedMesh: 40 motes)
-    const moteCount = 40;
-    const moteGeo = new THREE.SphereGeometry(0.028, 8, 8);
+    // 8. Orbital Champagne-Gold & Ivory motes
+    const moteCount = 36;
+    const moteGeo = new THREE.SphereGeometry(0.026, 8, 8);
     const moteMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 1.4,
+      color: 0xf7f2e7,
+      emissive: 0xc5a46d,
+      emissiveIntensity: 1.1,
       roughness: 0.2,
-      metalness: 0.3,
+      metalness: 0.4,
     });
     const motesMesh = new THREE.InstancedMesh(moteGeo, moteMat, moteCount);
     const moteSeeds = Array.from({ length: moteCount }, (_, i) => ({
@@ -253,9 +276,9 @@ export function VxeCore3D({
     }));
     rootGroup.add(motesMesh);
 
-    // Interactive pointer tilt / drag
+    // Pointer drag orbit
     let pointerDown = false;
-    let targetRotX = 0.12;
+    let targetRotX = 0.14;
     let targetRotY = 0;
     let lastX = 0;
     let lastY = 0;
@@ -285,7 +308,6 @@ export function VxeCore3D({
     domEl.addEventListener('pointerup', onPointerUp);
     domEl.addEventListener('pointercancel', onPointerUp);
 
-    // ResizeObserver for crisp layout adaptation
     const ro = new ResizeObserver((entries) => {
       if (!renderer) return;
       const w = Math.max(Math.floor(entries[0]?.contentRect.width || 280), 200);
@@ -320,44 +342,49 @@ export function VxeCore3D({
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      const { voiceState: st, audioLevel: level, appearance: app } = stateRef.current;
+      const { voiceState: st, audioLevel: level, appearance: app, companionMood: mood } =
+        stateRef.current;
       const palette = STATE_PALETTE[st] ?? STATE_PALETTE.idle;
+      const moodTint = st === 'idle' && mood ? MOOD_HEX_TINTS[mood] : undefined;
       const audioBoost = app.audioReactive ? Math.min(Math.max(level, 0), 1) : 0;
 
       elapsed += dt * (palette.speed + audioBoost * 1.4);
 
-      targetCoreColor.setHex(palette.core);
-      targetRingColor.setHex(palette.ring);
+      targetCoreColor.setHex(moodTint?.core ?? palette.core);
+      targetRingColor.setHex(moodTint?.ring ?? palette.ring);
 
-      coreMat.emissive.lerp(targetCoreColor, 0.08);
+      const dampFactor = 1 - Math.exp(-5 * dt);
+      coreMat.emissive.lerp(targetCoreColor, dampFactor);
       coreMat.emissiveIntensity =
-        (app.glowIntensity === 'high' ? 1.85 : app.glowIntensity === 'low' ? 0.95 : 1.35) +
-        Math.sin(elapsed * 2.4) * 0.25 +
-        audioBoost * 0.9;
+        (app.glowIntensity === 'high' ? 1.65 : app.glowIntensity === 'low' ? 0.85 : 1.2) +
+        Math.sin(elapsed * 2.1) * 0.18 +
+        audioBoost * 0.8;
 
-      ring1Mat.emissive.lerp(targetRingColor, 0.08);
-      ring3Mat.emissive.lerp(targetCoreColor, 0.08);
-      tickMat.emissive.lerp(targetRingColor, 0.08);
-      beaconMat.emissive.lerp(targetCoreColor, 0.08);
-      rimLight.color.lerp(targetCoreColor, 0.08);
+      ring1Mat.emissive.lerp(targetRingColor, dampFactor);
+      ring3Mat.emissive.lerp(targetRingColor, dampFactor);
+      tickMat.emissive.lerp(targetRingColor, dampFactor);
+      beaconMat.emissive.lerp(targetRingColor, dampFactor);
+      rimLight.color.lerp(targetRingColor, dampFactor);
 
-      const pulse = 1 + Math.sin(elapsed * 2.2) * 0.045 + audioBoost * 0.18;
+      const pulse = 1 + Math.sin(elapsed * 2.0) * 0.04 + audioBoost * 0.18;
       coreMesh.scale.setScalar(pulse);
-      coreMesh.rotation.y += dt * 0.55 * palette.speed;
-      coreMesh.rotation.x += dt * 0.25 * palette.speed;
+      ring3.scale.setScalar(1 + audioBoost * 0.14);
 
-      shellMesh.rotation.y -= dt * 0.42 * palette.speed;
-      shellMesh.rotation.z += dt * 0.18 * palette.speed;
+      coreMesh.rotation.y += dt * 0.5 * palette.speed;
+      coreMesh.rotation.x += dt * 0.22 * palette.speed;
 
-      ring1.rotation.z += dt * 0.65 * palette.speed;
-      ring1.rotation.y += dt * 0.22 * palette.speed;
-      ring2.rotation.z -= dt * 0.5 * palette.speed;
-      ring2.rotation.x += dt * 0.28 * palette.speed;
-      ring3.rotation.z += dt * 0.2 * palette.speed;
-      tickMesh.rotation.y -= dt * 0.16 * palette.speed;
+      shellMesh.rotation.y -= dt * 0.38 * palette.speed;
+      shellMesh.rotation.z += dt * 0.16 * palette.speed;
 
-      northBeacon.rotation.y += dt * 1.4;
-      southBeacon.rotation.y -= dt * 1.4;
+      ring1.rotation.z += dt * 0.6 * palette.speed;
+      ring1.rotation.y += dt * 0.2 * palette.speed;
+      ring2.rotation.z -= dt * 0.45 * palette.speed;
+      ring2.rotation.x += dt * 0.25 * palette.speed;
+      ring3.rotation.z += dt * 0.18 * palette.speed;
+      tickMesh.rotation.y -= dt * 0.15 * palette.speed;
+
+      northBeacon.rotation.y += dt * 1.25;
+      southBeacon.rotation.y -= dt * 1.25;
 
       motesMesh.visible = app.particlesEnabled;
       if (app.particlesEnabled) {
@@ -367,10 +394,10 @@ export function VxeCore3D({
           const r = s.radius + audioBoost * 0.15;
           dummy.position.set(
             Math.cos(a) * r,
-            Math.sin(a * 1.3 + s.tilt) * 0.55,
+            Math.sin(a * 1.3 + s.tilt) * 0.52,
             Math.sin(a) * r,
           );
-          dummy.scale.setScalar(0.85 + Math.sin(elapsed * 3 + i) * 0.25);
+          dummy.scale.setScalar(0.8 + Math.sin(elapsed * 2.6 + i) * 0.22);
           dummy.rotation.set(0, 0, 0);
           dummy.updateMatrix();
           motesMesh.setMatrixAt(i, dummy.matrix);
@@ -379,10 +406,10 @@ export function VxeCore3D({
       }
 
       if (!pointerDown) {
-        targetRotY += dt * 0.12;
+        targetRotY += dt * 0.11;
       }
-      rootGroup.rotation.x += (targetRotX - rootGroup.rotation.x) * 0.08;
-      rootGroup.rotation.y += (targetRotY - rootGroup.rotation.y) * 0.08;
+      rootGroup.rotation.x = THREE.MathUtils.damp(rootGroup.rotation.x, targetRotX, 6, dt);
+      rootGroup.rotation.y = THREE.MathUtils.damp(rootGroup.rotation.y, targetRotY, 6, dt);
 
       renderer.render(scene, camera);
       afterDraw(tick);
@@ -420,6 +447,7 @@ export function VxeCore3D({
         audioLevel={audioLevel}
         appearance={appearance}
         size={Math.min(height, 210)}
+        companionMood={companionMood}
         telemetry={telemetry}
       />
     );
@@ -431,20 +459,25 @@ export function VxeCore3D({
     <div className="relative w-full flex flex-col items-center">
       <div
         ref={containerRef}
-        aria-label={`AYAT 3D Neural Core — ${palette.label}`}
+        aria-label={`AYAT 3D Optical Core — ${palette.label}${companionMood ? ` · ${companionMood}` : ''}`}
         className="w-full overflow-hidden rounded-lg"
         style={{ height }}
       />
-      <div className="mt-1 flex items-center gap-3 text-[11px] font-mono text-slate-400">
-        <span className="text-cyan-300 font-semibold">{palette.label}</span>
-        <span>·</span>
-        <span>3D WebGL Core · Drag to Orbit</span>
+      <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-[11px] font-mono text-[#9AA5B1]">
+        <span className="text-[#C5A46D] font-semibold whitespace-nowrap">{palette.label}</span>
+        {companionMood && (
+          <>
+            <span className="text-[#4F5D69]" aria-hidden="true">·</span>
+            <span className="text-emerald-300 uppercase whitespace-nowrap">{companionMood}</span>
+          </>
+        )}
+        <span className="text-[#4F5D69]" aria-hidden="true">·</span>
+        <span className="whitespace-nowrap">3D WebGL · Drag Orbit</span>
         {telemetry?.cpuPercent !== undefined && (
           <>
-            <span>·</span>
-            <span className="tabular-nums">
-              CPU {telemetry.cpuPercent}% / RAM {telemetry.ramPercent ?? 0}%
-              {telemetry.isSample ? ' (SAMPLE)' : ' (LIVE)'}
+            <span className="text-[#4F5D69]" aria-hidden="true">·</span>
+            <span className="tabular-nums whitespace-nowrap">
+              CPU {telemetry.cpuPercent}% · RAM {telemetry.ramPercent ?? 0}%
             </span>
           </>
         )}

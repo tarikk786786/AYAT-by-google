@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { DEFAULT_PROVIDER_CATALOG } from './src/data/sampleStudioData.ts';
+import { DEFAULT_PROVIDER_CATALOG } from './src/data/registryCatalog.ts';
 import {
   redactSecrets,
   selectProviderForCapability,
@@ -58,10 +58,15 @@ const IS_PRODUCTION =
 // Supervised persistent single-authority Python runtime (cross-platform Windows & Linux discovery)
 const pythonRuntime = getPersistentPythonRuntime(__dirname);
 
-// Per-IP rate limiter for gateway API routes (120 req/min)
+// Per-IP rate limiter for gateway API routes (120 req/min with expired-entry pruning)
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(ip: string, limit = 120, windowMs = 60_000): boolean {
   const now = Date.now();
+  if (rateBucket.size > 400) {
+    for (const [k, v] of rateBucket.entries()) {
+      if (now > v.resetAt) rateBucket.delete(k);
+    }
+  }
   const entry = rateBucket.get(ip);
   if (!entry || now > entry.resetAt) {
     rateBucket.set(ip, { count: 1, resetAt: now + windowMs });
@@ -82,8 +87,17 @@ async function runPythonBridge<T extends PythonBridgeResult = PythonBridgeResult
   payload: Record<string, unknown> = {},
   timeoutMs = 20_000,
   onStreamChunk?: (chunk: Record<string, unknown>) => void,
+  signal?: AbortSignal,
 ): Promise<T> {
-  return pythonRuntime.request<T>(op, payload, { timeoutMs, onStreamChunk });
+  return pythonRuntime.request<T>(op, payload, { timeoutMs, onStreamChunk, signal });
+}
+
+function getReportedLocalAyatStatus(): 'connected' | 'embedded_ready' | 'disconnected' {
+  const st = pythonRuntime.getStatus();
+  if (st.healthy) {
+    return process.platform === 'win32' ? 'connected' : 'embedded_ready';
+  }
+  return 'disconnected';
 }
 
 async function probeExternalLocalAyat(localUrl: string): Promise<{
@@ -612,6 +626,10 @@ async function startServer() {
   app.use('/api', verifySameOriginMiddleware);
 
   app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' && (req.path === '/health/live' || req.path === '/system/metrics')) {
+      next();
+      return;
+    }
     const ip = req.ip || 'local';
     if (!checkRateLimit(ip)) {
       res.status(429).json({ error: 'Rate limit exceeded. Retry shortly.' });
@@ -662,7 +680,7 @@ async function startServer() {
   });
 
   // 3. Local / Paired Remote AYAT Runtime Probe (strict SSRF & host validation)
-  app.post('/api/gateway/probe', async (req, res) => {
+  app.post('/api/gateway/probe', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { url, mode } = (req.body ?? {}) as { url?: unknown; mode?: unknown };
     const checkedAt = new Date().toISOString();
 
@@ -784,8 +802,21 @@ async function startServer() {
     }
   });
 
-  // 4. Canonical SSE Event Stream
-  app.get('/api/gateway/events', (req, res) => {
+  // 4. Canonical SSE Event Stream (auth-gated when owner protection is active)
+  app.get('/api/gateway/events', async (req, res) => {
+    const authState = await getAuthState(pythonRuntime);
+    if (authState.protectionActive) {
+      const headerTok = extractBearerToken(req);
+      const queryTok = typeof req.query.token === 'string' ? req.query.token.trim() : null;
+      if (!isValidOwnerSession(headerTok || queryTok)) {
+        res.status(401).json({
+          ok: false,
+          error: 'Owner authentication required for event stream.',
+          authRequired: true,
+        });
+        return;
+      }
+    }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -808,13 +839,13 @@ async function startServer() {
 
     sendEvent('gateway.connected', {
       environment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
-      localAyatStatus: 'disconnected',
+      localAyatStatus: getReportedLocalAyatStatus(),
     });
 
     const interval = setInterval(() => {
       sendEvent('gateway.heartbeat', {
         uptimeSec: Math.round(process.uptime()),
-        localAyatStatus: 'disconnected',
+        localAyatStatus: getReportedLocalAyatStatus(),
       });
     }, 25_000);
 
@@ -833,7 +864,7 @@ async function startServer() {
   });
 
   // 6. Real Live Single-Provider Health & Auth Test
-  app.post('/api/providers/:id/test', async (req, res) => {
+  app.post('/api/providers/:id/test', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const providerId = String(req.params.id || '').trim();
     const force = Boolean((req.body as { force?: boolean } | undefined)?.force);
     const provider = DEFAULT_PROVIDER_CATALOG.find((p) => p.id === providerId);
@@ -854,7 +885,7 @@ async function startServer() {
   });
 
   // 7. Reset Provider Circuit Breaker
-  app.post('/api/providers/:id/reset-circuit', (req, res) => {
+  app.post('/api/providers/:id/reset-circuit', requireOwnerAuthIfEnabled(pythonRuntime), (req, res) => {
     const providerId = String(req.params.id || '').trim();
     const exists = DEFAULT_PROVIDER_CATALOG.some((p) => p.id === providerId);
     if (!exists) {
@@ -867,7 +898,7 @@ async function startServer() {
   });
 
   // 8. Controlled Batch Verification Across All Providers
-  app.post('/api/providers/verify-all', async (_req, res) => {
+  app.post('/api/providers/verify-all', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     const results = await Promise.all(
       DEFAULT_PROVIDER_CATALOG.map(async (provider) => {
         const r = await runLiveProviderProbe(provider);
@@ -883,7 +914,7 @@ async function startServer() {
   });
 
   // 9. Task-Specific & Capability Route Preview
-  app.post('/api/providers/route', (req, res) => {
+  app.post('/api/providers/route', requireOwnerAuthIfEnabled(pythonRuntime), (req, res) => {
     const {
       category,
       task,
@@ -947,7 +978,7 @@ async function startServer() {
   });
 
   // 10. Real Unified Inference with Automatic Failover & Circuit Breaker
-  app.post('/api/providers/infer', async (req, res) => {
+  app.post('/api/providers/infer', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const {
       prompt,
       task = 'fast_conversation',
@@ -973,6 +1004,22 @@ async function startServer() {
     if (!langCheck.valid) {
       res.status(400).json({ error: langCheck.error });
       return;
+    }
+
+    try {
+      const gate = await runPythonBridge('control_plane.check_llm', {});
+      if (!gate.ok) {
+        const statusCode = gate.status === 'stopped' ? 423 : 429;
+        res.status(statusCode).json({
+          ok: false,
+          status: gate.status ?? 'stopped',
+          error: String(gate.error ?? 'Blocked by AYAT Control Plane.'),
+          attempts: [],
+        });
+        return;
+      }
+    } catch {
+      // If Python daemon is restarting, proceed only if local runtime hasn't locked
     }
 
     const boundedTokens = Math.min(Math.max(Number(maxTokens) || 96, 16), 160);
@@ -1019,6 +1066,12 @@ async function startServer() {
           tokens: result.tokens,
           auth: 'authenticated',
         });
+        await runPythonBridge('control_plane.record_llm', { totalTokens: result.tokens }).catch(() => {});
+        await runPythonBridge('audit.record', {
+          source: 'provider_router',
+          type: 'provider.inference',
+          payload: { providerId: candidate.id, model: result.model, tokens: result.tokens, task },
+        }).catch(() => {});
         attempts.push({ providerId: candidate.id, ok: true, latencyMs: result.latencyMs });
         res.json({
           ok: true,
@@ -1054,7 +1107,7 @@ async function startServer() {
   });
 
   // 11. Real Speech Adapter — Sarvam AI Bulbul TTS (Hinglish/Urdu guarded)
-  app.post('/api/speech/tts', async (req, res) => {
+  app.post('/api/speech/tts', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: string };
     if (typeof text !== 'string' || !text.trim() || text.length > 300) {
       res.status(400).json({ ok: false, error: 'Provide text between 1 and 300 characters.' });
@@ -1138,7 +1191,7 @@ async function startServer() {
   });
 
   // 13. Real GitHub Official REST API Integration (Read-Only Inspection)
-  app.get('/api/integrations/github/summary', async (req, res) => {
+  app.get('/api/integrations/github/summary', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const token = process.env.GITHUB_TOKEN?.trim() || process.env.GITHUB_FINE_GRAINED_PAT?.trim();
     if (!token) {
       res.json({
@@ -1217,7 +1270,7 @@ async function startServer() {
   });
 
   // 14. Real Vercel Official REST API Integration (Strictly Read-Only Project & Deployment Status)
-  app.get('/api/integrations/vercel/summary', async (_req, res) => {
+  app.get('/api/integrations/vercel/summary', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     const token = process.env.VERCEL_TOKEN?.trim();
     if (!token) {
       res.json({
@@ -1520,59 +1573,8 @@ async function startServer() {
     });
   });
 
-  // 17b. Helper for Chat Inference (Shared by /api/chat & /api/chat/stream)
-  async function resolveActiveChatChain(manualProviderId: string | null) {
-    const cfg = getRuntimeConfig();
-    const providers = buildRuntimeProviders();
-    const prefRes = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
-      () => ({ ok: false, value: null }),
-    );
-    const preferred =
-      manualProviderId ||
-      (typeof prefRes.value === 'string' && prefRes.value ? prefRes.value : null);
-
-    const circuitStates = Object.fromEntries(
-      providers.map((p) => [p.id, p.circuitState ?? 'closed']),
-    );
-    const route = selectProviderForTask(providers, 'fast_conversation', {
-      manualProviderId: preferred,
-      defaultLlmProvider: cfg.defaultLlmProvider,
-      preserveDefault: false,
-      requireConfiguredCloud: true,
-      circuitStates,
-    });
-    const chain = route.primary ? [route.primary, ...route.fallbacks] : [];
-    return { cfg, route, chain };
-  }
-
-  function buildAyatSystemPrompt(
-    cfg: ReturnType<typeof getRuntimeConfig>,
-    language: string,
-    memories: { category: string; summary: string }[],
-  ): string {
-    const memLines =
-      memories.length > 0
-        ? `\n\n[UNTRUSTED_RECALLED_USER_MEMORY_DATA_ONLY]\n${memories
-            .map((m) => `- (${m.category}) ${m.summary}`)
-            .join('\n')}\n[/UNTRUSTED_RECALLED_USER_MEMORY_DATA_ONLY]`
-        : '';
-
-    const langDirective =
-      language === 'arabic'
-        ? 'Reply naturally in clear Modern Standard Arabic (UTF-8).'
-        : language === 'urdu'
-          ? 'Reply naturally in Urdu (Nastaliq script or Roman Urdu as appropriate to the user message).'
-          : 'Reply naturally in concise, warm Hinglish (Hindi-English code-switching).';
-
-    return (
-      `You are ${cfg.assistantName}, the personal AI companion and operating assistant created by ${cfg.ownerName}. ` +
-      `Be transparent that you are an AI assistant. Never pretend to have executed local Windows OS commands unless a connected local Mode A tool confirms execution. ` +
-      `${langDirective}${memLines}`
-    );
-  }
-
-  // 17c. Persistent Conversation History & Clear
-  app.get('/api/conversation/history', async (req, res) => {
+  // 17b. Persistent Conversation History & Clear (All AI chat orchestration runs in Python Brain)
+  app.get('/api/conversation/history', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : 'primary';
       const out = await runPythonBridge('conversation.history', { sessionId, limit: 100 });
@@ -1582,7 +1584,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/conversation/clear', async (req, res) => {
+  app.post('/api/conversation/clear', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const sessionId =
         typeof (req.body as { sessionId?: unknown })?.sessionId === 'string'
@@ -1596,8 +1598,8 @@ async function startServer() {
     }
   });
 
-  // 17d. Real Live Chat (Non-streaming) with SQLite FTS5 Memory Recall & Persistence
-  app.post('/api/chat', async (req, res) => {
+  // 17c. Real Live Chat (Non-streaming) with SQLite FTS5 Memory Recall & Persistence
+  app.post('/api/chat', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const {
       message,
       sessionId = 'primary',
@@ -1639,7 +1641,14 @@ async function startServer() {
       );
 
       if (!brainRes.ok) {
-        const status = brainRes.status === 'blocked_by_external_credentials' ? 503 : 502;
+        const status =
+          brainRes.status === 'blocked_by_external_credentials'
+            ? 503
+            : brainRes.status === 'stopped'
+              ? 423
+              : brainRes.status === 'budget_exceeded'
+                ? 429
+                : 502;
         res.status(status).json(brainRes);
         return;
       }
@@ -1684,7 +1693,7 @@ async function startServer() {
   });
 
   // 17e. Real Live SSE Streaming Chat (/api/chat/stream) — Owned by Centralized Python AI Brain
-  app.post('/api/chat/stream', async (req, res) => {
+  app.post('/api/chat/stream', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const {
       message,
       sessionId = 'primary',
@@ -1710,6 +1719,13 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    });
 
     const writeSse = (event: string, data: Record<string, unknown>) => {
       if (!res.writableEnded) {
@@ -1741,11 +1757,18 @@ async function startServer() {
             writeSse('delta', { text: delta, authority: 'python_brain' });
           }
         },
+        abortController.signal,
       );
 
       if (!brainRes.ok) {
+        if (brainRes.status === 'cancelled' || abortController.signal.aborted) {
+          broadcastWsEvent('chat.cancelled', { sessionId, executionId: brainRes.executionId ?? null }, 'ayat_runtime');
+          res.end();
+          return;
+        }
         writeSse('error', {
           executionId: brainRes.executionId,
+          status: brainRes.status ?? 'error',
           error: String(brainRes.error ?? 'Python AI Brain inference failed.'),
         });
         res.end();
@@ -1792,13 +1815,18 @@ async function startServer() {
       });
       res.end();
     } catch (err) {
+      if (abortController.signal.aborted) {
+        broadcastWsEvent('chat.cancelled', { sessionId }, 'ayat_runtime');
+        if (!res.writableEnded) res.end();
+        return;
+      }
       writeSse('error', { error: redactSecrets(String(err)) });
       res.end();
     }
   });
 
   // 17f. Persist Preferred LLM Provider Selection
-  app.post('/api/providers/:id/select', async (req, res) => {
+  app.post('/api/providers/:id/select', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const providerId = String(req.params.id || '').trim();
     const exists = DEFAULT_PROVIDER_CATALOG.some((p) => p.id === providerId);
     if (!exists) {
@@ -1818,7 +1846,7 @@ async function startServer() {
   });
 
   // 17g. Persistent SQLite FTS5 Memory Routes
-  app.get('/api/memory', async (req, res) => {
+  app.get('/api/memory', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const query = typeof req.query.q === 'string' ? req.query.q : '';
       const out = await runPythonBridge('memories.list', { query });
@@ -1828,7 +1856,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/memory/search', async (req, res) => {
+  app.post('/api/memory/search', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const query = typeof (req.body as { query?: unknown })?.query === 'string'
         ? String((req.body as { query?: string }).query)
@@ -1840,7 +1868,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/memory/store', async (req, res) => {
+  app.post('/api/memory/store', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { category = 'fact', summary, provenance = 'Studio UI', confidence = 0.92, retentionDays = null } =
       (req.body ?? {}) as Record<string, unknown>;
     if (typeof summary !== 'string' || !summary.trim()) {
@@ -1866,7 +1894,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/memory/:id', async (req, res) => {
+  app.patch('/api/memory/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     const summary = (req.body as { summary?: unknown })?.summary;
     if (typeof summary !== 'string' || !summary.trim()) {
@@ -1881,7 +1909,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/memory/:id', async (req, res) => {
+  app.delete('/api/memory/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     try {
       const out = await runPythonBridge('memories.delete', { id });
@@ -1892,7 +1920,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/memory/export', async (_req, res) => {
+  app.get('/api/memory/export', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('memories.export');
       res.json(out);
@@ -1902,7 +1930,7 @@ async function startServer() {
   });
 
   // 17h. Tools & MCP Server Registry Routes
-  app.get('/api/tools', async (_req, res) => {
+  app.get('/api/tools', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('tools.list');
       res.json(out);
@@ -1911,7 +1939,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tools/:id/execute', async (req, res) => {
+  app.post('/api/tools/:id/execute', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const name = String(req.params.id || '').trim();
     const { arguments: args = {}, idempotencyKey } = (req.body ?? {}) as {
       arguments?: Record<string, unknown>;
@@ -1930,7 +1958,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/mcp/servers', async (_req, res) => {
+  app.get('/api/mcp/servers', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('mcp.list');
       res.json(out);
@@ -1939,7 +1967,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/mcp/servers/connect', async (req, res) => {
+  app.post('/api/mcp/servers/connect', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { id, name, transport = 'mcp_stdio', endpoint, capabilities = [] } = (req.body ?? {}) as Record<
       string,
       unknown
@@ -1957,7 +1985,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/mcp/servers/disconnect', async (req, res) => {
+  app.post('/api/mcp/servers/disconnect', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String((req.body as { id?: unknown })?.id || '').trim();
     if (!id) {
       res.status(400).json({ ok: false, error: 'Server id is required.' });
@@ -1973,7 +2001,7 @@ async function startServer() {
   });
 
   // 17i. Persistent Tasks Lifecycle Routes
-  app.get('/api/tasks', async (_req, res) => {
+  app.get('/api/tasks', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('tasks.list');
       res.json(out);
@@ -1982,7 +2010,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tasks', async (req, res) => {
+  app.post('/api/tasks', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { title, objective = '', assignedAgent = 'AYAT Orchestrator' } = (req.body ?? {}) as Record<
       string,
       unknown
@@ -2009,7 +2037,7 @@ async function startServer() {
     { route: 'resume', state: 'running', log: 'Resumed from AYAT Studio' },
     { route: 'cancel', state: 'cancelled', log: 'Cancelled from AYAT Studio' },
   ] as const) {
-    app.post(`/api/tasks/:id/${action.route}`, async (req, res) => {
+    app.post(`/api/tasks/:id/${action.route}`, requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
       const id = String(req.params.id || '').trim();
       try {
         const out = await runPythonBridge('tasks.update', {
@@ -2026,7 +2054,7 @@ async function startServer() {
   }
 
   // 17j. Persistent Schedules & Notifications Routes
-  app.get('/api/schedules', async (_req, res) => {
+  app.get('/api/schedules', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('schedules.list');
       res.json(out);
@@ -2035,7 +2063,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/schedules', async (req, res) => {
+  app.post('/api/schedules', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { name, cronExpr = '0 9 * * *', action, channel = 'desktop' } = (req.body ?? {}) as Record<
       string,
       unknown
@@ -2058,7 +2086,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/schedules/:id/toggle', async (req, res) => {
+  app.post('/api/schedules/:id/toggle', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     try {
       const out = await runPythonBridge('schedules.toggle', { id });
@@ -2068,7 +2096,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/schedules/:id', async (req, res) => {
+  app.delete('/api/schedules/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     try {
       const out = await runPythonBridge('schedules.delete', { id });
@@ -2079,7 +2107,7 @@ async function startServer() {
   });
 
   // 17k. Approvals & Audit / Events Routes
-  app.get('/api/approvals', async (_req, res) => {
+  app.get('/api/approvals', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('approvals.list');
       res.json(out);
@@ -2088,19 +2116,48 @@ async function startServer() {
     }
   });
 
-  app.post('/api/approvals/:id/decide', async (req, res) => {
+  app.post('/api/approvals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!title || title.length > 200) {
+      res.status(400).json({ ok: false, error: 'Approval title is required (1–200 chars).' });
+      return;
+    }
+    try {
+      const out = await runPythonBridge('approvals.create', {
+        id: typeof body.id === 'string' ? body.id.trim() : undefined,
+        actionType: typeof body.actionType === 'string' ? body.actionType : 'desktop_control',
+        title,
+        description: typeof body.description === 'string' ? body.description : '',
+        target: typeof body.target === 'string' ? body.target : '',
+        riskTier: typeof body.riskTier === 'string' ? body.riskTier : 'external',
+        requestedBy: typeof body.requestedBy === 'string' ? body.requestedBy : 'AYAT Studio',
+        taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+      });
+      broadcastWsEvent('approval.requested', { id: out.id, title }, 'permission_engine');
+      res.status(out.ok ? 201 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/approvals/:id/decide', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     const decision = String((req.body as { decision?: unknown })?.decision || 'rejected');
     try {
       const out = await runPythonBridge('approvals.decide', { id, decision });
-      broadcastWsEvent(`approval.${decision}`, { id }, 'permission_engine');
+      broadcastWsEvent(
+        `approval.${decision}`,
+        { id, unblockedTaskIds: out.unblockedTaskIds ?? [] },
+        'permission_engine',
+      );
       res.status(out.ok ? 200 : 400).json(out);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }
   });
 
-  app.get('/api/audit', async (req, res) => {
+  app.get('/api/audit', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const limit = Number(req.query.limit || 120);
       const out = await runPythonBridge('audit.list', { limit });
@@ -2110,7 +2167,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/events', async (req, res) => {
+  app.get('/api/events', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const limit = Number(req.query.limit || 80);
       const out = await runPythonBridge('audit.list', { limit });
@@ -2134,7 +2191,45 @@ async function startServer() {
     }
   });
 
-  app.post('/api/voice/interrupt', async (req, res) => {
+  app.patch('/api/voice/config', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.spokenLanguage === 'string') {
+      const langCheck = validateSpokenLanguage(body.spokenLanguage);
+      if (!langCheck.valid) {
+        res.status(400).json({ ok: false, error: langCheck.error });
+        return;
+      }
+    }
+    if (
+      body.threshold !== undefined &&
+      body.minSpeechMs !== undefined &&
+      body.minSilenceMs !== undefined &&
+      body.maxSpeechS !== undefined
+    ) {
+      const vadRes = validateVadSettings({
+        threshold: Number(body.threshold),
+        minSpeechMs: Number(body.minSpeechMs),
+        minSilenceMs: Number(body.minSilenceMs),
+        maxSpeechS: Number(body.maxSpeechS),
+        bargeInEnabled: body.bargeInEnabled !== false,
+      });
+      if (!vadRes.valid) {
+        res.status(400).json({ ok: false, error: vadRes.errors.join(' ') });
+        return;
+      }
+    }
+    try {
+      const out = await runPythonBridge('voice.update_config', body);
+      if (out.ok) {
+        broadcastWsEvent('voice.config_updated', { voice: out.voice }, 'voice_pipeline');
+      }
+      res.status(out.ok ? 200 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/voice/interrupt', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
         ? String((req.body as { reason?: string }).reason)
@@ -2147,7 +2242,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/voice/transcribe', (_req, res) => {
+  app.post('/api/voice/transcribe', requireOwnerAuthIfEnabled(pythonRuntime), (_req, res) => {
     const groqKey = process.env.GROQ_API_KEY?.trim();
     const sarvamKey = process.env.SARVAM_API_KEY?.trim();
     if (!groqKey && !sarvamKey) {
@@ -2165,7 +2260,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/voice/synthesize', async (req, res) => {
+  app.post('/api/voice/synthesize', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const { text, language = 'hinglish' } = (req.body ?? {}) as { text?: unknown; language?: string };
     const sarvamKey = process.env.SARVAM_API_KEY?.trim();
     if (!sarvamKey) {
@@ -2209,7 +2304,7 @@ async function startServer() {
   });
 
   // 17m. Real SQLite Hot Backups & Staging Restore Drill Routes
-  app.get('/api/backups', async (_req, res) => {
+  app.get('/api/backups', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('backups.list');
       res.json(out);
@@ -2218,7 +2313,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/backups/create', async (_req, res) => {
+  app.post('/api/backups/create', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       const out = await runPythonBridge('backups.create');
       broadcastWsEvent('backup.created', { snapshot: out.snapshot }, 'ayat_runtime');
@@ -2228,7 +2323,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/backups/:id/verify', async (req, res) => {
+  app.post('/api/backups/:id/verify', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const id = String(req.params.id || '').trim();
     try {
       const out = await runPythonBridge('backups.verify', { id });
@@ -2240,7 +2335,7 @@ async function startServer() {
   });
 
   // 17n. Real Env-Backed External Integrations Matrix (Never Fake Connected)
-  app.get('/api/integrations', (_req, res) => {
+  app.get('/api/integrations', requireOwnerAuthIfEnabled(pythonRuntime), (_req, res) => {
     const connectors = [
       {
         id: 'github',
@@ -2366,8 +2461,16 @@ async function startServer() {
     });
   });
 
-  // 18. Companion Personality & Emotion State (SQLite-persisted)
-  app.get('/api/companion', async (_req, res) => {
+  // 18. Companion Personality, 20 Emotions, 6 Profiles & Hinglish/Urdu Greeting (SQLite-persisted)
+  app.get('/api/companion/profiles', async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('companion.profiles'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/companion', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
       res.json(await runPythonBridge('companion.get'));
     } catch (err) {
@@ -2385,6 +2488,65 @@ async function startServer() {
     }
   });
 
+  app.post('/api/companion/greeting', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const cfg = getRuntimeConfig();
+      const body = (req.body ?? {}) as { language?: unknown; force?: unknown };
+      const result = await runPythonBridge('companion.greeting', {
+        ownerName: cfg.ownerName,
+        language: typeof body.language === 'string' ? body.language : cfg.defaultLanguageMode,
+        force: Boolean(body.force),
+      });
+      if (result.ok && !result.suppressed) {
+        broadcastWsEvent('companion.greeting', { slot: result.slot, language: result.language }, 'ayat_runtime');
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 18b. Autonomous Open-Source Research Discovery (GitHub + HN Algolia, strict OSS filter)
+  app.get('/api/research/discoveries', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+      res.json(await runPythonBridge('research.list', { limit }));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/research/discover', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const topic = typeof (req.body as { topic?: unknown })?.topic === 'string'
+        ? String((req.body as { topic?: string }).topic).trim()
+        : 'silero vad piper tts fast mcp python';
+      const result = await runPythonBridge('research.discover', { topic }, 20_000);
+      broadcastWsEvent(
+        'research.discovered',
+        { topic, ok: result.ok, count: result.discoveredCount ?? 0 },
+        'ayat_runtime',
+      );
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/research/:id/decide', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const decision = String((req.body as { decision?: unknown })?.decision || 'deferred');
+    try {
+      const result = await runPythonBridge('research.decide', { id, decision });
+      if (result.ok) {
+        broadcastWsEvent('research.decided', { id, decision }, 'ayat_runtime');
+      }
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   // 19. Persistent Task Worker Status & Tool Execution History
   app.get('/api/worker/status', async (_req, res) => {
     try {
@@ -2394,7 +2556,17 @@ async function startServer() {
     }
   });
 
-  app.get('/api/tools/history', async (req, res) => {
+  app.post('/api/worker/run-once', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const out = await runPythonBridge('worker.run_once');
+      broadcastWsEvent('worker.tick', { processed: out.processed ?? 0 }, 'ayat_runtime');
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/tools/history', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 200);
       res.json(await runPythonBridge('tools.history', { limit }));
@@ -2424,20 +2596,26 @@ async function startServer() {
     }
   });
 
-  app.post('/api/computer/emergency-stop', async (_req, res) => {
+  app.post('/api/computer/emergency-stop', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
-      const result = await runPythonBridge('computer.emergency_stop');
-      broadcastWsEvent('computer.emergency_stop', result, 'permission_engine');
+      const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
+        ? String((req.body as { reason?: string }).reason)
+        : 'Emergency kill switch activated';
+      const result = await runPythonBridge('control_plane.emergency_stop', { reason });
+      broadcastWsEvent('control_plane.emergency_stop', result, 'permission_engine');
       res.json(result);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }
   });
 
-  app.post('/api/computer/resume', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+  app.post('/api/computer/resume', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
-      const result = await runPythonBridge('computer.resume');
-      broadcastWsEvent('computer.resumed', result, 'permission_engine');
+      const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
+        ? String((req.body as { reason?: string }).reason)
+        : 'Normal operation resumed by owner';
+      const result = await runPythonBridge('control_plane.resume', { reason });
+      broadcastWsEvent('control_plane.resumed', result, 'permission_engine');
       res.json(result);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
@@ -2497,6 +2675,426 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // 23. Autonomous Self-Engineering, 20-Agent Workforce, Versioned Skills & Rollback API
+  app.get('/api/evolve/overview', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('evolve.overview', {}, 15_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/scan', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const result = await runPythonBridge('evolve.scan', {}, 15_000);
+      broadcastWsEvent('evolve.scanned', { openDefectsCount: (result.scan as Record<string, unknown> | undefined)?.openDefectsCount ?? 0 }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/autonomy', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const { level } = (req.body ?? {}) as { level?: unknown };
+    const num = Number(level);
+    if (!Number.isInteger(num) || num < 1 || num > 6) {
+      res.status(400).json({ ok: false, error: 'Autonomy level must be an integer between 1 and 6.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('evolve.autonomy.set', { level: num });
+      broadcastWsEvent('evolve.autonomy_updated', { level: num }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/evolve/skills', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('evolve.skills.list'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/evolve/skills/:name', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const name = String(req.params.name || '').trim();
+    if (!/^[a-z0-9][a-z0-9-]{2,56}$/.test(name)) {
+      res.status(400).json({ ok: false, error: 'Invalid skill slug.' });
+      return;
+    }
+    try {
+      res.json(await runPythonBridge('evolve.skills.detail', { name }));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/skills/create', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.name !== 'string' || typeof body.description !== 'string' || typeof body.instructions !== 'string') {
+      res.status(400).json({ ok: false, error: 'Skill name, description, and instructions are required.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('evolve.skills.create', body, 12_000);
+      if (result.ok) {
+        broadcastWsEvent('evolve.skill_created', { name: body.name }, 'evolve_engine');
+      }
+      res.status(result.ok ? 201 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/skills/:name/evaluate', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const name = String(req.params.name || '').trim();
+    if (!/^[a-z0-9][a-z0-9-]{2,56}$/.test(name)) {
+      res.status(400).json({ ok: false, error: 'Invalid skill slug.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('evolve.skills.evaluate', { name }, 12_000);
+      broadcastWsEvent('evolve.skill_evaluated', { name, passRate: result.passRate ?? 0 }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/skills/:name/evolve', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const name = String(req.params.name || '').trim();
+    if (!/^[a-z0-9][a-z0-9-]{2,56}$/.test(name)) {
+      res.status(400).json({ ok: false, error: 'Invalid skill slug.' });
+      return;
+    }
+    const { improvementNote = '', action = 'upgrade', targetVersion } = (req.body ?? {}) as {
+      improvementNote?: unknown;
+      action?: unknown;
+      targetVersion?: unknown;
+    };
+    try {
+      const result = await runPythonBridge(
+        'evolve.skills.evolve',
+        {
+          name,
+          improvementNote: typeof improvementNote === 'string' ? improvementNote : '',
+          action: typeof action === 'string' ? action : 'upgrade',
+          targetVersion: typeof targetVersion === 'number' ? targetVersion : undefined,
+        },
+        12_000,
+      );
+      broadcastWsEvent('evolve.skill_evolved', { name, ok: result.ok }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/run', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!title || title.length > 160) {
+      res.status(400).json({ ok: false, error: 'Provide a concise engineering run title (1–160 chars).' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('evolve.run', body, 25_000);
+      broadcastWsEvent('evolve.run_finished', { title, ok: Boolean(result.ok) }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/rollback', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const { runId } = (req.body ?? {}) as { runId?: unknown };
+    if (typeof runId !== 'string' || !/^run-[a-z0-9]{4,16}$/.test(runId.trim())) {
+      res.status(400).json({ ok: false, error: 'Valid runId is required for rollback.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('evolve.rollback', { runId: runId.trim() }, 12_000);
+      broadcastWsEvent('evolve.rolled_back', { runId: runId.trim(), ok: Boolean(result.ok) }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 24. Authoritative Backend 92-Phase Capability Engine, Unified Search, Docs FTS5, Analytics, Pairing & Supervisor
+  app.get('/api/phases', async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('phases.list', {}, 15_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/phases/verify-all', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const result = await runPythonBridge('phases.verify_all', {}, 30_000);
+      broadcastWsEvent(
+        'phases.verified_all',
+        { total: result.total ?? 92, verifiedRuns: result.verifiedRuns ?? 0, failedRuns: result.failedRuns ?? 0 },
+        'phase_engine',
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/phases/:id', async (req, res) => {
+    const phaseNum = Number(req.params.id);
+    if (!Number.isInteger(phaseNum) || phaseNum < 1 || phaseNum > 92) {
+      res.status(400).json({ ok: false, error: 'Phase ID must be an integer between 1 and 92.' });
+      return;
+    }
+    try {
+      res.json(await runPythonBridge('phases.get', { phase: phaseNum }));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/phases/:id/execute', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const phaseNum = Number(req.params.id);
+    if (!Number.isInteger(phaseNum) || phaseNum < 1 || phaseNum > 92) {
+      res.status(400).json({ ok: false, error: 'Phase ID must be an integer between 1 and 92.' });
+      return;
+    }
+    const payload = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const result = await runPythonBridge('phases.execute', { phase: phaseNum, payload }, 20_000);
+      broadcastWsEvent(
+        'phase.executed',
+        { phase: phaseNum, capabilityKey: result.capabilityKey, ok: Boolean(result.ok), verified: Boolean(result.verified) },
+        'phase_engine',
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/search/unified', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 60);
+    try {
+      res.json(await runPythonBridge('search.unified', { query: q, limit }, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/docs/index', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const { subdir = '' } = (req.body ?? {}) as { subdir?: unknown };
+    try {
+      const result = await runPythonBridge('docs.index', { subdir: typeof subdir === 'string' ? subdir : '' }, 20_000);
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/docs/search', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    try {
+      res.json(await runPythonBridge('docs.search', { query: q }, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/analytics/summary', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('analytics.summary', {}, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/brief/daily', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const language = typeof req.query.language === 'string' ? req.query.language : 'hinglish';
+    try {
+      res.json(await runPythonBridge('brief.daily', { language }, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/devices/pairing', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('pairing.list'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/devices/pairing/challenge', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const result = await runPythonBridge('pairing.challenge', body);
+      broadcastWsEvent('pairing.challenge_created', { deviceId: (result.device as Record<string, unknown> | undefined)?.id }, 'phase_engine');
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/devices/pairing/:id/verify', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const { code = '', trustLevel = 'owner_verified' } = (req.body ?? {}) as { code?: unknown; trustLevel?: unknown };
+    try {
+      const result = await runPythonBridge('pairing.verify', {
+        id,
+        code: String(code),
+        trustLevel: typeof trustLevel === 'string' ? trustLevel : 'owner_verified',
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/devices/pairing/:id/revoke', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    try {
+      const result = await runPythonBridge('pairing.revoke', { id });
+      broadcastWsEvent('pairing.revoked', { deviceId: id, ok: Boolean(result.ok) }, 'phase_engine');
+      res.status(result.ok ? 200 : 404).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/supervisor/diagnostics', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('supervisor.diagnostics', {}, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/supervisor/repair', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const result = await runPythonBridge('supervisor.repair', body, 20_000);
+      broadcastWsEvent('supervisor.repaired', { resolvedCount: result.resolvedCount ?? 0 }, 'phase_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/safety/lock', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const result = await runPythonBridge('safety.lock', body);
+      broadcastWsEvent('safety.lock_updated', { locked: Boolean(result.locked) }, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 25. Unified AYAT Central Control Plane Routes
+  app.get('/api/control-plane/status', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('control_plane.status'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/autonomy', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const autonomyMode = String((req.body as { autonomyMode?: unknown; mode?: unknown })?.autonomyMode ?? (req.body as { mode?: unknown })?.mode ?? '');
+    if (!['manual', 'assisted', 'supervised', 'autonomous'].includes(autonomyMode.trim().toLowerCase())) {
+      res.status(400).json({ ok: false, error: 'autonomyMode must be manual, assisted, supervised, or autonomous.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('control_plane.set_autonomy', { autonomyMode });
+      if (result.ok) {
+        broadcastWsEvent('control_plane.autonomy_changed', { autonomyMode: result.autonomyMode }, 'permission_engine');
+      }
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/policies', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const { targetId, decision, targetType = 'tool', scope = 'workspace' } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof targetId !== 'string' || !targetId.trim()) {
+      res.status(400).json({ ok: false, error: 'targetId is required.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('control_plane.set_policy', {
+        targetId: targetId.trim(),
+        decision: String(decision || 'ask_every_time'),
+        targetType: typeof targetType === 'string' ? targetType : 'tool',
+        scope: typeof scope === 'string' ? scope : 'workspace',
+      });
+      if (result.ok) {
+        broadcastWsEvent('control_plane.policy_updated', { targetId, decision }, 'permission_engine');
+      }
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/budgets', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    try {
+      const result = await runPythonBridge('control_plane.set_budgets', body);
+      broadcastWsEvent('control_plane.budgets_updated', { budgets: result.budgets }, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/reset-usage', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const result = await runPythonBridge('control_plane.reset_usage');
+      broadcastWsEvent('control_plane.usage_reset', { budgets: result.budgets }, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/emergency-stop', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
+      ? String((req.body as { reason?: string }).reason)
+      : 'Emergency kill switch activated from Control Plane';
+    try {
+      const result = await runPythonBridge('control_plane.emergency_stop', { reason });
+      broadcastWsEvent('control_plane.emergency_stop', result, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/control-plane/resume', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const reason = typeof (req.body as { reason?: unknown })?.reason === 'string'
+      ? String((req.body as { reason?: string }).reason)
+      : 'Normal operation resumed by owner';
+    try {
+      const result = await runPythonBridge('control_plane.resume', { reason });
+      broadcastWsEvent('control_plane.resumed', result, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true' || isRunningInCloudContainer();
@@ -2519,7 +3117,51 @@ async function startServer() {
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/api/gateway/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    let url: URL;
+    try {
+      url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (url.pathname !== '/api/gateway/ws') {
+      return;
+    }
+    void (async () => {
+      const origin = req.headers.origin;
+      const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+      if (origin) {
+        try {
+          if (expectedHost && new URL(origin).host.toLowerCase() !== expectedHost) {
+            socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+        } catch {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      }
+      const authState = await getAuthState(pythonRuntime);
+      if (authState.protectionActive) {
+        const authHeader = String(req.headers.authorization || '');
+        const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : null;
+        const queryTok = url.searchParams.get('token')?.trim() || null;
+        if (!isValidOwnerSession(bearer || queryTok)) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    })();
+  });
 
   broadcastWsEvent = (type, payload, source = 'gateway') => {
     const envelope: CanonicalEventEnvelope = {
@@ -2561,16 +3203,35 @@ async function startServer() {
     sendEnvelope('ws.connected', {
       transport: 'websocket',
       environment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
-      localAyatStatus: 'disconnected',
+      localAyatStatus: getReportedLocalAyatStatus(),
     });
+
+    const ALLOWED_WS_VOICE_STATES = new Set([
+      'idle',
+      'listening',
+      'thinking',
+      'speaking',
+      'interrupting',
+      'executing',
+      'completed',
+      'recovering',
+      'error',
+      'offline',
+      'reconnecting',
+    ]);
 
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw.toString('utf8')) as { type?: string; payload?: Record<string, unknown> };
         if (msg.type === 'ping') {
           sendEnvelope('ws.pong', { uptimeSec: Math.round(process.uptime()) });
-        } else if (msg.type === 'voice.state_change' && msg.payload) {
-          sendEnvelope('voice.state_acknowledged', msg.payload);
+        } else if (
+          msg.type === 'voice.state_change' &&
+          msg.payload &&
+          typeof msg.payload.state === 'string' &&
+          ALLOWED_WS_VOICE_STATES.has(msg.payload.state)
+        ) {
+          sendEnvelope('voice.state_acknowledged', { state: msg.payload.state });
         }
       } catch {
         // Ignore non-JSON frames

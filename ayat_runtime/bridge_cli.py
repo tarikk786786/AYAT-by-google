@@ -353,14 +353,18 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             conn.close()
 
     if op == "approvals.create":
-        apr_id = f"apr-{uuid.uuid4().hex[:8]}"
+        apr_id = str(payload.get("id") or "").strip()
+        if not apr_id.startswith("apr-") or len(apr_id) > 40:
+            apr_id = f"apr-{uuid.uuid4().hex[:8]}"
         now = datetime.now(timezone.utc).isoformat()
+        task_id = str(payload.get("taskId") or "").strip() or None
         conn = rt.db.connect()
         try:
             conn.execute(
                 """
-                INSERT INTO approvals (id, action_type, title, description, target, risk_tier, requested_by, status, requested_at, decided_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+                INSERT INTO approvals (id, action_type, title, description, target, risk_tier, requested_by, status, requested_at, decided_at, task_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?)
+                ON CONFLICT(id) DO NOTHING
                 """,
                 (
                     apr_id,
@@ -371,11 +375,28 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     str(payload.get("riskTier", "external")),
                     str(payload.get("requestedBy", "AYAT Runtime")),
                     now,
+                    task_id,
                 ),
             )
             conn.commit()
-            _write_audit(rt, "permission_engine", "approval.requested", {"approvalId": apr_id, "actionType": payload.get("actionType")})
-            return {"ok": True, "id": apr_id}
+            _write_audit(rt, "permission_engine", "approval.requested", {"approvalId": apr_id, "actionType": payload.get("actionType"), "taskId": task_id}, task_id=task_id)
+            return {
+                "ok": True,
+                "id": apr_id,
+                "approval": {
+                    "id": apr_id,
+                    "actionType": str(payload.get("actionType", "desktop_control")),
+                    "title": str(payload.get("title", "Approval Required")),
+                    "description": str(payload.get("description", "")),
+                    "target": str(payload.get("target", "")),
+                    "riskTier": str(payload.get("riskTier", "external")),
+                    "requestedBy": str(payload.get("requestedBy", "AYAT Runtime")),
+                    "status": "pending",
+                    "requestedAt": now,
+                    "decidedAt": None,
+                    "taskId": task_id,
+                },
+            }
         finally:
             conn.close()
 
@@ -386,106 +407,187 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             return {"ok": False, "error": "Decision must be approved or rejected"}
         now = datetime.now(timezone.utc).isoformat()
         conn = rt.db.connect()
+        unblocked_tasks: List[str] = []
+        approval_token: str | None = None
         try:
+            apr_row = conn.execute("SELECT * FROM approvals WHERE id = ?", (apr_id,)).fetchone()
             cur = conn.execute(
                 "UPDATE approvals SET status = ?, decided_at = ? WHERE id = ?",
                 (decision, now, apr_id),
             )
+            if cur.rowcount == 0 or not apr_row:
+                conn.commit()
+                return {"ok": False, "id": apr_id, "error": f'Approval "{apr_id}" not found.'}
+
+            if decision == "approved":
+                tok = rt.permissions.issue_approval_token(apr_id, ttl_seconds=300)
+                approval_token = tok.token
+                linked_task_id = apr_row["task_id"] if "task_id" in apr_row.keys() else None
+                target_str = str(apr_row["target"] or "").lower()
+                if linked_task_id:
+                    waiting_rows = conn.execute(
+                        "SELECT id, logs_json FROM tasks WHERE id = ? AND state = 'waiting_permission'",
+                        (linked_task_id,),
+                    ).fetchall()
+                else:
+                    waiting_rows = conn.execute(
+                        "SELECT id, title, objective, logs_json FROM tasks WHERE state = 'waiting_permission'"
+                    ).fetchall()
+                    if target_str:
+                        matched = [
+                            r for r in waiting_rows
+                            if target_str in f"{r['title']} {r['objective']}".lower()
+                        ]
+                        waiting_rows = matched or waiting_rows[:1]
+
+                for tr in waiting_rows:
+                    logs = json.loads(tr["logs_json"] or "[]")
+                    logs.append(f"{now}: Approval '{apr_id}' granted; task re-queued.")
+                    conn.execute(
+                        """
+                        UPDATE tasks
+                        SET state = 'queued', checkpoint = ?, logs_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (f"Checkpoint · Approved ({apr_id}), queued for worker", json.dumps(logs), now, tr["id"]),
+                    )
+                    unblocked_tasks.append(str(tr["id"]))
+
             conn.commit()
-            _write_audit(rt, "permission_engine", f"approval.{decision}", {"approvalId": apr_id, "updatedRows": cur.rowcount})
-            return {"ok": True, "id": apr_id, "status": decision, "decidedAt": now}
-        finally:
-            conn.close()
-
-    # --- MCP SERVERS ---
-    if op == "mcp.list":
-        conn = rt.db.connect()
-        try:
-            rows = conn.execute("SELECT * FROM mcp_servers ORDER BY name ASC").fetchall()
-            servers: List[Dict[str, Any]] = [
-                {
-                    "id": r["id"],
-                    "name": r["name"],
-                    "transport": r["transport"],
-                    "endpoint": r["endpoint"],
-                    "status": r["status"],
-                    "capabilities": json.loads(r["capabilities_json"] or "[]"),
-                    "lastCheckedAt": r["last_checked_at"],
-                    "lastMessage": r["last_message"],
-                }
-                for r in rows
-            ]
-            return {"ok": True, "servers": servers}
-        finally:
-            conn.close()
-
-    if op == "mcp.connect":
-        srv_id = str(payload.get("id") or f"mcp-{uuid.uuid4().hex[:8]}")
-        name = str(payload.get("name", "Custom MCP Server")).strip()
-        transport = str(payload.get("transport", "mcp_stdio")).strip()
-        endpoint = str(payload.get("endpoint", "")).strip()
-        capabilities = list(payload.get("capabilities") or [])
-        now = datetime.now(timezone.utc).isoformat()
-        # Honest boundary: stdio MCP servers targeting Windows host stay registered_local_only in cloud container
-        status = "registered_local_only" if transport == "mcp_stdio" else "registered"
-        msg = (
-            "Registered in SQLite. Stdio MCP server launches on the Windows AYAT host (Mode A)."
-            if transport == "mcp_stdio"
-            else "Registered HTTP MCP server metadata in SQLite."
-        )
-        conn = rt.db.connect()
-        try:
-            conn.execute(
-                """
-                INSERT INTO mcp_servers (id, name, transport, endpoint, status, capabilities_json, last_checked_at, last_message)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name=excluded.name,
-                    transport=excluded.transport,
-                    endpoint=excluded.endpoint,
-                    status=excluded.status,
-                    capabilities_json=excluded.capabilities_json,
-                    last_checked_at=excluded.last_checked_at,
-                    last_message=excluded.last_message
-                """,
-                (srv_id, name, transport, endpoint, status, json.dumps(capabilities), now, msg),
+            _write_audit(
+                rt,
+                "permission_engine",
+                f"approval.{decision}",
+                {"approvalId": apr_id, "updatedRows": cur.rowcount, "unblockedTasks": unblocked_tasks},
             )
-            conn.commit()
-            _write_audit(rt, "ayat_runtime", "mcp.registered", {"serverId": srv_id, "name": name, "transport": transport})
             return {
                 "ok": True,
-                "server": {
-                    "id": srv_id,
-                    "name": name,
-                    "transport": transport,
-                    "endpoint": endpoint,
-                    "status": status,
-                    "capabilities": capabilities,
-                    "lastCheckedAt": now,
-                    "lastMessage": msg,
-                },
+                "id": apr_id,
+                "status": decision,
+                "decidedAt": now,
+                "approvalToken": approval_token,
+                "unblockedTaskIds": unblocked_tasks,
             }
         finally:
             conn.close()
 
+    # --- COMPANION 20-EMOTION, 6 PROFILES & GREETING ---
+    if op == "companion.get":
+        return {"ok": True, "companion": rt.companion.get_state()}
+
+    if op == "companion.update":
+        updated = rt.companion.update_state(dict(payload))
+        _write_audit(rt, "ayat_brain", "companion.updated", {"mood": updated["mood"], "profileId": updated["profileId"]})
+        return {"ok": True, "companion": updated}
+
+    if op == "companion.profiles":
+        return {"ok": True, **rt.companion.list_profiles_and_emotions()}
+
+    if op == "companion.greeting":
+        res = rt.companion.generate_greeting(
+            owner_name=str(payload.get("ownerName") or rt.config.owner_name),
+            language=str(payload.get("language") or rt.config.default_language_mode),
+            force=bool(payload.get("force", False)),
+        )
+        if res.get("ok") and not res.get("suppressed"):
+            _write_audit(rt, "ayat_brain", "companion.greeting_sent", {"slot": res.get("slot"), "language": res.get("language")})
+        return res
+
+    # --- AUTONOMOUS OSS RESEARCH DISCOVERY ---
+    if op == "research.list":
+        limit = int(payload.get("limit", 30))
+        return {"ok": True, "discoveries": rt.research.list_discoveries(limit=limit)}
+
+    if op == "research.discover":
+        topic = str(payload.get("topic") or "silero vad piper tts fast mcp python")
+        res = rt.research.discover(topic=topic)
+        _write_audit(
+            rt,
+            "research_discovery",
+            "research.discovered",
+            {"topic": topic, "ok": res.get("ok"), "count": res.get("discoveredCount", 0)},
+        )
+        return res
+
+    if op == "research.decide":
+        disc_id = str(payload.get("id", ""))
+        decision = str(payload.get("decision", "deferred"))
+        res = rt.research.decide_discovery(disc_id, decision)
+        if res.get("ok"):
+            _write_audit(rt, "research_discovery", "research.decided", {"discoveryId": disc_id, "decision": decision})
+        return res
+
+    # --- WORKER ---
+    if op == "worker.status":
+        return {"ok": True, "worker": rt.worker.status()}
+
+    if op == "worker.run_once":
+        processed = rt.worker.run_once()
+        return {"ok": True, "processed": processed, "worker": rt.worker.status()}
+
+    # --- MCP SERVERS (delegated to McpClientManager) ---
+    if op == "mcp.list":
+        return {"ok": True, "servers": rt.mcp.list_servers()}
+
+    if op == "mcp.connect":
+        srv_id = str(payload.get("id") or f"mcp-{uuid.uuid4().hex[:8]}")
+        srv = rt.mcp.register_server(
+            server_id=srv_id,
+            name=str(payload.get("name", "Custom MCP Server")).strip(),
+            transport=str(payload.get("transport", "mcp_stdio")).strip(),
+            endpoint=str(payload.get("endpoint", "")).strip(),
+            capabilities=list(payload.get("capabilities") or []),
+        )
+        _write_audit(rt, "mcp_client", "mcp.registered", {"serverId": srv_id, "transport": srv["transport"]})
+        return {"ok": True, "server": srv}
+
+    if op == "mcp.probe":
+        srv_id = str(payload.get("id", ""))
+        res = rt.mcp.connect_and_discover(srv_id)
+        _write_audit(rt, "mcp_client", "mcp.probe", {"serverId": srv_id, "ok": res.get("ok"), "status": res.get("status")})
+        return res
+
     if op == "mcp.disconnect":
         srv_id = str(payload.get("id", ""))
-        now = datetime.now(timezone.utc).isoformat()
-        conn = rt.db.connect()
-        try:
-            cur = conn.execute(
-                "UPDATE mcp_servers SET status = 'disconnected', last_checked_at = ?, last_message = 'Disconnected by user' WHERE id = ?",
-                (now, srv_id),
-            )
-            conn.commit()
-            _write_audit(rt, "ayat_runtime", "mcp.disconnected", {"serverId": srv_id})
-            return {"ok": cur.rowcount > 0, "id": srv_id, "status": "disconnected"}
-        finally:
-            conn.close()
+        res = rt.mcp.disconnect(srv_id)
+        _write_audit(rt, "mcp_client", "mcp.disconnected", {"serverId": srv_id})
+        return res
 
     # --- VOICE PIPELINE & TRUE BARGE-IN ---
     if op == "voice.status":
         return {"ok": True, "voice": rt.voice.diagnostics()}
+
+    if op == "voice.update_config":
+        try:
+            diag = rt.voice.update_vad_config(dict(payload))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        now = datetime.now(timezone.utc).isoformat()
+        persisted = {
+            "threshold": rt.voice.vad.threshold,
+            "minSpeechMs": rt.voice.vad.min_speech_ms,
+            "minSilenceMs": rt.voice.vad.min_silence_ms,
+            "maxSpeechS": rt.voice.vad.max_speech_s,
+            "wakeWordEnabled": rt.voice.vad.wake_word_enabled,
+            "wakeWordPhrase": rt.voice.vad.wake_word_phrase,
+            "spokenLanguage": rt.voice.vad.spoken_language,
+            "bargeInEnabled": rt.voice.vad.barge_in_enabled,
+        }
+        conn = rt.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value_json, updated_at)
+                VALUES ('voice.vad_config', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+                """,
+                (json.dumps(persisted, ensure_ascii=False), now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        _write_audit(rt, "voice_pipeline", "voice.config_updated", persisted)
+        return {"ok": True, "voice": diag, "persisted": persisted}
 
     if op == "voice.interrupt":
         # Exercise real TrueBargeInController cancellation + queue flush
@@ -509,6 +611,8 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     # --- SETTINGS ---
     if op == "settings.get":
         key = str(payload.get("key", ""))
+        if key.startswith("_internal."):
+            return {"ok": False, "error": "Access to internal security keys is forbidden."}
         conn = rt.db.connect()
         try:
             if key:
@@ -519,7 +623,7 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     "value": json.loads(row["value_json"]) if row else None,
                     "updatedAt": row["updated_at"] if row else None,
                 }
-            rows = conn.execute("SELECT key, value_json, updated_at FROM app_settings").fetchall()
+            rows = conn.execute("SELECT key, value_json, updated_at FROM app_settings WHERE key NOT LIKE '_internal.%'").fetchall()
             return {
                 "ok": True,
                 "settings": {r["key"]: json.loads(r["value_json"]) for r in rows},
@@ -529,8 +633,8 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
 
     if op == "settings.set":
         key = str(payload.get("key", "")).strip()
-        if not key:
-            return {"ok": False, "error": "Setting key is required."}
+        if not key or key.startswith("_internal."):
+            return {"ok": False, "error": "Valid non-internal setting key is required."}
         now = datetime.now(timezone.utc).isoformat()
         val_json = json.dumps(payload.get("value"), ensure_ascii=False)
         conn = rt.db.connect()
@@ -549,6 +653,74 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         finally:
             conn.close()
 
+    # --- CENTRAL CONTROL PLANE ---
+    if op == "control_plane.status":
+        return rt.control_plane.status()
+
+    if op == "control_plane.set_autonomy":
+        mode = str(payload.get("autonomyMode") or payload.get("mode") or "")
+        res = rt.control_plane.set_autonomy_mode(mode)
+        if res.get("ok"):
+            _write_audit(rt, "control_plane", "control_plane.autonomy_changed", {"autonomyMode": mode})
+        return res
+
+    if op == "control_plane.set_policy":
+        res = rt.control_plane.set_policy_rule(
+            target_id=str(payload.get("targetId", "")),
+            decision=str(payload.get("decision", "ask_every_time")),  # type: ignore[arg-type]
+            target_type=str(payload.get("targetType", "tool")),
+            scope=str(payload.get("scope", "workspace")),
+        )
+        if res.get("ok"):
+            _write_audit(rt, "control_plane", "control_plane.policy_updated", {"targetId": payload.get("targetId"), "decision": payload.get("decision")})
+        return res
+
+    if op == "control_plane.set_budgets":
+        res = rt.control_plane.update_budgets(payload)
+        _write_audit(rt, "control_plane", "control_plane.budgets_updated", res.get("budgets") or {})
+        return res
+
+    if op == "control_plane.reset_usage":
+        res = rt.control_plane.reset_usage()
+        _write_audit(rt, "control_plane", "control_plane.usage_reset", {})
+        return res
+
+    if op == "control_plane.check_llm":
+        return rt.control_plane.authorize_llm()
+
+    if op == "control_plane.record_llm":
+        tokens = int(payload.get("totalTokens", 0) or 0)
+        rt.control_plane.record_llm_usage(tokens)
+        return {"ok": True, "budgets": rt.control_plane.get_budgets()}
+
+    if op == "control_plane.emergency_stop":
+        reason = str(payload.get("reason") or "Emergency kill switch activated from Control Plane")
+        paused_count = rt.worker.pause_all_active_tasks(reason=reason)
+        cc_res = rt.computer_control.emergency_stop(reason=reason)
+        lock_res = rt.control_plane.set_emergency_lock(True, reason=reason)
+        _write_audit(rt, "control_plane", "control_plane.emergency_stop", {"reason": reason, "pausedTasksCount": paused_count})
+        return {
+            "ok": True,
+            "emergencyLocked": True,
+            "lockedReason": lock_res["lockedReason"],
+            "pausedTasksCount": paused_count,
+            "computerControl": cc_res,
+            "status": rt.control_plane.status(),
+        }
+
+    if op == "control_plane.resume":
+        reason = str(payload.get("reason") or "Normal operation resumed by owner")
+        cc_res = rt.computer_control.resume(reason=reason)
+        lock_res = rt.control_plane.set_emergency_lock(False, reason=reason)
+        _write_audit(rt, "control_plane", "control_plane.resumed", {"reason": reason})
+        return {
+            "ok": True,
+            "emergencyLocked": False,
+            "lockedReason": lock_res["lockedReason"],
+            "computerControl": cc_res,
+            "status": rt.control_plane.status(),
+        }
+
     # --- TOOLS & AUDIT ---
     if op == "tools.list":
         return {"ok": True, "tools": rt.tools.list_tools()}
@@ -557,6 +729,8 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         return rt.tools.execute(
             str(payload.get("name", "")),
             dict(payload.get("arguments") or {}),
+            approval_token=payload.get("approvalToken"),
+            action_id=payload.get("actionId"),
             idempotency_key=payload.get("idempotencyKey"),
         )
 
@@ -631,6 +805,177 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         result = rt.ops.run_staging_restore_drill(snap_id)
         _write_audit(rt, "ayat_runtime", "backup.restore_drill", {"backupId": snap_id, "ok": result.get("ok")})
         return result
+
+    # --- AUTONOMOUS SELF-ENGINEERING, WORKFORCE & SKILL ENGINE ---
+    if op == "evolve.overview":
+        return rt.evolve.overview()
+
+    if op == "evolve.scan":
+        scan = rt.evolve.architecture.scan_defects()
+        arch = rt.evolve.architecture.build_architecture_map()
+        _write_audit(rt, "evolve_engine", "evolve.scanned", {"openDefectsCount": scan.get("openDefectsCount", 0)})
+        return {"ok": True, "scan": scan, "architecture": arch}
+
+    if op == "evolve.autonomy.set":
+        level = int(payload.get("level", 3))
+        res = rt.evolve.set_autonomy_level(level)
+        _write_audit(rt, "evolve_engine", "evolve.autonomy_updated", {"autonomyLevel": res["autonomyLevel"]})
+        return res
+
+    if op == "evolve.skills.list":
+        return {"ok": True, "skills": rt.evolve.skills.list_skills()}
+
+    if op == "evolve.skills.detail":
+        name = str(payload.get("name", ""))
+        return rt.evolve.skills.get_skill_detail(name)
+
+    if op == "evolve.skills.create":
+        res = rt.evolve.skills.create_custom_skill(dict(payload))
+        if res.get("ok"):
+            _write_audit(rt, "evolve_engine", "evolve.skill_created", {"name": payload.get("name")})
+        return res
+
+    if op == "evolve.skills.evaluate":
+        name = str(payload.get("name", ""))
+        res = rt.evolve.skills.evaluate_skill(name)
+        _write_audit(rt, "evolve_engine", "evolve.skill_evaluated", {"name": name, "passRate": res.get("passRate")})
+        return res
+
+    if op == "evolve.skills.evolve":
+        name = str(payload.get("name", ""))
+        note = str(payload.get("improvementNote", ""))
+        action = str(payload.get("action", "upgrade"))
+        target_ver = payload.get("targetVersion")
+        res = rt.evolve.skills.evolve_skill(
+            name=name,
+            improvement_note=note,
+            action=action,
+            target_version=int(target_ver) if target_ver is not None else None,
+        )
+        _write_audit(rt, "evolve_engine", f"evolve.skill_{action}", {"name": name, "ok": res.get("ok")})
+        return res
+
+    if op == "evolve.agents.list":
+        return {"ok": True, "agents": rt.evolve.workforce.list_agents()}
+
+    if op == "evolve.run":
+        if rt.control_plane.is_emergency_locked():
+            return {"ok": False, "status": "stopped", "error": "Emergency kill switch active. Resume in Control Plane before running self-engineering."}
+        res = rt.evolve.run_autonomous_cycle(
+            title=str(payload.get("title") or "Autonomous Self-Check & Optimization"),
+            objective=str(payload.get("objective") or "Verify workspace modules in isolated sandbox and stage release."),
+            target_domain=str(payload.get("targetDomain") or "self-engineering"),
+            autonomy_level=int(payload["autonomyLevel"]) if payload.get("autonomyLevel") is not None else None,
+            candidate_module_name=str(payload.get("candidateModuleName") or "telemetry_guard.py"),
+            initial_broken_code=payload.get("initialBrokenCode"),
+            repaired_code=payload.get("repairedCode"),
+            custom_skill_spec=payload.get("customSkillSpec"),
+        )
+        _write_audit(
+            rt,
+            "evolve_engine",
+            "evolve.run_completed" if res.get("ok") else "evolve.run_failed",
+            {"title": payload.get("title"), "ok": res.get("ok"), "awaitingApproval": res.get("awaitingApproval", False)},
+        )
+        return res
+
+    if op == "evolve.rollback":
+        run_id = str(payload.get("runId", ""))
+        res = rt.evolve.rollback_run(run_id)
+        if res.get("ok"):
+            _write_audit(rt, "evolve_engine", "evolve.rolled_back", {"runId": run_id, "files": res.get("restoredFiles", [])})
+        return res
+
+    if op == "evolve.lessons.list":
+        return {"ok": True, "lessons": rt.evolve.list_lessons(limit=int(payload.get("limit", 40)))}
+
+    # --- MASTER 92-PHASE BACKEND CAPABILITY ENGINE & DOMAIN OPERATIONS ---
+    if op == "phases.list":
+        return rt.phases.list_phases()
+
+    if op == "phases.get":
+        return rt.phases.get_phase(int(payload.get("phase", 1)))
+
+    if op == "phases.execute":
+        phase_num = int(payload.get("phase", 1))
+        exec_payload = dict(payload.get("payload") or {})
+        res = rt.phases.execute_phase(phase_num, exec_payload)
+        _write_audit(
+            rt,
+            "phase_engine",
+            "phase.executed",
+            {"phase": phase_num, "capabilityKey": res.get("capabilityKey"), "ok": res.get("ok"), "verified": res.get("verified")},
+        )
+        return res
+
+    if op == "phases.verify_all":
+        res = rt.phases.verify_all_phases()
+        _write_audit(
+            rt,
+            "phase_engine",
+            "phases.verified_all",
+            {"total": res.get("total"), "verifiedRuns": res.get("verifiedRuns"), "failedRuns": res.get("failedRuns")},
+        )
+        return res
+
+    if op == "search.unified":
+        return rt.phases.capabilities.unified_search(str(payload.get("query", "")), limit=int(payload.get("limit", 25)))
+
+    if op == "docs.index":
+        res = rt.phases.capabilities.index_workspace_documents(str(payload.get("subdir", "")), limit=int(payload.get("limit", 120)))
+        _write_audit(rt, "phase_engine", "docs.indexed", {"indexedCount": res.get("indexedCount", 0)})
+        return res
+
+    if op == "docs.search":
+        return rt.phases.capabilities.search_documents(str(payload.get("query", "")), limit=int(payload.get("limit", 15)))
+
+    if op == "analytics.summary":
+        return rt.phases.capabilities.summarize_analytics(payload)
+
+    if op == "brief.daily":
+        return rt.phases.capabilities.daily_productivity_brief(payload)
+
+    if op == "pairing.list":
+        return {"ok": True, "devices": rt.phases.capabilities.list_paired_devices()}
+
+    if op == "pairing.challenge":
+        res = rt.phases.capabilities.create_pairing_challenge(payload)
+        _write_audit(rt, "phase_engine", "pairing.challenge_created", {"deviceId": res.get("device", {}).get("id")})
+        return res
+
+    if op == "pairing.verify":
+        res = rt.phases.capabilities.verify_pairing_challenge(
+            str(payload.get("id", "")),
+            str(payload.get("code", "")),
+            str(payload.get("trustLevel", "owner_verified")),
+        )
+        _write_audit(rt, "phase_engine", "pairing.verified", {"deviceId": payload.get("id"), "ok": res.get("ok")})
+        return res
+
+    if op == "pairing.revoke":
+        res = rt.phases.capabilities.revoke_paired_device(str(payload.get("id", "")))
+        _write_audit(rt, "phase_engine", "pairing.revoked", {"deviceId": payload.get("id"), "ok": res.get("ok")})
+        return res
+
+    if op == "supervisor.diagnostics":
+        return rt.phases.capabilities.supervisor_diagnostics()
+
+    if op == "supervisor.repair":
+        res = rt.phases.capabilities.run_bounded_repair(payload)
+        _write_audit(rt, "phase_engine", "supervisor.repaired", {"resolvedCount": res.get("resolvedCount", 0)})
+        return res
+
+    if op == "safety.lock":
+        action = str(payload.get("action") or "status").strip().lower()
+        reason = str(payload.get("reason") or "Owner safety lock check")
+        if action == "lock":
+            rt.worker.pause_all_active_tasks(reason=reason)
+            rt.control_plane.set_emergency_lock(True, reason=reason)
+        elif action == "unlock":
+            rt.control_plane.set_emergency_lock(False, reason=reason)
+        res = rt.phases.capabilities.emergency_lock_status_or_trigger(payload)
+        _write_audit(rt, "permission_engine", "safety.lock_checked", {"locked": res.get("locked")})
+        return res
 
     return {"ok": False, "error": f'Unknown bridge op "{op}"'}
 

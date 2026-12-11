@@ -28,8 +28,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.rt.shutdown()
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
-    def test_01_sqlite_v3_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 3)
+    def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
+        self.assertEqual(self.rt.db.current_schema_version(), 7)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -147,9 +147,9 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(stopped["status"], "stopped")
 
     def test_05_persistent_task_worker_companion_state_and_backup_drill(self) -> None:
-        # Companion personality persists in SQLite
+        # Companion personality persists in SQLite (legacy 'warm' normalizes to 'caring')
         updated_comp = self.rt.companion.update_state({"mood": "warm", "warmth": 91, "humor": 55})
-        self.assertEqual(updated_comp["mood"], "warm")
+        self.assertEqual(updated_comp["mood"], "caring")
         self.assertEqual(updated_comp["warmth"], 91)
 
         # Persistent worker executes queued task with verified checkpoints
@@ -223,6 +223,467 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         disc = self.rt.mcp.disconnect("test-stdio")
         self.assertEqual(disc["status"], "disconnected")
+
+    def test_07_companion_20_emotions_6_profiles_social_intent_and_greeting_rules(self) -> None:
+        from datetime import datetime, timezone
+        from ayat.brain.companion import COMPANION_PROFILES, VALID_MOODS
+
+        self.assertEqual(len(VALID_MOODS), 20)
+        self.assertEqual(len(COMPANION_PROFILES), 6)
+
+        catalog = self.rt.companion.list_profiles_and_emotions()
+        self.assertEqual(len(catalog["emotions"]), 20)
+        self.assertEqual(len(catalog["profiles"]), 6)
+
+        applied = self.rt.companion.update_state({"profileId": "playful_best_friend"})
+        self.assertEqual(applied["profileId"], "playful_best_friend")
+        self.assertEqual(applied["mood"], "playful")
+        self.assertEqual(applied["humor"], 88)
+
+        intent = self.rt.companion.classify_social_intent("I shipped the backend milestone!")
+        self.assertEqual(intent, "achievement")
+        self.assertEqual(self.rt.companion.mood_for_social_intent(intent, "calm"), "proud")
+
+        # Quiet hours 23:00-07:00 suppress non-forced greetings
+        quiet_dt = datetime(2026, 12, 10, 23, 30, tzinfo=timezone.utc)
+        suppressed = self.rt.companion.generate_greeting(owner_name="Tarik", language="hinglish", now_dt=quiet_dt, force=False)
+        self.assertTrue(suppressed["suppressed"])
+        self.assertEqual(suppressed["reason"], "quiet_hours")
+
+        # Daytime Hinglish & Urdu greetings succeed and trigger same-slot cooldown on immediate repeat
+        day_dt = datetime(2026, 12, 10, 10, 15, tzinfo=timezone.utc)
+        first = self.rt.companion.generate_greeting(owner_name="Tarik", language="urdu", now_dt=day_dt, force=False)
+        self.assertFalse(first["suppressed"])
+        self.assertEqual(first["slot"], "morning")
+        self.assertIn("Tarik", first["greeting"])
+
+        repeat = self.rt.companion.generate_greeting(owner_name="Tarik", language="hinglish", now_dt=day_dt, force=False)
+        self.assertTrue(repeat["suppressed"])
+        self.assertEqual(repeat["reason"], "cooldown")
+
+    def test_08_worker_executes_due_schedules_and_updates_next_run(self) -> None:
+        conn = self.rt.db.connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO schedules (id, name, cron_expr, action, channel, enabled, last_run_at, next_run_at)
+                VALUES ('sched-due-1', 'Due Health Check', '*/5 * * * *', 'Run health audit', 'internal', 1, NULL, '2020-01-01T00:00:00+00:00')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        processed = self.rt.worker.run_once()
+        self.assertGreaterEqual(processed, 1)
+
+        conn = self.rt.db.connect()
+        try:
+            row = conn.execute("SELECT last_run_at, next_run_at FROM schedules WHERE id = 'sched-due-1'").fetchone()
+            self.assertIsNotNone(row["last_run_at"])
+            self.assertGreater(str(row["next_run_at"]), "2020-01-01T00:00:00+00:00")
+            aud = conn.execute("SELECT type FROM audit_events WHERE session_id = 'scheduler' ORDER BY timestamp DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(aud)
+            self.assertEqual(aud["type"], "schedule.executed")
+        finally:
+            conn.close()
+
+    def test_09_mcp_http_blocks_redirects_and_private_ips(self) -> None:
+        import http.server
+        import threading
+        from ayat.tools.mcp_client import _NoRedirectHandler, validate_mcp_http_url
+
+        self.assertFalse(validate_mcp_http_url("http://remote.example.com/mcp")[0])
+        self.assertFalse(validate_mcp_http_url("https://192.168.1.10/mcp")[0])
+        self.assertFalse(validate_mcp_http_url("https://0.0.0.0:8080/mcp")[0])
+        self.assertFalse(validate_mcp_http_url("https://169.254.169.254/latest")[0])
+        self.assertTrue(validate_mcp_http_url("http://127.0.0.1:8080/mcp")[0])
+        self.assertTrue(validate_mcp_http_url("https://mcp.example.com/rpc")[0])
+
+        class RedirectHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:9999/secret")
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), RedirectHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/mcp"
+            with self.assertRaises(Exception):
+                self.rt.mcp._http_rpc(url, "initialize", {})
+            self.assertTrue(callable(_NoRedirectHandler.redirect_request))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_10_research_discovery_enforces_oss_licenses_and_sqlite_decisions(self) -> None:
+        from unittest.mock import patch
+
+        fake_gh = {
+            "items": [
+                {
+                    "id": 101,
+                    "full_name": "snakers4/silero-vad",
+                    "html_url": "https://github.com/snakers4/silero-vad",
+                    "description": "Silero VAD MIT local voice activity detector",
+                    "stargazers_count": 5200,
+                    "language": "Python",
+                    "archived": False,
+                    "private": False,
+                    "license": {"spdx_id": "MIT"},
+                },
+                {
+                    "id": 102,
+                    "full_name": "proprietary/paid-tool",
+                    "html_url": "https://github.com/proprietary/paid-tool",
+                    "description": "Enterprise paid only SaaS",
+                    "stargazers_count": 900,
+                    "language": "Python",
+                    "archived": False,
+                    "private": False,
+                    "license": {"spdx_id": "NOASSERTION"},
+                },
+            ]
+        }
+        fake_hn = {"hits": []}
+
+        with patch.object(self.rt.research, "_fetch_json", side_effect=[fake_gh, fake_hn]):
+            out = self.rt.research.discover("silero vad")
+
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["discoveredCount"], 1)
+        self.assertEqual(out["discoveries"][0]["title"], "snakers4/silero-vad")
+        self.assertEqual(out["discoveries"][0]["license"], "MIT")
+
+        dec = self.rt.research.decide_discovery(out["discoveries"][0]["id"], "approved_for_review")
+        self.assertTrue(dec["ok"])
+        self.assertEqual(dec["decision"], "approved_for_review")
+
+    def test_11_autonomous_self_engineering_skill_lifecycle_repair_benchmark_and_rollback(self) -> None:
+        from ayat.evolve import AutonomousEvolutionEngine
+
+        # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
+        arch = self.rt.evolve.architecture.build_architecture_map()
+        self.assertEqual(arch["schemaVersion"], 7)
+        self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
+        self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
+        self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
+
+        defects_scan = self.rt.evolve.architecture.scan_defects()
+        self.assertTrue(defects_scan["ok"])
+
+        skills = self.rt.evolve.skills.list_skills()
+        self.assertGreaterEqual(len(skills), 26)
+        self.assertTrue(any(s["name"] == "frontend-design" for s in skills))
+        self.assertTrue(any(s["name"] == "ayat-self-coding" for s in skills))
+
+        agents = self.rt.evolve.workforce.list_agents()
+        self.assertEqual(len(agents), 20)
+
+        # 2. Isolated skill lifecycle + self-repair + v1->v2 skill evolution + release candidate + rollback
+        workspace_root = Path(__file__).resolve().parents[2]
+        evo = AutonomousEvolutionEngine(
+            self.rt.db,
+            workspace_root,
+            self.tmp_dir / "evolve_sandbox",
+            skills_root=self.tmp_dir / "skills_sandbox",
+        )
+
+        # Free OSS policy gate blocks paid/non-OSS
+        self.assertTrue(evo.validate_oss_policy("MIT", "Free MIT voice engine")["allowed"])
+        self.assertFalse(evo.validate_oss_policy("Proprietary", "Requires paid plan")["allowed"])
+
+        created = evo.skills.create_custom_skill(
+            {
+                "name": "ayat-custom-guard-test",
+                "domain": "testing",
+                "description": "Isolated verification skill for sandbox guard modules.",
+                "activationKeywords": ["guard", "sandbox", "repair"],
+                "instructions": "Parse AST, run py_compile, and verify return type invariants.",
+                "validationCmd": "npm run test:python",
+                "expectedFiles": ["ayat_runtime/"],
+            }
+        )
+        self.assertTrue(created["ok"])
+        ev = evo.skills.evaluate_skill("ayat-custom-guard-test")
+        self.assertTrue(ev["ok"])
+        self.assertEqual(ev["passRate"], 1.0)
+
+        cycle = evo.run_autonomous_cycle(
+            title="Guardrail Syntax Repair & Benchmark",
+            objective="Detect initial syntax defect in isolated sandbox module, repair cleanly, and stage release candidate.",
+            target_domain="testing",
+            autonomy_level=4,
+            candidate_module_name="guard_helper.py",
+            initial_broken_code="def broken(:\n    pass\n",
+            repaired_code="def guard_helper(val: int) -> int:\n    return int(val) + 1\n",
+        )
+        self.assertTrue(cycle["ok"])
+        self.assertGreaterEqual(len(cycle["failedApproachesCaught"]), 1)
+        self.assertEqual(cycle["run"]["status"], "completed")
+        self.assertEqual(cycle["run"]["postMetrics"]["finalCheckPassed"], True)
+        self.assertEqual(cycle["run"]["postMetrics"]["repairApplied"], True)
+        self.assertIsNotNone(cycle["releaseCandidate"])
+        self.assertEqual(cycle["releaseCandidate"]["status"], "staged")
+        self.assertIsNotNone(cycle["lesson"])
+        self.assertTrue(cycle["lesson"]["verified"])
+
+        # Skill upgraded from v1 -> v2 with v1 snapshot preserved on disk
+        self.assertIsNotNone(cycle["skillEvolution"])
+        self.assertEqual(cycle["skillEvolution"]["newVersion"], 2)
+        evolved_name = cycle["skillEvolution"]["name"]
+        v1_snapshot = self.tmp_dir / "skills_sandbox" / evolved_name / "versions" / "v1.md"
+        self.assertTrue(v1_snapshot.exists())
+
+        # Verified 1-click SHA-256 rollback restores baseline & marks run/RC rolled_back
+        run_id = cycle["run"]["id"]
+        rb = evo.rollback_run(run_id)
+        self.assertTrue(rb["ok"])
+        self.assertEqual(rb["status"], "rolled_back")
+        self.assertIn("guard_helper.py", rb["restoredFiles"])
+        rolled_run = next(r for r in evo.list_runs(limit=10) if r["id"] == run_id)
+        self.assertEqual(rolled_run["status"], "rolled_back")
+
+        # Level 6 / high-risk boundary gates cleanly into approvals table
+        gated = evo.run_autonomous_cycle(
+            title="Modify Gateway Security Middleware",
+            objective="Test Level 6 approval gate on server.ts",
+            target_domain="security",
+            autonomy_level=6,
+            candidate_module_name="server.ts",
+        )
+        self.assertTrue(gated["ok"])
+        self.assertTrue(gated["awaitingApproval"])
+        self.assertTrue(str(gated["approvalId"]).startswith("apr-"))
+        self.assertEqual(gated["run"]["status"], "awaiting_approval")
+
+    def test_12_master_92_phase_backend_capabilities_registry_search_and_execution(self) -> None:
+        # 1. All 92 phases 1..92 live in Python backend catalog with registered handlers
+        catalog = self.rt.phases.list_phases()
+        self.assertTrue(catalog["ok"])
+        self.assertEqual(catalog["authority"], "python_backend")
+        self.assertEqual(catalog["total"], 92)
+        phases = catalog["phases"]
+        self.assertEqual([p["phase"] for p in phases], list(range(1, 93)))
+        self.assertTrue(all(p["backend"]["handlerRegistered"] for p in phases))
+
+        # 2. Workspace document indexing & path traversal security (Phase 38)
+        denied_traversal = self.rt.phases.capabilities.index_workspace_documents("../")
+        self.assertFalse(denied_traversal["ok"])
+        self.assertEqual(denied_traversal["status"], "denied")
+
+        denied_env = self.rt.phases.capabilities.inspect_multimodal_or_ocr({"filePath": ".env"})
+        self.assertFalse(denied_env["ok"])
+        self.assertEqual(denied_env["status"], "denied")
+
+        idx_res = self.rt.phases.capabilities.index_workspace_documents("docs", limit=30)
+        self.assertTrue(idx_res["ok"])
+        self.assertGreaterEqual(idx_res["indexedCount"], 1)
+
+        doc_hits = self.rt.phases.capabilities.search_documents("AYAT", limit=5)
+        self.assertTrue(doc_hits["ok"])
+        self.assertGreaterEqual(doc_hits["count"], 1)
+
+        # 3. Unified smart search across SQLite memories + docs + skills + tools + 92 phases (Phase 47)
+        self.rt.memory.add_memory(category="fact", summary="Phase 47 unified backend search test anchor", provenance="PyTest")
+        unified = self.rt.phases.capabilities.unified_search("AYAT", limit=25)
+        self.assertTrue(unified["ok"])
+        self.assertGreaterEqual(unified["totalHits"], 3)
+        domains = {hit["domain"] for hit in unified["results"]}
+        self.assertIn("phase", domains)
+
+        # 4. Data analytics & numeric series statistics (Phase 45)
+        p45 = self.rt.phases.execute_phase(45, {"series": [10, 20, 30, 40, 50]})
+        self.assertTrue(p45["ok"])
+        self.assertEqual(p45["output"]["seriesStats"]["mean"], 30.0)
+        self.assertEqual(p45["output"]["seriesStats"]["median"], 30.0)
+
+        # 5. Bilingual daily brief (Phase 37)
+        p37 = self.rt.phases.execute_phase(37, {"language": "urdu"})
+        self.assertTrue(p37["ok"])
+        self.assertEqual(p37["output"]["language"], "urdu")
+
+        # 6. Pairing challenge -> verify -> revoke lifecycle persisted in SQLite (Phases 32 & 79)
+        ch = self.rt.phases.capabilities.create_pairing_challenge({"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False})
+        self.assertTrue(ch["ok"])
+        dev_id = ch["device"]["id"]
+        bad_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, "000000")
+        self.assertFalse(bad_ver["ok"])
+        good_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, ch["challengeCode"])
+        self.assertTrue(good_ver["ok"])
+        self.assertEqual(good_ver["trustLevel"], "owner_verified")
+        rev = self.rt.phases.capabilities.revoke_paired_device(dev_id)
+        self.assertTrue(rev["ok"])
+        self.assertTrue(rev["revoked"])
+
+        # 7. Emergency lock + bounded supervisor Tier 0-2 healing (Phases 36 & 81)
+        lock_res = self.rt.phases.capabilities.emergency_lock_status_or_trigger({"action": "lock", "reason": "Test safety lock"})
+        self.assertTrue(lock_res["locked"])
+        self.assertTrue(self.rt.computer_control.emergency_stopped)
+        repair = self.rt.phases.capabilities.run_bounded_repair({"maxTier": 2})
+        self.assertTrue(repair["ok"])
+        self.assertGreaterEqual(repair["resolvedCount"], 1)
+        self.rt.phases.capabilities.emergency_lock_status_or_trigger({"action": "unlock", "reason": "Restore test"})
+
+        # 8. Phase 91 optional Smart Home/IoT disabled & read-only by default
+        p91 = self.rt.phases.execute_phase(91, {})
+        self.assertTrue(p91["ok"])
+        self.assertFalse(p91["output"]["enabled"])
+        self.assertEqual(p91["output"]["mode"], "read_only")
+
+        # 9. Full 92-phase backend self-verification sweep executes with zero failures
+        sweep = self.rt.phases.verify_all_phases()
+        self.assertTrue(sweep["ok"])
+        self.assertEqual(sweep["total"], 92)
+        self.assertEqual(sweep["failedRuns"], 0)
+        self.assertGreaterEqual(sweep["verifiedRuns"], 70)
+
+    def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
+        from bridge_cli import _handle
+
+        # 1. Schema v7 tables and persisted HMAC signing key survive restart on same SQLite DB
+        tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
+        self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
+
+        # settings.get must never expose internal HMAC key
+        internal_attempt = _handle(self.rt, "settings.get", {"key": "_internal.approval_hmac_key"})
+        self.assertFalse(internal_attempt["ok"])
+        all_settings = _handle(self.rt, "settings.get", {})
+        self.assertTrue(all_settings["ok"])
+        self.assertNotIn("_internal.approval_hmac_key", all_settings["settings"])
+
+        # Re-open second container on identical DB path and confirm token STILL verifies
+        rt2 = AyatRuntimeContainer(self.cfg, start_worker=False)
+        try:
+            self.assertTrue(rt2.permissions.verify_approval_token("act-persist-1", tok.token))
+        finally:
+            rt2.shutdown()
+
+        # 2. Autonomy modes & unconditional high-impact blocking
+        self.assertTrue(self.rt.control_plane.set_autonomy_mode("manual")["ok"])
+        manual_gate = self.rt.control_plane.authorize_execution("desktop.open_app", "reversible")
+        self.assertFalse(manual_gate["allowed"])
+        self.assertEqual(manual_gate["status"], "approval_required")
+
+        self.assertTrue(self.rt.control_plane.set_autonomy_mode("autonomous")["ok"])
+        auto_rev = self.rt.control_plane.authorize_execution("desktop.open_app", "reversible")
+        self.assertTrue(auto_rev["allowed"])
+
+        # High-impact actions remain gated even in autonomous mode
+        auto_high = self.rt.control_plane.authorize_execution(
+            "desktop.send_external_message",
+            "external",
+            action_type="send_message",
+        )
+        self.assertFalse(auto_high["allowed"])
+        self.assertEqual(auto_high["status"], "approval_required")
+
+        # Restore supervised default and verify explicit policy works
+        self.assertTrue(self.rt.control_plane.set_autonomy_mode("supervised")["ok"])
+        pol = self.rt.control_plane.set_policy_rule("browser.navigate", "deny", target_type="tool", scope="workspace")
+        self.assertTrue(pol["ok"])
+        denied = self.rt.control_plane.authorize_execution("browser.navigate", "reversible")
+        self.assertFalse(denied["allowed"])
+        self.assertEqual(denied["status"], "denied")
+
+        # 3. Workspace confinement & outbound domain allowlist
+        ok_path, _ = self.rt.control_plane.check_workspace_path("docs/AYAT_COMPLETE_ARCHITECTURE.md")
+        self.assertTrue(ok_path)
+        bad_path, _ = self.rt.control_plane.check_workspace_path("../../etc/passwd")
+        self.assertFalse(bad_path)
+
+        ok_url, _ = self.rt.control_plane.check_outbound_url("https://api.groq.com/openai/v1")
+        self.assertTrue(ok_url)
+        bad_url, _ = self.rt.control_plane.check_outbound_url("https://evil.untrusted.example/exfil")
+        self.assertFalse(bad_url)
+
+        # 4. Execution budgets enforce session LLM call limit and reset cleanly
+        self.rt.control_plane.update_budgets({"maxLlmCallsSession": 1, "maxTokensDay": 5000})
+        self.assertTrue(self.rt.control_plane.authorize_llm()["ok"])
+        self.rt.control_plane.record_llm_usage(120)
+        exhausted = self.rt.control_plane.authorize_llm()
+        self.assertFalse(exhausted["ok"])
+        self.assertEqual(exhausted["status"], "budget_exceeded")
+        self.rt.control_plane.reset_usage()
+        self.assertTrue(self.rt.control_plane.authorize_llm()["ok"])
+
+    def test_14_unified_kill_switch_pauses_tasks_and_resume_restores_worker(self) -> None:
+        from bridge_cli import _handle
+
+        t = self.rt.brain.create_task("Background Audit", "Verify runtime state")
+        self.assertEqual(t["state"], "queued")
+
+        stop_res = _handle(self.rt, "control_plane.emergency_stop", {"reason": "Unit test panic stop"})
+        self.assertTrue(stop_res["ok"])
+        self.assertTrue(stop_res["emergencyLocked"])
+        self.assertTrue(self.rt.computer_control.emergency_stopped)
+        paused_task = self.rt.brain.get_task(str(t["id"]))
+        self.assertIsNotNone(paused_task)
+        assert paused_task is not None
+        self.assertEqual(paused_task["state"], "paused")
+
+        # Worker must NOT execute tasks while locked
+        self.assertEqual(self.rt.worker.run_once(), 0)
+
+        # Evolve run must refuse to start while emergency locked
+        evolve_blocked = _handle(self.rt, "evolve.run", {"title": "Blocked under lock"})
+        self.assertFalse(evolve_blocked["ok"])
+        self.assertEqual(evolve_blocked["status"], "stopped")
+
+        # Resume restores control plane and computer control
+        res_out = _handle(self.rt, "control_plane.resume", {"reason": "All clear"})
+        self.assertTrue(res_out["ok"])
+        self.assertFalse(res_out["emergencyLocked"])
+        self.assertFalse(self.rt.computer_control.emergency_stopped)
+
+    def test_15_multiword_fts5_search_approval_unblock_and_turn_cancellation(self) -> None:
+        import threading
+        from bridge_cli import _handle
+
+        # 1. Multi-word FTS5 search matches non-adjacent words
+        self.rt.memory.add_memory(category="fact", summary="Tarik prefers SQLite WAL locally", provenance="Unit test")
+        hits = self.rt.memory.search("Tarik locally")
+        self.assertEqual(len(hits), 1)
+        self.assertIn("SQLite WAL", str(hits[0]["summary"]))
+
+        # 2. Persistent approval creation + approval decision mints token & unblocks waiting_permission task
+        t = self.rt.brain.create_task("Send Weekly Brief", "Publish summary to gmail inbox")
+        self.rt.brain.update_task_checkpoint(str(t["id"]), state="waiting_permission", progress=25, checkpoint="Awaiting owner sign-off")
+        created = _handle(
+            self.rt,
+            "approvals.create",
+            {
+                "actionType": "send_message",
+                "title": "Approve Weekly Gmail Brief",
+                "description": "Deliver weekly summary via Gmail",
+                "target": "gmail",
+                "riskTier": "external",
+                "taskId": t["id"],
+            },
+        )
+        self.assertTrue(created["ok"])
+        apr_id = created["id"]
+        decided = _handle(self.rt, "approvals.decide", {"id": apr_id, "decision": "approved"})
+        self.assertTrue(decided["ok"])
+        self.assertIsNotNone(decided["approvalToken"])
+        self.assertTrue(self.rt.permissions.verify_approval_token(apr_id, decided["approvalToken"]))
+        self.assertIn(t["id"], decided["unblockedTaskIds"])
+        unblocked = self.rt.brain.get_task(str(t["id"]))
+        self.assertIsNotNone(unblocked)
+        assert unblocked is not None
+        self.assertEqual(unblocked["state"], "queued")
+
+        # 3. Request-scoped threading.Event cancellation aborts brain turn cleanly
+        ev = threading.Event()
+        ev.set()
+        cancelled = self.rt.brain.execute_turn(user_text="Hello AYAT", cancel_event=ev)
+        self.assertFalse(cancelled["ok"])
+        self.assertEqual(cancelled["status"], "cancelled")
 
 
 if __name__ == "__main__":

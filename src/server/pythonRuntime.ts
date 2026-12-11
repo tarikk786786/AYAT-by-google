@@ -403,8 +403,12 @@ export class PersistentPythonRuntime {
       timeoutMs?: number;
       correlationId?: string;
       onStreamChunk?: (chunk: Record<string, unknown>) => void;
+      signal?: AbortSignal;
     },
   ): Promise<T> {
+    if (options?.signal?.aborted) {
+      throw new Error(`Request "${op}" was aborted before execution.`);
+    }
     await this.ensureStarted();
     return this.requestInternal<T>(op, payload, options);
   }
@@ -416,9 +420,14 @@ export class PersistentPythonRuntime {
       timeoutMs?: number;
       correlationId?: string;
       onStreamChunk?: (chunk: Record<string, unknown>) => void;
+      signal?: AbortSignal;
     },
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      if (options?.signal?.aborted) {
+        reject(new Error(`Request "${op}" aborted.`));
+        return;
+      }
       if (!this.child || this.child.killed || !this.child.stdin.writable) {
         reject(new Error('Persistent Python daemon is not writable.'));
         return;
@@ -427,8 +436,28 @@ export class PersistentPythonRuntime {
       const requestId = `req-${crypto.randomUUID().slice(0, 12)}`;
       const correlationId = options?.correlationId ?? `corr-${crypto.randomBytes(4).toString('hex')}`;
       const timeoutMs = options?.timeoutMs ?? 20_000;
+      const signal = options?.signal;
+
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.pending.delete(requestId);
+        this.sendCancelFrame(requestId);
+        reject(new Error(`Request "${op}" aborted.`));
+      };
+
+      const cleanup = () => {
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
 
       const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         const active = this.pending.get(requestId);
         if (!active) return;
         this.pending.delete(requestId);
@@ -436,18 +465,34 @@ export class PersistentPythonRuntime {
         reject(new Error(`Python runtime timeout after ${timeoutMs}ms on op "${op}"`));
       }, timeoutMs);
 
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       this.pending.set(requestId, {
         op,
         correlationId,
-        resolve: resolve as (val: BridgeResult) => void,
-        reject,
+        resolve: (val) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(val as T);
+        },
+        reject: (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        },
         timer,
         onStreamChunk: options?.onStreamChunk,
       });
 
       const envelope = JSON.stringify({ requestId, correlationId, op, payload });
       this.child.stdin.write(`${envelope}\n`, 'utf8', (err) => {
-        if (err) {
+        if (err && !settled) {
+          settled = true;
+          cleanup();
           clearTimeout(timer);
           this.pending.delete(requestId);
           reject(err);

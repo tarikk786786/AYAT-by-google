@@ -1,40 +1,46 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Cormorant Garamond", "Noto Naskh Arabic", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-arabic: "Noto Naskh Arabic", "Tahoma", serif;
   --font-urdu: "Noto Nastaliq Urdu", "Noto Naskh Arabic", serif;
 
-  --color-obsidian: #090b10;
-  --color-graphite: #0e1117;
-  --color-surface: #141923;
-  --color-elevated: #1b2230;
-  --color-cyan-core: #22d3ee;
-  --color-violet-core: #8b5cf6;
-  --color-blue-core: #3b82f6;
+  --color-emerald-deep: #103b36;
+  --color-gold-champagne: #c5a46d;
+  --color-ivory-warm: #f7f2e7;
+  --color-charcoal-base: #171a1e;
+  --color-obsidian: #0e1315;
+  --color-surface: #141a1d;
+  --color-elevated: #1c2428;
 }
 
 @layer base {
   html {
     color-scheme: dark;
     font-family: var(--font-sans);
-    background-color: #090b10;
-    color: #e6ecf5;
+    background-color: #0e1315;
+    color: #f7f2e7;
   }
 
-  h1 {
+  h1,
+  .font-editorial {
     font-family: var(--font-display);
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
   }
 
-  h2, h3, h4 {
-    font-family: var(--font-display);
-    letter-spacing: normal;
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-sans);
+    letter-spacing: -0.01em;
   }
 
-  code, pre, kbd, .font-mono {
+  code,
+  pre,
+  kbd,
+  .font-mono {
     font-family: var(--font-mono);
     unicode-bidi: isolate;
   }
@@ -61,7 +67,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Keep technical icons and code LTR even when UI direction is RTL */
+/* Keep technical tokens and code LTR even when UI direction is RTL */
 [dir="rtl"] code,
 [dir="rtl"] pre,
 [dir="rtl"] kbd {
@@ -69,7 +75,7 @@
   unicode-bidi: isolate;
 }
 
-/* Custom restrained scrollbars */
+/* Restrained luxury scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -80,17 +86,19 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
-  border-radius: 9999px;
+  background: rgba(197, 164, 109, 0.22);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.38);
+  background: rgba(197, 164, 109, 0.42);
 }
 
 /* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

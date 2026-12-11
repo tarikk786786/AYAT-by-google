@@ -1,6 +1,9 @@
 import type {
   ApprovalRequest,
+  AutonomyMode,
   CanonicalEventEnvelope,
+  ControlPlaneStatusPayload,
+  PairedDevice,
   ProviderCategory,
   ProviderHealthCheckResponse,
   ProviderRegistryItem,
@@ -229,6 +232,79 @@ export function validateVadSettings(settings: VadSettings): { valid: boolean; er
   return { valid: errors.length === 0, errors };
 }
 
+// =========================================================================
+// Memory-Only Owner Session Token & Auth-Aware Fetch Wrapper
+// =========================================================================
+
+let inMemoryOwnerToken: string | null = null;
+const authRequiredListeners = new Set<() => void>();
+const authTokenListeners = new Set<(token: string | null) => void>();
+
+export function getOwnerSessionToken(): string | null {
+  return inMemoryOwnerToken;
+}
+
+export function setOwnerSessionToken(token: string | null): void {
+  inMemoryOwnerToken = token ? token.trim() || null : null;
+  for (const cb of authTokenListeners) {
+    try {
+      cb(inMemoryOwnerToken);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function onOwnerAuthRequired(listener: () => void): () => void {
+  authRequiredListeners.add(listener);
+  return () => authRequiredListeners.delete(listener);
+}
+
+export function onOwnerTokenChange(listener: (token: string | null) => void): () => void {
+  authTokenListeners.add(listener);
+  return () => authTokenListeners.delete(listener);
+}
+
+function ownerAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = getOwnerSessionToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const mergedHeaders = ownerAuthHeaders(
+    (init.headers as Record<string, string> | undefined) ?? {},
+  );
+  const res = await fetch(input, { ...init, headers: mergedHeaders });
+  if (res.status === 401) {
+    for (const cb of authRequiredListeners) {
+      try {
+        cb();
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+  return res;
+}
+
+export function getAuthenticatedWsUrl(path: string): string {
+  const proto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:3000';
+  const base = `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
+  const token = getOwnerSessionToken();
+  if (!token) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}token=${encodeURIComponent(token)}`;
+}
+
+export function getAuthenticatedSseUrl(path: string): string {
+  const base = path.startsWith('/') ? path : `/${path}`;
+  const token = getOwnerSessionToken();
+  if (!token) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}token=${encodeURIComponent(token)}`;
+}
+
 /**
  * Typed HTTP Client for AYAT Integration Gateway (/api/gateway/* and /api/providers/*)
  */
@@ -244,7 +320,7 @@ export interface GatewayHealthPayload {
 }
 
 export async function fetchGatewayHealth(): Promise<GatewayHealthPayload> {
-  const res = await fetch('/api/gateway/health');
+  const res = await apiFetch('/api/gateway/health');
   if (!res.ok) {
     throw new Error(`Gateway health check failed (${res.status})`);
   }
@@ -257,7 +333,7 @@ export async function probeAyatRuntime(url: string, mode: 'local' | 'paired_remo
   message: string;
   checkedAt: string;
 }> {
-  const res = await fetch('/api/gateway/probe', {
+  const res = await apiFetch('/api/gateway/probe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, mode }),
@@ -269,7 +345,7 @@ export async function fetchServerProviders(): Promise<{
   providers: ProviderRegistryItem[];
   checkedAt: string;
 }> {
-  const res = await fetch('/api/providers');
+  const res = await apiFetch('/api/providers');
   if (!res.ok) {
     throw new Error(`Failed to fetch provider registry (${res.status})`);
   }
@@ -280,7 +356,7 @@ export async function testServerProvider(
   providerId: string,
   force = false,
 ): Promise<ProviderHealthCheckResponse> {
-  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/test`, {
+  const res = await apiFetch(`/api/providers/${encodeURIComponent(providerId)}/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ force }),
@@ -293,13 +369,13 @@ export async function verifyAllServerProviders(): Promise<{
   providers: ProviderRegistryItem[];
   verifiedAt: string;
 }> {
-  const res = await fetch('/api/providers/verify-all', { method: 'POST' });
+  const res = await apiFetch('/api/providers/verify-all', { method: 'POST' });
   if (!res.ok) throw new Error(`Verify-all failed (${res.status})`);
   return res.json();
 }
 
 export async function resetProviderCircuit(providerId: string): Promise<{ ok: boolean }> {
-  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/reset-circuit`, {
+  const res = await apiFetch(`/api/providers/${encodeURIComponent(providerId)}/reset-circuit`, {
     method: 'POST',
   });
   return res.json();
@@ -310,7 +386,7 @@ export async function fetchRuntimeConfig(): Promise<{
   variables: import('./providerEngine.ts').EnvVariableReportRow[];
   checkedAt: string;
 }> {
-  const res = await fetch('/api/config/runtime');
+  const res = await apiFetch('/api/config/runtime');
   if (!res.ok) throw new Error(`Failed to fetch runtime config (${res.status})`);
   return res.json();
 }
@@ -335,7 +411,7 @@ export async function runBoundedInference(payload: {
   rationale?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/providers/infer', {
+  const res = await apiFetch('/api/providers/infer', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -356,7 +432,7 @@ export async function fetchGitHubSummary(repo = 'tarikk786786/ayat'): Promise<{
   message?: string;
   checkedAt?: string;
 }> {
-  const res = await fetch(`/api/integrations/github/summary?repo=${encodeURIComponent(repo)}`);
+  const res = await apiFetch(`/api/integrations/github/summary?repo=${encodeURIComponent(repo)}`);
   return res.json();
 }
 
@@ -370,7 +446,7 @@ export async function fetchVercelSummary(): Promise<{
   message?: string;
   checkedAt?: string;
 }> {
-  const res = await fetch('/api/integrations/vercel/summary');
+  const res = await apiFetch('/api/integrations/vercel/summary');
   return res.json();
 }
 
@@ -383,13 +459,13 @@ export async function fetchRuntimeCapabilities(): Promise<{
   checkedAt: string;
   capabilities: import('../types/ayat.ts').RuntimeCapabilityItem[];
 }> {
-  const res = await fetch('/api/runtime/capabilities');
+  const res = await apiFetch('/api/runtime/capabilities');
   if (!res.ok) throw new Error(`Capabilities check failed (${res.status})`);
   return res.json();
 }
 
 export async function fetchSystemMetrics(): Promise<import('../types/ayat.ts').SystemMetricsSnapshot> {
-  const res = await fetch('/api/system/metrics');
+  const res = await apiFetch('/api/system/metrics');
   if (!res.ok) throw new Error(`System metrics failed (${res.status})`);
   return res.json();
 }
@@ -398,12 +474,12 @@ export async function fetchConversationHistory(sessionId = 'primary'): Promise<{
   ok: boolean;
   messages: import('../types/ayat.ts').ChatMessage[];
 }> {
-  const res = await fetch(`/api/conversation/history?sessionId=${encodeURIComponent(sessionId)}`);
+  const res = await apiFetch(`/api/conversation/history?sessionId=${encodeURIComponent(sessionId)}`);
   return res.json();
 }
 
 export async function clearConversationHistory(sessionId = 'primary'): Promise<{ ok: boolean }> {
-  const res = await fetch('/api/conversation/clear', {
+  const res = await apiFetch('/api/conversation/clear', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId }),
@@ -430,51 +506,62 @@ export async function streamChatMessage(
       memoryRefs: string[];
     }) => void;
     onError?: (error: string) => void;
+    onCancelled?: () => void;
   },
+  signal?: AbortSignal,
 ): Promise<void> {
-  const res = await fetch('/api/chat/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  try {
+    const res = await apiFetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
 
-  if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => `HTTP ${res.status}`);
-    callbacks.onError?.(errText || `Stream failed (${res.status})`);
-    return;
-  }
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => `HTTP ${res.status}`);
+      callbacks.onError?.(errText || `Stream failed (${res.status})`);
+      return;
+    }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() ?? '';
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() ?? '';
 
-    for (const block of blocks) {
-      const lines = block.split('\n');
-      let evtName = 'message';
-      let dataStr = '';
-      for (const line of lines) {
-        if (line.startsWith('event:')) evtName = line.slice(6).trim();
-        if (line.startsWith('data:')) dataStr += line.slice(5).trim();
-      }
-      if (!dataStr) continue;
-      try {
-        const parsed = JSON.parse(dataStr);
-        if (evtName === 'meta') callbacks.onMeta?.(parsed);
-        else if (evtName === 'delta') callbacks.onDelta?.(parsed);
-        else if (evtName === 'done') callbacks.onDone?.(parsed);
-        else if (evtName === 'error') callbacks.onError?.(parsed.error || 'Stream error');
-      } catch {
-        // Ignore malformed SSE block
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        let evtName = 'message';
+        let dataStr = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) evtName = line.slice(6).trim();
+          if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+        }
+        if (!dataStr) continue;
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (evtName === 'meta') callbacks.onMeta?.(parsed);
+          else if (evtName === 'delta') callbacks.onDelta?.(parsed);
+          else if (evtName === 'done') callbacks.onDone?.(parsed);
+          else if (evtName === 'error') callbacks.onError?.(parsed.error || 'Stream error');
+        } catch {
+          // Ignore malformed SSE block
+        }
       }
     }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      callbacks.onCancelled?.();
+      return;
+    }
+    throw err;
   }
 }
 
@@ -483,7 +570,7 @@ export async function fetchMemories(query = ''): Promise<{
   records: import('../types/ayat.ts').MemoryRecord[];
 }> {
   const url = query.trim() ? `/api/memory?q=${encodeURIComponent(query.trim())}` : '/api/memory';
-  const res = await fetch(url);
+  const res = await apiFetch(url);
   return res.json();
 }
 
@@ -492,7 +579,7 @@ export async function storeMemoryRecord(payload: {
   summary: string;
   provenance?: string;
 }): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
-  const res = await fetch('/api/memory/store', {
+  const res = await apiFetch('/api/memory/store', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -504,7 +591,7 @@ export async function updateMemoryRecord(
   id: string,
   summary: string,
 ): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
-  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/memory/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ summary }),
@@ -513,17 +600,17 @@ export async function updateMemoryRecord(
 }
 
 export async function deleteMemoryRecord(id: string): Promise<{ ok: boolean; deleted?: boolean }> {
-  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
   return res.json();
 }
 
 export async function exportMemoriesJson(): Promise<{ ok: boolean; export?: Record<string, unknown> }> {
-  const res = await fetch('/api/memory/export');
+  const res = await apiFetch('/api/memory/export');
   return res.json();
 }
 
 export async function fetchTasks(): Promise<{ ok: boolean; tasks: import('../types/ayat.ts').TaskRecord[] }> {
-  const res = await fetch('/api/tasks');
+  const res = await apiFetch('/api/tasks');
   return res.json();
 }
 
@@ -532,7 +619,7 @@ export async function createTaskRecord(payload: {
   objective: string;
   assignedAgent?: string;
 }): Promise<{ ok: boolean; task?: import('../types/ayat.ts').TaskRecord; error?: string }> {
-  const res = await fetch('/api/tasks', {
+  const res = await apiFetch('/api/tasks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -544,7 +631,7 @@ export async function transitionTaskRecord(
   id: string,
   action: 'pause' | 'resume' | 'cancel',
 ): Promise<{ ok: boolean; task?: import('../types/ayat.ts').TaskRecord }> {
-  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+  const res = await apiFetch(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
   return res.json();
 }
 
@@ -552,7 +639,7 @@ export async function fetchSchedules(): Promise<{
   ok: boolean;
   schedules: import('../types/ayat.ts').ScheduleRecord[];
 }> {
-  const res = await fetch('/api/schedules');
+  const res = await apiFetch('/api/schedules');
   return res.json();
 }
 
@@ -562,7 +649,7 @@ export async function createScheduleRecord(payload: {
   action: string;
   channel: string;
 }): Promise<{ ok: boolean; schedule?: import('../types/ayat.ts').ScheduleRecord; error?: string }> {
-  const res = await fetch('/api/schedules', {
+  const res = await apiFetch('/api/schedules', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -571,12 +658,12 @@ export async function createScheduleRecord(payload: {
 }
 
 export async function toggleScheduleRecord(id: string): Promise<{ ok: boolean; enabled?: boolean }> {
-  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+  const res = await apiFetch(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
   return res.json();
 }
 
 export async function deleteScheduleRecord(id: string): Promise<{ ok: boolean }> {
-  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
   return res.json();
 }
 
@@ -584,7 +671,7 @@ export async function fetchRuntimeTools(): Promise<{
   ok: boolean;
   tools: { name: string; description: string; riskTier: string; enabled: boolean }[];
 }> {
-  const res = await fetch('/api/tools');
+  const res = await apiFetch('/api/tools');
   return res.json();
 }
 
@@ -592,7 +679,7 @@ export async function executeRuntimeTool(
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; status?: string; result?: unknown; error?: string }> {
-  const res = await fetch(`/api/tools/${encodeURIComponent(name)}/execute`, {
+  const res = await apiFetch(`/api/tools/${encodeURIComponent(name)}/execute`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ arguments: args }),
@@ -604,7 +691,7 @@ export async function fetchMcpServers(): Promise<{
   ok: boolean;
   servers: import('../types/ayat.ts').McpServerRecord[];
 }> {
-  const res = await fetch('/api/mcp/servers');
+  const res = await apiFetch('/api/mcp/servers');
   return res.json();
 }
 
@@ -614,7 +701,7 @@ export async function connectMcpServer(payload: {
   endpoint: string;
   capabilities?: string[];
 }): Promise<{ ok: boolean; server?: import('../types/ayat.ts').McpServerRecord; error?: string }> {
-  const res = await fetch('/api/mcp/servers/connect', {
+  const res = await apiFetch('/api/mcp/servers/connect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -623,7 +710,7 @@ export async function connectMcpServer(payload: {
 }
 
 export async function disconnectMcpServer(id: string): Promise<{ ok: boolean }> {
-  const res = await fetch('/api/mcp/servers/disconnect', {
+  const res = await apiFetch('/api/mcp/servers/disconnect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id }),
@@ -635,7 +722,7 @@ export async function fetchBackups(): Promise<{
   ok: boolean;
   snapshots: import('../types/ayat.ts').BackupSnapshot[];
 }> {
-  const res = await fetch('/api/backups');
+  const res = await apiFetch('/api/backups');
   return res.json();
 }
 
@@ -644,7 +731,7 @@ export async function createLiveBackup(): Promise<{
   snapshot?: import('../types/ayat.ts').BackupSnapshot;
   error?: string;
 }> {
-  const res = await fetch('/api/backups/create', { method: 'POST' });
+  const res = await apiFetch('/api/backups/create', { method: 'POST' });
   return res.json();
 }
 
@@ -654,7 +741,7 @@ export async function verifyLiveBackup(id: string): Promise<{
   sha256Match?: boolean;
   error?: string;
 }> {
-  const res = await fetch(`/api/backups/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+  const res = await apiFetch(`/api/backups/${encodeURIComponent(id)}/verify`, { method: 'POST' });
   return res.json();
 }
 
@@ -662,7 +749,7 @@ export async function fetchAuditEvents(limit = 120): Promise<{
   ok: boolean;
   events: CanonicalEventEnvelope[];
 }> {
-  const res = await fetch(`/api/audit?limit=${limit}`);
+  const res = await apiFetch(`/api/audit?limit=${limit}`);
   return res.json();
 }
 
@@ -670,7 +757,7 @@ export async function triggerVoiceBargeIn(reason = 'studio_barge_in_trigger'): P
   ok: boolean;
   result?: { flushedChunks: number; ttsCancelled: boolean; state: string };
 }> {
-  const res = await fetch('/api/voice/interrupt', {
+  const res = await apiFetch('/api/voice/interrupt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
@@ -682,43 +769,210 @@ export async function fetchLiveIntegrations(): Promise<{
   ok: boolean;
   connectors: import('../types/ayat.ts').IntegrationConnector[];
 }> {
-  const res = await fetch('/api/integrations');
+  const res = await apiFetch('/api/integrations');
   return res.json();
 }
 
 export async function selectPreferredProvider(providerId: string): Promise<{ ok: boolean; providerId?: string }> {
-  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/select`, { method: 'POST' });
+  const res = await apiFetch(`/api/providers/${encodeURIComponent(providerId)}/select`, { method: 'POST' });
+  return res.json();
+}
+
+export interface CompanionProfilePreset {
+  id: string;
+  label: string;
+  description: string;
+  mood: string;
+  warmth: number;
+  confidence: number;
+  humor: number;
+  formality: number;
+  expressiveness: number;
+  proactivity: number;
+  affection: number;
+  sensibility: number;
+  responseLength: 'concise' | 'balanced' | 'detailed';
+  voiceStyle: string;
+  speakingSpeed: number;
+  initiative: 'reactive' | 'balanced' | 'proactive';
+}
+
+export interface CompanionStateData {
+  profileId: string;
+  mood: string;
+  warmth: number;
+  confidence: number;
+  humor: number;
+  formality: number;
+  expressiveness: number;
+  proactivity: number;
+  affection: number;
+  sensibility: number;
+  responseLength: string;
+  voiceStyle: string;
+  speakingSpeed: number;
+  initiative: string;
+  activeActivity: string;
+  interruptionState: string;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  lastGreetingAt: string | null;
+  lastGreetingSlot: string | null;
+  lastSocialIntent: string;
+  lastInteractionAt: string | null;
+}
+
+export async function fetchCompanionProfiles(): Promise<{
+  ok: boolean;
+  emotions: string[];
+  profiles: CompanionProfilePreset[];
+}> {
+  const res = await apiFetch('/api/companion/profiles');
   return res.json();
 }
 
 export async function fetchCompanionState(): Promise<{
   ok: boolean;
-  companion?: {
-    mood: string;
-    warmth: number;
-    confidence: number;
-    humor: number;
-    formality: number;
-    expressiveness: number;
-    proactivity: number;
-    responseLength: string;
-    voiceStyle: string;
-    speakingSpeed: number;
-    initiative: string;
-    activeActivity: string;
-    interruptionState: string;
-    lastInteractionAt: string | null;
-  };
+  companion?: CompanionStateData;
+  error?: string;
 }> {
-  const res = await fetch('/api/companion');
+  const res = await apiFetch('/api/companion');
   return res.json();
 }
 
-export async function updateCompanionState(patch: Record<string, unknown>): Promise<{ ok: boolean; companion?: Record<string, unknown> }> {
-  const res = await fetch('/api/companion', {
+export async function updateCompanionState(
+  patch: Record<string, unknown>,
+): Promise<{ ok: boolean; companion?: CompanionStateData; error?: string }> {
+  const res = await apiFetch('/api/companion', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
+  });
+  return res.json();
+}
+
+export async function triggerCompanionGreeting(payload: {
+  language?: SpokenLanguage;
+  force?: boolean;
+} = {}): Promise<{
+  ok: boolean;
+  suppressed?: boolean;
+  reason?: string;
+  slot?: string;
+  returningUser?: boolean;
+  language?: string;
+  greeting?: string;
+  deliveredAt?: string;
+  companion?: CompanionStateData;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/companion/greeting', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export interface ResearchDiscoveryRecord {
+  id: string;
+  title: string;
+  category: string;
+  sourceUrl: string;
+  score: number;
+  license: string;
+  costPolicy: string;
+  summary: string;
+  benchmarkNote: string;
+  decision: 'pending' | 'approved_for_review' | 'deferred' | 'rejected';
+  topic: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchResearchDiscoveries(limit = 30): Promise<{
+  ok: boolean;
+  discoveries: ResearchDiscoveryRecord[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/research/discoveries?limit=${limit}`);
+  return res.json();
+}
+
+export async function runResearchDiscovery(topic = 'silero vad piper tts fast mcp python'): Promise<{
+  ok: boolean;
+  status?: string;
+  discoveredCount?: number;
+  warnings?: string[];
+  discoveries?: ResearchDiscoveryRecord[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/research/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic }),
+  });
+  return res.json();
+}
+
+export async function decideResearchDiscovery(
+  id: string,
+  decision: 'approved_for_review' | 'deferred' | 'rejected',
+): Promise<{ ok: boolean; id?: string; decision?: string; error?: string }> {
+  const res = await apiFetch(`/api/research/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+  return res.json();
+}
+
+export async function synthesizeSarvamTts(
+  text: string,
+  language: SpokenLanguage = 'hinglish',
+): Promise<{
+  ok: boolean;
+  providerId?: string;
+  language?: string;
+  latencyMs?: number;
+  audioBase64?: string | null;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/speech/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, language }),
+  });
+  return res.json();
+}
+
+export async function validateGatewayConfig(vad: VadSettings): Promise<{
+  valid: boolean;
+  errors: string[];
+}> {
+  const res = await apiFetch('/api/gateway/validate-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vad }),
+  });
+  return res.json();
+}
+
+export async function verifyUtf8RoundTrip(
+  text: string,
+  lang: string,
+): Promise<{
+  ok: boolean;
+  text?: string;
+  byteLength?: number;
+  charLength?: number;
+  preservedZwnj?: boolean;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/text/echo-utf8', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, lang }),
   });
   return res.json();
 }
@@ -729,11 +983,543 @@ export async function probeMcpServer(id: string): Promise<{
   discoveredTools?: string[];
   error?: string;
 }> {
-  const res = await fetch(`/api/mcp/servers/${encodeURIComponent(id)}/probe`, { method: 'POST' });
+  const res = await apiFetch(`/api/mcp/servers/${encodeURIComponent(id)}/probe`, { method: 'POST' });
   return res.json();
 }
 
 export async function triggerComputerEmergencyStop(): Promise<{ ok: boolean; emergencyStopped?: boolean }> {
-  const res = await fetch('/api/computer/emergency-stop', { method: 'POST' });
+  const res = await apiFetch('/api/computer/emergency-stop', { method: 'POST' });
   return res.json();
 }
+
+export async function fetchSystemHealth(): Promise<import('../types/ayat.ts').SystemHealthPayload> {
+  const res = await apiFetch('/api/health');
+  if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchWorkerStatus(): Promise<import('../types/ayat.ts').WorkerStatusPayload> {
+  const res = await apiFetch('/api/worker/status');
+  return res.json();
+}
+
+export async function runWorkerOnce(): Promise<{
+  ok: boolean;
+  processed?: number;
+  worker?: import('../types/ayat.ts').WorkerStatusPayload['worker'];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/worker/run-once', { method: 'POST' });
+  return res.json();
+}
+
+export async function fetchToolHistory(limit = 30): Promise<{
+  ok: boolean;
+  history: import('../types/ayat.ts').ToolExecutionHistoryItem[];
+}> {
+  const res = await apiFetch(`/api/tools/history?limit=${limit}`);
+  return res.json();
+}
+
+export async function fetchVoiceStatus(): Promise<import('../types/ayat.ts').VoiceStatusPayload> {
+  const res = await apiFetch('/api/voice/status');
+  return res.json();
+}
+
+export async function fetchComputerDiagnostics(): Promise<import('../types/ayat.ts').ComputerDiagnosticsPayload> {
+  const res = await apiFetch('/api/computer/diagnostics');
+  return res.json();
+}
+
+export async function resumeComputerControl(): Promise<{
+  ok: boolean;
+  emergencyStopped?: boolean;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/computer/resume', { method: 'POST' });
+  return res.json();
+}
+
+export async function fetchAuthStatus(): Promise<import('../types/ayat.ts').OwnerAuthStatusPayload> {
+  const res = await apiFetch('/api/auth/status');
+  return res.json();
+}
+
+export async function claimOwnerPasscode(passcode: string): Promise<{
+  ok: boolean;
+  token?: string;
+  expiresAt?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/auth/claim', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  const data = await res.json();
+  if (data.ok && data.token) setOwnerSessionToken(data.token);
+  return data;
+}
+
+export async function loginOwnerPasscode(passcode: string): Promise<{
+  ok: boolean;
+  token?: string;
+  expiresAt?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  const data = await res.json();
+  if (data.ok && data.token) setOwnerSessionToken(data.token);
+  return data;
+}
+
+export async function logoutOwnerSession(): Promise<{ ok: boolean }> {
+  const res = await apiFetch('/api/auth/logout', { method: 'POST' });
+  setOwnerSessionToken(null);
+  return res.json();
+}
+
+export async function fetchApprovals(): Promise<{
+  ok: boolean;
+  approvals: ApprovalRequest[];
+}> {
+  const res = await apiFetch('/api/approvals');
+  return res.json();
+}
+
+export async function createApprovalRequest(payload: {
+  id?: string;
+  actionType: ApprovalRequest['actionType'];
+  title: string;
+  description: string;
+  target: string;
+  riskTier: ApprovalRequest['riskTier'];
+  requestedBy?: string;
+  taskId?: string;
+}): Promise<{ ok: boolean; id?: string; approval?: ApprovalRequest; error?: string }> {
+  const res = await apiFetch('/api/approvals', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function decideApproval(
+  id: string,
+  decision: 'approved' | 'rejected',
+): Promise<{
+  ok: boolean;
+  approvalToken?: string | null;
+  unblockedTaskIds?: string[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/approvals/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+  return res.json();
+}
+
+export const updateCompanionStateAuthed = updateCompanionState;
+export const probeMcpServerAuthed = probeMcpServer;
+
+export async function fetchEvolveOverview(): Promise<import('../types/ayat.ts').EvolutionOverviewPayload> {
+  const res = await apiFetch('/api/evolve/overview');
+  if (!res.ok) throw new Error(`Evolution overview failed (${res.status})`);
+  return res.json();
+}
+
+export async function runArchitectureScan(): Promise<{
+  ok: boolean;
+  scan?: { openDefectsCount: number; defects: import('../types/ayat.ts').EngineeringDefectItem[] };
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/scan', { method: 'POST' });
+  return res.json();
+}
+
+export async function setEvolveAutonomyLevel(level: number): Promise<{
+  ok: boolean;
+  autonomyLevel?: number;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/autonomy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ level }),
+  });
+  return res.json();
+}
+
+export async function createCustomSkill(payload: {
+  name: string;
+  domain: string;
+  description: string;
+  instructions: string;
+  validationCmd?: string;
+  activationKeywords?: string[];
+}): Promise<{ ok: boolean; skill?: import('../types/ayat.ts').EngineeringSkillItem; error?: string }> {
+  const res = await apiFetch('/api/evolve/skills/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function evaluateSkill(name: string): Promise<{
+  ok: boolean;
+  passRate?: number;
+  durationMs?: number;
+  checks?: { check: string; passed: boolean }[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/evolve/skills/${encodeURIComponent(name)}/evaluate`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function evolveSkillVersion(
+  name: string,
+  payload: { improvementNote: string; action?: 'upgrade' | 'retire' | 'restore'; targetVersion?: number },
+): Promise<{
+  ok: boolean;
+  newVersion?: number;
+  previousVersion?: number;
+  reverted?: boolean;
+  reason?: string;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/evolve/skills/${encodeURIComponent(name)}/evolve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function runAutonomousEngineeringCycle(payload: {
+  title: string;
+  objective: string;
+  targetDomain?: string;
+  autonomyLevel?: number;
+  candidateModuleName?: string;
+}): Promise<{
+  ok: boolean;
+  awaitingApproval?: boolean;
+  approvalId?: string;
+  run?: import('../types/ayat.ts').EngineeringRunItem;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function rollbackEngineeringRun(runId: string): Promise<{
+  ok: boolean;
+  runId?: string;
+  status?: string;
+  restoredFiles?: string[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/rollback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId }),
+  });
+  return res.json();
+}
+
+export async function fetchBackendPhases(): Promise<{
+  ok: boolean;
+  authority: string;
+  total: number;
+  stats: import('../types/ayat.ts').PhaseMatrixStats;
+  phases: import('../types/ayat.ts').PhaseRecord[];
+  checkedAt: string;
+}> {
+  const res = await apiFetch('/api/phases');
+  if (!res.ok) throw new Error(`Failed to fetch backend phases (${res.status})`);
+  return res.json();
+}
+
+export async function executeBackendPhase(
+  phase: number,
+  payload: Record<string, unknown> = {},
+): Promise<{
+  ok: boolean;
+  runId?: string;
+  phaseNum?: number;
+  capabilityKey?: string;
+  status?: string;
+  verified?: boolean;
+  latencyMs?: number;
+  executedAt?: string;
+  output?: Record<string, unknown>;
+  phase?: import('../types/ayat.ts').PhaseRecord;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/phases/${phase}/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function verifyAllBackendPhases(): Promise<{
+  ok: boolean;
+  total: number;
+  verifiedRuns: number;
+  windowsHostGated: number;
+  failedRuns: number;
+  stats: import('../types/ayat.ts').PhaseMatrixStats;
+  phases: import('../types/ayat.ts').PhaseRecord[];
+  verifiedAt: string;
+}> {
+  const res = await apiFetch('/api/phases/verify-all', { method: 'POST' });
+  if (!res.ok) throw new Error(`Verify-all phases failed (${res.status})`);
+  return res.json();
+}
+
+export async function unifiedBackendSearch(
+  query: string,
+  limit = 25,
+): Promise<{
+  ok: boolean;
+  query: string;
+  totalHits: number;
+  results: import('../types/ayat.ts').UnifiedSearchHit[];
+}> {
+  const res = await apiFetch(`/api/search/unified?q=${encodeURIComponent(query)}&limit=${limit}`);
+  return res.json();
+}
+
+export async function indexWorkspaceDocs(subdir = ''): Promise<{
+  ok: boolean;
+  indexedCount?: number;
+  sampleFiles?: { path: string; title: string; sizeBytes: number; sha256: string }[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/docs/index', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subdir }),
+  });
+  return res.json();
+}
+
+export async function searchWorkspaceDocs(query: string): Promise<{
+  ok: boolean;
+  count: number;
+  matches: { path: string; title: string; snippet?: string; citation: string; sha256?: string }[];
+}> {
+  const res = await apiFetch(`/api/docs/search?q=${encodeURIComponent(query)}`);
+  return res.json();
+}
+
+export async function fetchAnalyticsSummary(): Promise<{
+  ok: boolean;
+  schemaVersion: number;
+  tableCounts: Record<string, number>;
+  toolLatencyStats: { sampleSize: number; avgMs: number; maxMs: number };
+}> {
+  const res = await apiFetch('/api/analytics/summary');
+  return res.json();
+}
+
+export async function fetchDailyBrief(language: SpokenLanguage = 'hinglish'): Promise<{
+  ok: boolean;
+  headline: string;
+  counts: Record<string, number>;
+  activeTasks: { id: string; title: string; state: string; progress: number; checkpoint: string }[];
+}> {
+  const res = await apiFetch(`/api/brief/daily?language=${encodeURIComponent(language)}`);
+  return res.json();
+}
+
+export async function fetchSupervisorDiagnostics(): Promise<
+  import('../types/ayat.ts').SupervisorDiagnosticsPayload
+> {
+  const res = await apiFetch('/api/supervisor/diagnostics');
+  return res.json();
+}
+
+export async function runSupervisorRepair(maxTier = 2): Promise<{
+  ok: boolean;
+  resolvedCount?: number;
+  docsReindexed?: number;
+  tier3AwaitingApproval?: number;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/supervisor/repair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ maxTier }),
+  });
+  return res.json();
+}
+
+export async function updateVoiceConfig(payload: {
+  threshold?: number;
+  minSpeechMs?: number;
+  minSilenceMs?: number;
+  maxSpeechS?: number;
+  wakeWordEnabled?: boolean;
+  wakeWordPhrase?: string;
+  spokenLanguage?: SpokenLanguage;
+  bargeInEnabled?: boolean;
+}): Promise<import('../types/ayat.ts').VoiceStatusPayload> {
+  const res = await apiFetch('/api/voice/config', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function fetchPairedDevices(): Promise<{
+  ok: boolean;
+  devices: PairedDevice[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/devices/pairing');
+  return res.json();
+}
+
+export async function createDevicePairingChallenge(payload: {
+  name: string;
+  platform: PairedDevice['platform'];
+  remoteMicGranted: boolean;
+  pushCategories?: string[];
+}): Promise<{
+  ok: boolean;
+  device?: PairedDevice;
+  challengeCode?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/devices/pairing/challenge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function verifyDevicePairingCode(
+  id: string,
+  code: string,
+  trustLevel: 'owner_verified' | 'read_only' = 'owner_verified',
+): Promise<{
+  ok: boolean;
+  id?: string;
+  trustLevel?: string;
+  activeSession?: boolean;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/devices/pairing/${encodeURIComponent(id)}/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, trustLevel }),
+  });
+  return res.json();
+}
+
+export async function revokePairedDevice(id: string): Promise<{
+  ok: boolean;
+  id?: string;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/devices/pairing/${encodeURIComponent(id)}/revoke`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function fetchControlPlaneStatus(): Promise<ControlPlaneStatusPayload> {
+  const res = await apiFetch('/api/control-plane/status');
+  return res.json();
+}
+
+export async function setAutonomyMode(
+  autonomyMode: AutonomyMode,
+): Promise<{ ok: boolean; autonomyMode?: AutonomyMode; status?: ControlPlaneStatusPayload; error?: string }> {
+  const res = await apiFetch('/api/control-plane/autonomy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ autonomyMode }),
+  });
+  return res.json();
+}
+
+export async function setControlPolicy(payload: {
+  targetId: string;
+  targetType?: string;
+  decision: 'allow' | 'ask_every_time' | 'deny';
+  scope?: string;
+}): Promise<{ ok: boolean; status?: ControlPlaneStatusPayload; error?: string }> {
+  const res = await apiFetch('/api/control-plane/policies', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function updateExecutionBudgets(payload: {
+  maxLlmCallsSession?: number;
+  maxTokensDay?: number;
+  maxExecutionTimeoutSeconds?: number;
+  maxConcurrentTasks?: number;
+}): Promise<{ ok: boolean; budgets?: ControlPlaneStatusPayload['budgets']; error?: string }> {
+  const res = await apiFetch('/api/control-plane/budgets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function resetControlUsage(): Promise<{
+  ok: boolean;
+  budgets?: ControlPlaneStatusPayload['budgets'];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/control-plane/reset-usage', { method: 'POST' });
+  return res.json();
+}
+
+export async function triggerEmergencyStopAll(
+  reason = 'Emergency kill switch activated from Studio',
+): Promise<{ ok: boolean; emergencyStopped?: boolean; error?: string }> {
+  const res = await apiFetch('/api/control-plane/emergency-stop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return res.json();
+}
+
+export async function resumeControlPlane(
+  reason = 'Normal operation resumed by owner',
+): Promise<{ ok: boolean; emergencyStopped?: boolean; error?: string }> {
+  const res = await apiFetch('/api/control-plane/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return res.json();
+}
+
+

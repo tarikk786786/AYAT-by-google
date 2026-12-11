@@ -1,7 +1,8 @@
-# AYAT Core Runtime — Python 3.11+ Dependencies (Windows Local-First, No Ollama Required)
-# Verified permissively licensed baseline per AYAT 92-Phase Master Specification.
+# AYAT Core Runtime — Python 3.11+ Dependencies ($0 Free & Open-Source, No Paid Services)
+# License Audit: Core stack is MIT/BSD/Apache-2.0/PSF; PySide6 is LGPL-3.0 (dynamic Qt linking);
+# edge-tts is GPL-3.0/LGPL-3.0 (kept optional; MIT piper-tts recommended for offline distribution).
 
-# Core API & Async Runtime
+# Core API & Async Runtime (MIT / BSD-3 / Apache-2.0)
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
@@ -12,32 +13,33 @@ tenacity>=9.0.0
 apscheduler>=3.10.4
 structlog>=24.4.0
 
-# Persistence & Migrations (SQLite + FTS5 built into Python stdlib)
+# Persistence & Migrations (SQLite + FTS5 built into Python stdlib; MIT sqlalchemy/alembic)
 sqlalchemy>=2.0.36
 alembic>=1.14.0
 
-# Security & Windows Secret Protection
+# Security & Windows Secret Protection (Apache-2.0 / BSD-3 / MIT)
 cryptography>=43.0.3
 keyring>=25.5.0
 
-# Voice Pipeline (Hinglish & Urdu Only; Silero VAD + faster-whisper + Piper/Edge TTS)
+# Voice Pipeline (Hinglish & Urdu Only; MIT/BSD core + optional edge-tts GPL/LGPL runtime)
 onnxruntime>=1.19.2
 sounddevice>=0.5.1
 numpy>=1.26.4
 faster-whisper>=1.1.0
+# Optional unofficial cloud-free TTS (GPL-3.0/LGPL-3.0; omit if redistributing strictly permissive binaries)
 edge-tts>=6.1.17
-# Optional local wake word & Piper Urdu (install after verifying voice model license):
+# Optional local wake word (Apache-2.0) & Piper Urdu TTS (MIT):
 # openwakeword>=0.6.0
 # piper-tts>=1.2.0
 
-# Windows Desktop UI (Qt6) & Hardware / Automation (install on Windows 10/11 target)
+# Windows Desktop UI (PySide6 = LGPL-3.0) & Hardware / Automation (BSD-3 / PSF / Apache-2.0)
 PySide6>=6.8.0; platform_system == "Windows"
 psutil>=6.1.0
 pywinauto>=0.6.8; platform_system == "Windows"
 pywin32>=308; platform_system == "Windows"
 playwright>=1.49.0
 
-# Packaging & Testing
+# Packaging & Testing (MIT / GPL-2.0-with-runtime-exception PyInstaller)
 pytest>=8.3.3
 pytest-asyncio>=0.24.0
 pyinstaller>=6.11.0; platform_system == "Windows"

@@ -66,12 +66,13 @@ export interface CanonicalEventEnvelope<T = Record<string, unknown>> {
     | 'voice_pipeline'
     | 'provider_router'
     | 'permission_engine'
+    | 'evolve_engine'
+    | 'phase_engine'
     | 'studio_ui';
   type: string;
   schemaVersion: '1.0';
   correlationId: string;
   payload: T;
-  isSample?: boolean;
 }
 
 export type ProviderCategory =
@@ -132,7 +133,6 @@ export interface ProviderRegistryItem {
   lastError?: string | null;
   discoveredModels?: string[];
   activeBaseUrl?: string;
-  isSample?: boolean;
 }
 
 export interface ProviderHealthCheckResponse {
@@ -171,7 +171,6 @@ export interface ChatMessage {
   providerUsed?: string;
   toolActivity?: { name: string; status: 'completed' | 'blocked' | 'sample'; summary: string }[];
   memoryRefs?: string[];
-  isSample?: boolean;
 }
 
 export interface ToolManifest {
@@ -187,7 +186,6 @@ export interface ToolManifest {
   enabled: boolean;
   description: string;
   lastLog?: string;
-  isSample?: boolean;
 }
 
 export type TaskLifecycleState =
@@ -212,7 +210,6 @@ export interface TaskRecord {
   requiresApprovalAction?: string;
   logs: string[];
   artifacts: string[];
-  isSample?: boolean;
 }
 
 export interface ResearchSession {
@@ -231,7 +228,6 @@ export interface ResearchSession {
   }[];
   contradictions: string[];
   synthesis: string;
-  isSample?: boolean;
 }
 
 export interface DesktopWindowItem {
@@ -241,7 +237,6 @@ export interface DesktopWindowItem {
   displayId: string;
   state: 'focused' | 'open' | 'minimized';
   pid: number;
-  isSample?: boolean;
 }
 
 export interface HardwareSnapshot {
@@ -260,7 +255,6 @@ export interface HardwareSnapshot {
   displays: { id: string; label: string; resolution: string; primary: boolean }[];
   audioInputs: string[];
   audioOutputs: string[];
-  isSample?: boolean;
 }
 
 export interface IntegrationConnector {
@@ -273,19 +267,19 @@ export interface IntegrationConnector {
   writeRequiresConfirmation: boolean;
   envVarName?: string;
   lastSync: string | null;
-  isSample?: boolean;
 }
 
 export interface PairedDevice {
   id: string;
   name: string;
   platform: 'Android' | 'iOS' | 'Windows Desktop' | 'Web Tablet';
-  trustLevel: 'owner_verified' | 'read_only' | 'pending_challenge';
+  trustLevel: 'owner_verified' | 'read_only' | 'pending_challenge' | 'revoked';
   lastSeen: string;
   remoteMicGranted: boolean;
   pushCategories: string[];
   activeSession: boolean;
-  isSample?: boolean;
+  revokedAt?: string | null;
+  createdAt?: string;
 }
 
 export interface MemoryRecord {
@@ -297,7 +291,6 @@ export interface MemoryRecord {
   confidence: number;
   retentionDays: number | 'indefinite';
   secretsExcluded: boolean;
-  isSample?: boolean;
 }
 
 export interface PermissionRule {
@@ -326,7 +319,6 @@ export interface ApprovalRequest {
   requestedBy: string;
   requestedAt: string;
   status: 'pending' | 'approved' | 'rejected';
-  isSample?: boolean;
 }
 
 export interface BackupSnapshot {
@@ -340,7 +332,6 @@ export interface BackupSnapshot {
   restoreDrillPassed: boolean;
   includes: string[];
   excludes: string[];
-  isSample?: boolean;
 }
 
 export interface UpdateRelease {
@@ -351,7 +342,6 @@ export interface UpdateRelease {
   signatureStatus: 'verified' | 'unverified' | 'sample';
   rollbackAvailable: boolean;
   notes: string[];
-  isSample?: boolean;
 }
 
 export interface DailyProposal {
@@ -364,7 +354,6 @@ export interface DailyProposal {
   summary: string;
   benchmarkNote: string;
   decision: 'pending' | 'approved_for_review' | 'deferred' | 'rejected';
-  isSample?: boolean;
 }
 
 export interface AyatSkillRecord {
@@ -383,7 +372,6 @@ export interface CodingAgentRecord {
   ownedPaths: string[];
   state: 'idle' | 'queued' | 'review_required';
   lastReport: string;
-  isSample?: boolean;
 }
 
 export type PhaseGroup =
@@ -407,6 +395,27 @@ export type PhaseStatus =
   | 'Blocked'
   | 'Complete';
 
+export interface PhaseLastRunRecord {
+  runId: string;
+  status: string;
+  verified: boolean;
+  latencyMs: number;
+  executedAt: string;
+  output?: Record<string, unknown>;
+}
+
+export interface PhaseBackendMetadata {
+  capabilityKey: string;
+  module: string;
+  tools: string[];
+  endpoints: string[];
+  dbTables: string[];
+  requiresWindowsHost: boolean;
+  requiresExternalCredentials: boolean;
+  handlerRegistered: boolean;
+  lastRun?: PhaseLastRunRecord | null;
+}
+
 export interface PhaseRecord {
   phase: number;
   title: string;
@@ -420,6 +429,46 @@ export interface PhaseRecord {
   knownLimitations: string;
   optional?: boolean;
   buildTimeOnly?: boolean;
+  backend?: PhaseBackendMetadata;
+}
+
+export interface PhaseMatrixStats {
+  tested: number;
+  implemented: number;
+  prototype: number;
+  notStarted: number;
+  blocked: number;
+}
+
+export interface UnifiedSearchHit {
+  domain: 'memory' | 'document' | 'task' | 'skill' | 'audit' | 'tool' | 'phase';
+  id: string;
+  phase?: number;
+  title: string;
+  subtitle: string;
+  screen: ScreenId;
+}
+
+export interface SupervisorErrorItem {
+  id: string;
+  source: string;
+  severity: string;
+  tier: number;
+  summary: string;
+  resolutionAction: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface SupervisorDiagnosticsPayload {
+  ok: boolean;
+  dbIntegrity: string;
+  backupDirWritable: boolean;
+  openDefects: number;
+  openErrorsCount: number;
+  repairTiersPolicy: Record<string, string>;
+  errorInbox: SupervisorErrorItem[];
 }
 
 export interface AppearanceConfig {
@@ -455,7 +504,6 @@ export interface ScheduleRecord {
   enabled: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
-  isSample?: boolean;
 }
 
 export interface McpServerRecord {
@@ -493,5 +541,279 @@ export interface SystemMetricsSnapshot {
   nodeVersion: string;
   ollamaRequired: boolean;
   checkedAt: string;
+}
+
+export interface SystemHealthPayload {
+  ok: boolean;
+  gatewayOk: boolean;
+  pythonRuntimeOk: boolean;
+  executionMode: string;
+  schemaVersion: number | null;
+  dbIntegrity: string;
+  counts: Record<string, number>;
+  runtimeEnvironment: 'cloud_preview' | 'local_host';
+  configuredCloudProviders: string[];
+  components: {
+    gateway: { status: string; uptimeSec: number };
+    pythonRuntime: {
+      status: string;
+      pid: number | null;
+      executable: string;
+      version: string;
+      venvActive: boolean;
+      restartCount: number;
+      uptimeMs: number;
+    };
+    database: { status: string; schemaVersion: number | null; integrity: string };
+    aiBrain: { status: string; authority: string; configuredProviders: string[] };
+    voiceEngine: { status: string; hardwareAudio: string };
+    toolRegistry: { status: string };
+    mcpConnectivity: { status: string; registeredServers: number; connectedServers: number };
+    taskWorker: { running?: boolean; ticks?: number; processed?: number; lastTickAt?: string | null };
+    windowsAutomation: { status?: string; emergencyStopped?: boolean };
+  };
+  timestamp: string;
+}
+
+export interface WorkerStatusPayload {
+  ok: boolean;
+  worker?: {
+    running: boolean;
+    ticks?: number;
+    processed?: number;
+    lastTickAt?: string | null;
+    pendingOrRunning?: number;
+  };
+}
+
+export interface ToolExecutionHistoryItem {
+  executionId: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  status: string;
+  verified: boolean;
+  output?: Record<string, unknown>;
+  latencyMs: number;
+  error?: string | null;
+  createdAt: string;
+}
+
+export interface VoiceDiagnosticsDetails {
+  state: VoiceState;
+  spokenLanguage?: SpokenLanguage;
+  vadEngine?: string;
+  threshold?: number;
+  minSpeechMs?: number;
+  minSilenceMs?: number;
+  maxSpeechS?: number;
+  echoRejectionFloor?: number;
+  wakeWordEnabled?: boolean;
+  wakeWordPhrase?: string;
+  bargeInEnabled?: boolean;
+  bargeInCount?: number;
+  queuedAudioChunks?: number;
+  platform?: string;
+  windowsHardwareVerified?: boolean;
+  note?: string;
+  audioHardware?: {
+    status: string;
+    sounddeviceInstalled?: boolean;
+    fasterWhisperInstalled?: boolean;
+    openwakewordInstalled?: boolean;
+    inputDevices?: string[];
+    outputDevices?: string[];
+  };
+}
+
+export interface VoiceStatusPayload {
+  ok: boolean;
+  voice?: VoiceDiagnosticsDetails;
+  error?: string;
+}
+
+export type AutonomyMode = 'manual' | 'assisted' | 'supervised' | 'autonomous';
+
+export interface ControlPolicyRule {
+  targetId: string;
+  targetType: string;
+  decision: 'allow' | 'ask_every_time' | 'deny';
+  scope: string;
+  updatedAt: string;
+}
+
+export interface ExecutionBudgets {
+  autonomyMode: AutonomyMode;
+  maxLlmCallsSession: number;
+  maxTokensDay: number;
+  maxExecutionTimeoutSeconds: number;
+  maxConcurrentTasks: number;
+  sessionLlmCalls: number;
+  dailyTokensUsed: number;
+  emergencyLocked: boolean;
+  lockedReason: string;
+  updatedAt: string;
+}
+
+export interface ControlCheckpoint {
+  id: string;
+  label: string;
+  state: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ControlPlaneStatusPayload {
+  ok: boolean;
+  autonomyMode: AutonomyMode;
+  budgets: ExecutionBudgets;
+  policies: ControlPolicyRule[];
+  domainAllowlist: string[];
+  workspaceRoot: string;
+  highImpactActions: string[];
+  emergencyLocked: boolean;
+  lockedReason: string;
+  checkpoints: ControlCheckpoint[];
+  error?: string;
+}
+
+export interface ComputerControlDetails {
+  platform: string;
+  windowsHost: boolean;
+  emergencyStopped: boolean;
+  libraries?: {
+    pywinauto: boolean;
+    playwright: boolean;
+    pyautogui: boolean;
+  };
+  status: string;
+  historyCount: number;
+}
+
+export interface ComputerDiagnosticsPayload {
+  ok: boolean;
+  computerControl?: ComputerControlDetails;
+}
+
+export interface OwnerAuthStatusPayload {
+  ok: boolean;
+  protectionActive: boolean;
+  envPasscodeConfigured: boolean;
+  claimedInDb: boolean;
+  authenticated: boolean;
+}
+
+export interface EngineeringSkillItem {
+  id: string;
+  name: string;
+  version: number;
+  versions: string[];
+  domain: string;
+  path: string;
+  activationKeywords: string[];
+  validationCmd: string;
+  passRate: number;
+  runCount: number;
+  status: string;
+  updatedAt: string;
+}
+
+export interface EngineeringAgentItem {
+  id: string;
+  role: string;
+  name: string;
+  specialty: string;
+  responsibilities: string[];
+  fileGlobs: string[];
+  skills: string[];
+  activeTaskId: string | null;
+  runsCount: number;
+  successCount: number;
+  status: string;
+  lockedFiles: string[];
+  updatedAt: string;
+}
+
+export interface EngineeringDefectItem {
+  id: string;
+  category: string;
+  severity: string;
+  filePath: string;
+  lineNum: number;
+  summary: string;
+  status: string;
+  runId: string | null;
+  detectedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface EngineeringRunItem {
+  id: string;
+  title: string;
+  objective: string;
+  phase: string;
+  autonomyLevel: number;
+  branchOrWorktree: string;
+  assignedAgents: string[];
+  selectedSkills: string[];
+  handoffs: { from: string; to: string; contract: string }[];
+  status: string;
+  preMetrics: Record<string, unknown>;
+  postMetrics: Record<string, unknown>;
+  patchSummary: string;
+  rollbackSnapshotPath: string;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EngineeringLessonItem {
+  id: string;
+  runId: string;
+  initialProblem: string;
+  agentRole: string;
+  skillsUsed: string[];
+  failedApproaches: string[];
+  successfulApproach: string;
+  metricsDelta: Record<string, unknown>;
+  lessonText: string;
+  verified: boolean;
+  createdAt: string;
+}
+
+export interface ReleaseCandidateItem {
+  id: string;
+  runId: string;
+  versionTag: string;
+  branchOrWorktree: string;
+  testPassRate: number;
+  buildOk: boolean;
+  rollbackAvailable: boolean;
+  status: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface EvolutionOverviewPayload {
+  ok: boolean;
+  autonomyLevel: number;
+  autonomyLevels: Record<string, { label: string; mutatesWorkspace: boolean; requiresApproval: boolean }>;
+  architecture: {
+    workspaceRoot: string;
+    gitPresent: boolean;
+    schemaVersion: number;
+    sqliteTables: string[];
+    frontend: { screens: string[]; components: string[]; libs: string[] };
+    gateway: { entry: string | null; routeCount: number; routes: { method: string; path: string }[] };
+    pythonRuntime: { moduleCount: number; modules: string[]; tests: string[] };
+    dependencies: { dependencies: number; devDependencies: number };
+    installedDiskSkills: string[];
+    scannedAt: string;
+  };
+  defects: EngineeringDefectItem[];
+  skills: EngineeringSkillItem[];
+  agents: EngineeringAgentItem[];
+  runs: EngineeringRunItem[];
+  lessons: EngineeringLessonItem[];
+  releaseCandidates: ReleaseCandidateItem[];
+  lastBackgroundScanAt: string | null;
 }
 

@@ -1,0 +1,16 @@
+{
+  "name": "ayat-performance-optimization",
+  "requiredSections": [
+    "## Activation Criteria",
+    "## Permitted Operations",
+    "## Forbidden Operations",
+    "## Execution Instructions",
+    "## Validation Command",
+    "## Failure Recovery Procedure"
+  ],
+  "expectedFiles": [
+    "src/components/VxeCore3D.tsx",
+    "vite.config.ts"
+  ],
+  "requireValidationCmd": true
+}

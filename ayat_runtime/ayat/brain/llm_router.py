@@ -13,6 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -274,7 +275,16 @@ class PythonLlmRouter:
         intent: str = "conversation",
         timeout_s: float = 25.0,
         on_chunk: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
+        if cancel_event and cancel_event.is_set():
+            return {
+                "ok": False,
+                "status": "cancelled",
+                "error": "Inference cancelled before dispatch.",
+                "attemptedProviders": [],
+            }
+
         chain = self.select_failover_chain(preferred_provider=preferred_provider, intent=intent)
         if not chain:
             return {
@@ -288,6 +298,14 @@ class PythonLlmRouter:
         errors: List[str] = []
 
         for pid in chain:
+            if cancel_event and cancel_event.is_set():
+                return {
+                    "ok": False,
+                    "status": "cancelled",
+                    "error": "Inference cancelled by owner.",
+                    "attemptedProviders": attempted,
+                }
+
             spec = PROVIDER_SPECS[pid]
             api_key = self._get_api_key(spec)
             if not api_key:
@@ -319,17 +337,32 @@ class PythonLlmRouter:
                 stats.prompt_tokens += int(res.get("promptTokens") or 0)
                 stats.completion_tokens += int(res.get("completionTokens") or 0)
 
+                if cancel_event and cancel_event.is_set():
+                    return {
+                        "ok": False,
+                        "status": "cancelled",
+                        "error": "Inference cancelled before streaming response.",
+                        "attemptedProviders": attempted,
+                    }
+
                 reply_text = str(res.get("reply", "")).strip()
                 if on_chunk and reply_text:
-                    # Emit smooth sentence/word chunks to downstream SSE listeners
+                    # Emit smooth sentence/word chunks to downstream SSE listeners, polling cancel_event
                     words = reply_text.split(" ")
                     buf: List[str] = []
                     for w in words:
+                        if cancel_event and cancel_event.is_set():
+                            return {
+                                "ok": False,
+                                "status": "cancelled",
+                                "error": "Response stream cancelled mid-output.",
+                                "attemptedProviders": attempted,
+                            }
                         buf.append(w)
                         if len(buf) >= 6:
                             on_chunk(" ".join(buf) + " ")
                             buf = []
-                    if buf:
+                    if buf and not (cancel_event and cancel_event.is_set()):
                         on_chunk(" ".join(buf))
 
                 return {
