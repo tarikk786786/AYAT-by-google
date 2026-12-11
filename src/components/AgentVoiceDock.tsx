@@ -12,6 +12,8 @@ interface AgentVoiceDockProps {
   frequencyData?: Uint8Array | null;
   onToggleMic?: () => void;
   onTriggerBargeIn: () => void;
+  /** @deprecated State is driven by real runtime events; this compatibility prop is intentionally ignored. */
+  onSetVoiceState?: (next: VoiceState) => void;
 }
 
 const VOICE_TRACK_STATES: VoiceState[] = [
