@@ -54,8 +54,8 @@ interface VoiceLabScreenProps {
 }
 
 interface SpeechAdapterInfo {
-  sttAdapters: { id: string; label: string; configured: boolean; mode: string }[];
-  ttsAdapters: { id: string; label: string; configured: boolean; mode: string }[];
+  sttAdapters: { id: string; label: string; configured: boolean; ready?: boolean; mode: string }[];
+  ttsAdapters: { id: string; label: string; configured: boolean; ready?: boolean; mode: string }[];
   defaultTtsProvider: string;
   defaultLanguageMode: string;
   wakeWordEnabled: boolean;
@@ -750,90 +750,23 @@ export function VoiceLabScreen({
     }
   };
 
-  const playBrowserSpeechPreview = (phrase: { text: string; language: SpokenLanguage }) => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      onSetVoiceState('speaking');
-      setBargeLog((prev) => [`Browser TTS preview started (${phrase.language})`, ...prev].slice(0, 8));
-      const utter = new SpeechSynthesisUtterance(phrase.text);
-      utter.lang = phrase.language === 'urdu' ? 'ur-PK' : 'en-IN';
-      utter.onstart = () => setSpeakingPreview(true);
-      utter.onend = () => {
-        setSpeakingPreview(false);
-        onSetVoiceState('completed');
-      };
-      utter.onerror = () => {
-        setSpeakingPreview(false);
-        onSetVoiceState('idle');
-      };
-      window.speechSynthesis.speak(utter);
+  const testLocalTts = async (text: string, language: SpokenLanguage) => {
+    if (processingVoiceRef.current || speakingRef.current) {
+      setTtsStatus('Stop the active conversation turn before running a separate TTS test.');
+      return;
     }
-  };
-
-  const testSarvamTts = async (text: string, language: SpokenLanguage) => {
+    const previousLanguage = spokenLanguageRef.current;
+    spokenLanguageRef.current = language;
     setTtsRunning(true);
-    setTtsStatus(null);
+    setTtsStatus('Generating speech with local Piper…');
+    setBargeLog((prev) => [`LOCAL PIPER TEST · ${language}`, ...prev].slice(0, 8));
     try {
-      const data = await synthesizeSarvamTts(text, language);
-      if (data.ok && data.audioBase64) {
-        const audio = new Audio(`data:audio/wav;base64,${data.audioBase64}`);
-        currentAudioRef.current = audio;
-        onSetVoiceState('speaking');
-        setSpeakingPreview(true);
-
-        let ttsRaf = 0;
-        let ttsCtx: AudioContext | null = null;
-        try {
-          ttsCtx = new AudioContext();
-          const src = ttsCtx.createMediaElementSource(audio);
-          const analyser = ttsCtx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.72;
-          src.connect(analyser);
-          analyser.connect(ttsCtx.destination);
-          const freqBuf = new Uint8Array(analyser.frequencyBinCount);
-          const timeBuf = new Float32Array(analyser.fftSize);
-          const meterTts = () => {
-            if (!currentAudioRef.current || audio.paused || audio.ended) return;
-            analyser.getByteFrequencyData(freqBuf);
-            analyser.getFloatTimeDomainData(timeBuf);
-            const rms = computeRms(timeBuf);
-            const level = Math.min(1, rms * 3.5);
-            setFreqData(new Uint8Array(freqBuf));
-            onAudioLevelChange(level);
-            ttsRaf = requestAnimationFrame(meterTts);
-          };
-          ttsRaf = requestAnimationFrame(meterTts);
-        } catch {
-          // AudioContext autoplay fallback
-        }
-
-        const cleanupTts = () => {
-          cancelAnimationFrame(ttsRaf);
-          ttsCtx?.close().catch(() => {});
-          setFreqData(null);
-          onAudioLevelChange(0);
-          setSpeakingPreview(false);
-        };
-
-        audio.onended = () => {
-          cleanupTts();
-          onSetVoiceState('completed');
-        };
-        audio.onerror = () => {
-          cleanupTts();
-          onSetVoiceState('idle');
-        };
-        audio.play().catch(() => {
-          cleanupTts();
-        });
-        setTtsStatus(`Sarvam Bulbul TTS synthesized audio in ${data.latencyMs ?? 0}ms.`);
-      } else {
-        setTtsStatus(data.error ?? 'Sarvam TTS unavailable.');
-      }
-    } catch {
-      setTtsStatus('Failed to reach /api/speech/tts.');
+      const played = await speakAssistantReply(text);
+      setTtsStatus(played
+        ? `Local Piper playback completed · ${language}`
+        : 'Local Piper test failed. Check the configured voice model and runtime status.');
     } finally {
+      spokenLanguageRef.current = previousLanguage;
       setTtsRunning(false);
     }
   };
@@ -861,7 +794,7 @@ export function VoiceLabScreen({
           <span className="text-[11px] font-mono text-[#C5A46D]">{voiceConversationStatus}</span>
         </div>
         <div className="text-[11px] text-slate-500">
-          Browser speech recognition → AYAT Python AI Brain → browser speech output. Chrome/Edge and microphone permission required; browser speech services may require internet.
+          Local MediaRecorder → local faster-whisper → AYAT Python AI Brain → local Piper WAV. No browser speech-recognition service or cloud TTS fallback is used.
         </div>
         {lastHeardText && (
           <div className="rounded-lg bg-black/20 border border-white/[0.05] p-2.5">
@@ -891,7 +824,7 @@ export function VoiceLabScreen({
           }
           subtitle={
             v?.note ??
-            'Spoken languages locked to Hinglish & Urdu. Browser mic runs locally via Web Audio; Windows WASAPI runs in Mode A.'
+            'Spoken languages locked to Hinglish & Urdu. Browser captures audio; the AYAT Python runtime performs local transcription and Piper synthesis.'
           }
           action={
             <Button size="sm" variant="secondary" onClick={() => void onRefreshVoiceStatus()}>
@@ -979,10 +912,10 @@ export function VoiceLabScreen({
                         : 'bg-amber-500/15 text-amber-300'
                   }`}
                 >
-                  {item.configured
-                    ? 'CONFIGURED'
-                    : item.mode.includes('Local')
-                      ? 'LOCAL HOST'
+                  {item.ready
+                    ? 'READY'
+                    : item.configured
+                      ? 'MODEL SET'
                       : 'NOT CONFIGURED'}
                 </span>
               </div>
@@ -1274,19 +1207,13 @@ export function VoiceLabScreen({
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => playBrowserSpeechPreview(phrase)}
+                        disabled={ttsRunning || processingVoiceRef.current}
+                        onClick={() => void testLocalTts(phrase.text, phrase.language)}
                       >
                         <Play className="h-3 w-3 text-[#C5A46D]" />
-                        <span>Browser TTS</span>
+                        <span>Local Piper</span>
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={ttsRunning}
-                        onClick={() => void testSarvamTts(phrase.text, phrase.language)}
-                      >
-                        <span>Sarvam TTS</span>
-                      </Button>
+
                     </div>
                   </div>
                 ))}
