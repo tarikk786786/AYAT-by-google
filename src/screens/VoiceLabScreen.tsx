@@ -25,6 +25,7 @@ import {
 import { computeRms } from '../lib/audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
+  streamChatMessage,
   synthesizeSarvamTts,
   transitionVoiceState,
   updateVoiceConfig,
@@ -59,6 +60,42 @@ interface SpeechAdapterInfo {
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
 }
+
+interface BrowserSpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface BrowserSpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  0?: BrowserSpeechRecognitionAlternativeLike;
+}
+
+interface BrowserSpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<BrowserSpeechRecognitionResultLike>;
+}
+
+interface BrowserSpeechRecognitionErrorLike {
+  error: string;
+  message?: string;
+}
+
+interface BrowserSpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onresult: ((event: BrowserSpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorLike) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionLike;
 
 const TEST_PHRASES: { id: string; language: SpokenLanguage; label: string; text: string }[] = [
   {
@@ -114,8 +151,12 @@ export function VoiceLabScreen({
   const [ttsRunning, setTtsRunning] = useState(false);
   const [savingVad, setSavingVad] = useState(false);
   const [speakingPreview, setSpeakingPreview] = useState(false);
+  const [voiceConversationStatus, setVoiceConversationStatus] = useState('Voice conversation is idle');
+  const [lastHeardText, setLastHeardText] = useState('');
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [lastAssistantReply, setLastAssistantReply] = useState('');
   const [bargeLog, setBargeLog] = useState<string[]>([
-    'State machine ready · IDLE -> LISTENING -> THINKING -> SPEAKING -> INTERRUPTING -> LISTENING',
+    'Voice engine ready · Browser mic → speech recognition → AYAT brain → speech output',
   ]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -123,10 +164,26 @@ export function VoiceLabScreen({
   const rafRef = useRef<number>(0);
   const vadThresholdRef = useRef<number>(vad.threshold);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognitionLike | null>(null);
+  const micActiveRef = useRef(false);
+  const processingVoiceRef = useRef(false);
+  const speakingRef = useRef(false);
+  const spokenLanguageRef = useRef<SpokenLanguage>(vad.spokenLanguage);
+  const voiceRequestAbortRef = useRef<AbortController | null>(null);
+  const recognitionRestartTimerRef = useRef<number | null>(null);
+  const utteranceTimerRef = useRef<number | null>(null);
+  const finalTranscriptRef = useRef('');
 
   useEffect(() => {
     vadThresholdRef.current = vad.threshold;
   }, [vad.threshold]);
+
+  useEffect(() => {
+    spokenLanguageRef.current = vad.spokenLanguage;
+    if (recognitionRef.current) {
+      recognitionRef.current.lang = vad.spokenLanguage === 'urdu' ? 'ur-PK' : 'hi-IN';
+    }
+  }, [vad.spokenLanguage]);
 
   useEffect(() => {
     if (!runtimeConfig) return;
@@ -182,20 +239,238 @@ export function VoiceLabScreen({
       });
   }, []);
 
+  const scheduleRecognitionRestart = () => {
+    if (
+      !micActiveRef.current ||
+      processingVoiceRef.current ||
+      speakingRef.current ||
+      !recognitionRef.current
+    ) {
+      return;
+    }
+    if (recognitionRestartTimerRef.current !== null) {
+      window.clearTimeout(recognitionRestartTimerRef.current);
+    }
+    recognitionRestartTimerRef.current = window.setTimeout(() => {
+      if (
+        !micActiveRef.current ||
+        processingVoiceRef.current ||
+        speakingRef.current ||
+        !recognitionRef.current
+      ) {
+        return;
+      }
+      try {
+        recognitionRef.current.lang = spokenLanguageRef.current === 'urdu' ? 'ur-PK' : 'hi-IN';
+        recognitionRef.current.start();
+      } catch {
+        setVoiceConversationStatus('Reconnecting browser speech recognition…');
+      }
+    }, 400);
+  };
+
+  const speakAssistantReply = (text: string) => {
+    const cleanText = text.trim();
+    if (!cleanText) {
+      processingVoiceRef.current = false;
+      scheduleRecognitionRestart();
+      return;
+    }
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setVoiceConversationStatus('Speech output is not supported in this browser.');
+      setMicError('This browser does not provide speech synthesis. Use current Chrome or Edge.');
+      processingVoiceRef.current = false;
+      onSetVoiceState('error');
+      scheduleRecognitionRestart();
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    const language = spokenLanguageRef.current;
+    const targetPrefix = language === 'urdu' ? 'ur' : 'hi';
+    const voices = synth.getVoices();
+    const preferredVoice =
+      voices.find((voice) => voice.lang.toLowerCase().startsWith(targetPrefix)) ??
+      (language === 'hinglish'
+        ? voices.find((voice) => voice.lang.toLowerCase().startsWith('en-in'))
+        : undefined);
+    utterance.lang = language === 'urdu' ? 'ur-PK' : 'hi-IN';
+    if (preferredVoice) utterance.voice = preferredVoice;
+    utterance.rate = 0.96;
+    utterance.pitch = 1.04;
+
+    utterance.onstart = () => {
+      speakingRef.current = true;
+      setSpeakingPreview(true);
+      setVoiceConversationStatus(
+        preferredVoice
+          ? 'Speaking · ' + preferredVoice.name
+          : 'Speaking · browser default voice (install a Hinglish/Urdu voice for better pronunciation)',
+      );
+      onSetVoiceState('speaking');
+    };
+    utterance.onend = () => {
+      speakingRef.current = false;
+      processingVoiceRef.current = false;
+      setSpeakingPreview(false);
+      onSetVoiceState(micActiveRef.current ? 'completed' : 'idle');
+      setVoiceConversationStatus('Reply spoken · listening again');
+      if (micActiveRef.current) scheduleRecognitionRestart();
+    };
+    utterance.onerror = (event) => {
+      speakingRef.current = false;
+      processingVoiceRef.current = false;
+      setSpeakingPreview(false);
+      setVoiceConversationStatus('Speech output failed: ' + (event.error || 'unknown error'));
+      setMicError('AYAT received a reply but the browser could not play it. Check speaker output and browser audio permissions.');
+      onSetVoiceState('error');
+      if (micActiveRef.current) scheduleRecognitionRestart();
+    };
+
+    try {
+      synth.speak(utterance);
+      setVoiceConversationStatus('Preparing speech output…');
+    } catch (err) {
+      speakingRef.current = false;
+      processingVoiceRef.current = false;
+      setVoiceConversationStatus('Speech output failed: ' + (err instanceof Error ? err.message : String(err)));
+      onSetVoiceState('error');
+      if (micActiveRef.current) scheduleRecognitionRestart();
+    }
+  };
+
+  const sendTranscriptToBrain = async (transcript: string) => {
+    const cleanTranscript = transcript.trim().split(' ').filter(Boolean).join(' ');
+    if (!cleanTranscript || processingVoiceRef.current) return;
+
+    processingVoiceRef.current = true;
+    finalTranscriptRef.current = '';
+    if (utteranceTimerRef.current !== null) {
+      window.clearTimeout(utteranceTimerRef.current);
+      utteranceTimerRef.current = null;
+    }
+    recognitionRef.current?.stop();
+    setInterimTranscript('');
+    setLastHeardText(cleanTranscript);
+    setLastAssistantReply('');
+    setVoiceConversationStatus('You spoke · AYAT brain is thinking…');
+    setBargeLog((prev) => ['HEARD: ' + cleanTranscript, ...prev].slice(0, 8));
+    onSetVoiceState('thinking');
+
+    const controller = new AbortController();
+    voiceRequestAbortRef.current = controller;
+    let streamedReply = '';
+    let responseSettled = false;
+
+    try {
+      await streamChatMessage(
+        {
+          message: cleanTranscript,
+          language: spokenLanguageRef.current,
+          sessionId: 'primary',
+        },
+        {
+          onDelta: (delta) => {
+            streamedReply += delta.text || '';
+          },
+          onDone: (done) => {
+            responseSettled = true;
+            const reply = (done.assistantMessage?.content || streamedReply).trim();
+            if (!reply) {
+              setVoiceConversationStatus('AYAT returned an empty response.');
+              setMicError('The AI provider returned no spoken response. Check Provider Hub and the runtime logs.');
+              processingVoiceRef.current = false;
+              onSetVoiceState('error');
+              if (micActiveRef.current) scheduleRecognitionRestart();
+              return;
+            }
+            setLastAssistantReply(reply);
+            setBargeLog((prev) => ['AYAT REPLIED: ' + reply, ...prev].slice(0, 8));
+            speakAssistantReply(reply);
+          },
+          onError: (error) => {
+            responseSettled = true;
+            const notice =
+              'Mujhe AI brain se connection nahi mil raha. Provider Hub mein model provider configure karke dobara try karein.';
+            setLastAssistantReply(notice);
+            setVoiceConversationStatus('AI response failed · ' + error);
+            setMicError('Speech was recognised, but the AI brain failed: ' + error);
+            speakAssistantReply(notice);
+          },
+          onCancelled: () => {
+            responseSettled = true;
+            processingVoiceRef.current = false;
+            setVoiceConversationStatus('Voice request cancelled.');
+            if (micActiveRef.current) scheduleRecognitionRestart();
+          },
+        },
+        controller.signal,
+      );
+
+      if (!responseSettled && !controller.signal.aborted) {
+        processingVoiceRef.current = false;
+        setVoiceConversationStatus('AI stream ended without a final response.');
+        setMicError('No final AI response event was received. Check the Python runtime and provider configuration.');
+        onSetVoiceState('error');
+        if (micActiveRef.current) scheduleRecognitionRestart();
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const notice =
+        'Mujhe AI brain se connection nahi mil raha. Provider Hub mein model provider configure karke dobara try karein.';
+      setLastAssistantReply(notice);
+      setVoiceConversationStatus('Voice request failed · ' + detail);
+      setMicError('Speech was recognised, but the AI request failed: ' + detail);
+      speakAssistantReply(notice);
+    } finally {
+      if (voiceRequestAbortRef.current === controller) {
+        voiceRequestAbortRef.current = null;
+      }
+    }
+  };
+
   const stopMic = () => {
+    micActiveRef.current = false;
+    processingVoiceRef.current = false;
+    speakingRef.current = false;
+    voiceRequestAbortRef.current?.abort();
+    voiceRequestAbortRef.current = null;
+    recognitionRef.current?.abort();
+    recognitionRef.current = null;
+    if (recognitionRestartTimerRef.current !== null) {
+      window.clearTimeout(recognitionRestartTimerRef.current);
+      recognitionRestartTimerRef.current = null;
+    }
+    if (utteranceTimerRef.current !== null) {
+      window.clearTimeout(utteranceTimerRef.current);
+      utteranceTimerRef.current = null;
+    }
+    finalTranscriptRef.current = '';
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
     setMicActive(false);
+    setSpeakingPreview(false);
+    setVoiceConversationStatus('Microphone off');
     setMicLevel(0);
     setRmsDb(null);
     setFreqData(null);
     onAudioLevelChange(0);
+    onSetVoiceState('idle');
   };
 
   const cancelPlayback = () => {
+    voiceRequestAbortRef.current?.abort();
+    voiceRequestAbortRef.current = null;
+    processingVoiceRef.current = false;
+    speakingRef.current = false;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -215,10 +490,16 @@ export function VoiceLabScreen({
     } else {
       setBargeLog((prev) => ['POST /api/voice/interrupt sent to Python daemon', ...prev].slice(0, 8));
     }
+    if (micActiveRef.current) scheduleRecognitionRestart();
   };
 
   useEffect(
     () => () => {
+      micActiveRef.current = false;
+      voiceRequestAbortRef.current?.abort();
+      recognitionRef.current?.abort();
+      if (recognitionRestartTimerRef.current !== null) window.clearTimeout(recognitionRestartTimerRef.current);
+      if (utteranceTimerRef.current !== null) window.clearTimeout(utteranceTimerRef.current);
       cancelAnimationFrame(rafRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
       audioCtxRef.current?.close().catch(() => {});
@@ -230,12 +511,29 @@ export function VoiceLabScreen({
   );
 
   const toggleBrowserMic = async () => {
-    if (micActive) {
+    if (micActiveRef.current) {
       stopMic();
       return;
     }
     setMicError(null);
     setVadHits(0);
+    const recognitionWindow = window as unknown as {
+      SpeechRecognition?: BrowserSpeechRecognitionConstructor;
+      webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
+    };
+    const Recognition =
+      recognitionWindow.SpeechRecognition ?? recognitionWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setMicError('Speech recognition is not supported here. Open AYAT in current Chrome or Edge over HTTPS or localhost.');
+      setVoiceConversationStatus('Browser speech recognition unavailable.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone capture requires HTTPS or localhost and a browser with MediaDevices support.');
+      setVoiceConversationStatus('Browser microphone unavailable.');
+      return;
+    }
+
     try {
       const audioConstraint: MediaTrackConstraints | boolean = selectedMicId
         ? { deviceId: { exact: selectedMicId } }
@@ -243,6 +541,7 @@ export function VoiceLabScreen({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
       await refreshDevices();
       const ctx = new AudioContext();
+      await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
@@ -252,14 +551,80 @@ export function VoiceLabScreen({
       streamRef.current = stream;
       audioCtxRef.current = ctx;
       setSampleRate(ctx.sampleRate);
+
+      const recognition = new Recognition();
+      recognition.lang = spokenLanguageRef.current === 'urdu' ? 'ur-PK' : 'hi-IN';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      recognition.onstart = () => {
+        setVoiceConversationStatus(
+          'Listening for ' + (spokenLanguageRef.current === 'urdu' ? 'Urdu' : 'Hinglish') + ' speech…',
+        );
+        onSetVoiceState('listening');
+      };
+      recognition.onresult = (event) => {
+        let finalText = '';
+        let interimText = '';
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          const text = result?.[0]?.transcript?.trim() ?? '';
+          if (!text) continue;
+          if (result.isFinal) finalText += (finalText ? ' ' : '') + text;
+          else interimText += (interimText ? ' ' : '') + text;
+        }
+        if (interimText || finalText) {
+          setInterimTranscript([finalTranscriptRef.current, interimText, finalText].filter(Boolean).join(' '));
+        }
+        if (finalText) {
+          finalTranscriptRef.current = [finalTranscriptRef.current, finalText].filter(Boolean).join(' ').trim();
+          if (utteranceTimerRef.current !== null) {
+            window.clearTimeout(utteranceTimerRef.current);
+          }
+          utteranceTimerRef.current = window.setTimeout(() => {
+            const message = finalTranscriptRef.current.trim();
+            finalTranscriptRef.current = '';
+            if (message) void sendTranscriptToBrain(message);
+          }, Math.max(900, Math.min(1800, vad.minSilenceMs + 300)));
+        }
+      };
+      recognition.onerror = (event) => {
+        if (event.error === 'no-speech' || event.error === 'aborted') return;
+        const detail = event.message ? event.error + ': ' + event.message : event.error;
+        setVoiceConversationStatus('Speech recognition error · ' + detail);
+        setMicError('Browser speech recognition failed: ' + detail);
+      };
+      recognition.onend = () => {
+        if (finalTranscriptRef.current.trim() && !processingVoiceRef.current) {
+          const message = finalTranscriptRef.current.trim();
+          finalTranscriptRef.current = '';
+          if (utteranceTimerRef.current !== null) {
+            window.clearTimeout(utteranceTimerRef.current);
+            utteranceTimerRef.current = null;
+          }
+          void sendTranscriptToBrain(message);
+          return;
+        }
+        if (micActiveRef.current && !processingVoiceRef.current && !speakingRef.current) {
+          scheduleRecognitionRestart();
+        }
+      };
+
+      recognitionRef.current = recognition;
+      micActiveRef.current = true;
+      processingVoiceRef.current = false;
+      speakingRef.current = false;
       setMicActive(true);
+      setVoiceConversationStatus('Starting browser speech recognition…');
       onSetVoiceState('listening');
+      recognition.start();
 
       const timeData = new Float32Array(analyser.fftSize);
       const freqBuf = new Uint8Array(analyser.frequencyBinCount);
       let aboveCount = 0;
       let frame = 0;
       const tick = () => {
+        if (!micActiveRef.current || !streamRef.current) return;
         analyser.getFloatTimeDomainData(timeData);
         analyser.getByteFrequencyData(freqBuf);
         const rms = computeRms(timeData);
@@ -274,19 +639,28 @@ export function VoiceLabScreen({
         }
         if (normalized >= vadThresholdRef.current) {
           aboveCount += 1;
-          if (aboveCount % 8 === 1) {
-            setVadHits((h) => h + 1);
-          }
+          if (aboveCount % 8 === 1) setVadHits((h) => h + 1);
         }
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
+      setBargeLog((prev) => ['Browser microphone + speech recognition started', ...prev].slice(0, 8));
     } catch (err) {
+      micActiveRef.current = false;
+      recognitionRef.current?.abort();
+      recognitionRef.current = null;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+      setMicActive(false);
       setMicError(
         err instanceof Error
-          ? `Browser mic unavailable or permission denied: ${err.message}`
-          : 'Unable to open browser microphone.',
+          ? 'Browser mic/speech engine unavailable: ' + err.message
+          : 'Unable to start browser microphone and speech recognition.',
       );
+      setVoiceConversationStatus('Microphone or speech engine failed to start.');
+      onSetVoiceState('error');
     }
   };
 
@@ -462,8 +836,32 @@ export function VoiceLabScreen({
         frequencyData={freqData}
         onToggleMic={() => void toggleBrowserMic()}
         onTriggerBargeIn={cancelPlayback}
-        onSetVoiceState={stepBargeIn}
       />
+
+      <div className="rounded-xl bg-[#0E1315] border border-white/[0.08] p-3.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[#F7F2E7]">Real Voice Conversation</span>
+          <span className="text-[11px] font-mono text-[#C5A46D]">{voiceConversationStatus}</span>
+        </div>
+        <div className="text-[11px] text-slate-500">
+          Browser speech recognition → AYAT Python AI Brain → browser speech output. Chrome/Edge and microphone permission required; browser speech services may require internet.
+        </div>
+        {lastHeardText && (
+          <div className="rounded-lg bg-black/20 border border-white/[0.05] p-2.5">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">You said</div>
+            <div className="text-xs text-slate-100">{lastHeardText}</div>
+          </div>
+        )}
+        {interimTranscript && (
+          <div className="text-xs text-slate-400">Hearing: {interimTranscript}</div>
+        )}
+        {lastAssistantReply && (
+          <div className="rounded-lg bg-[#103B36]/25 border border-[#C5A46D]/15 p-2.5">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">AYAT replied</div>
+            <div className="text-xs text-slate-100 whitespace-pre-wrap">{lastAssistantReply}</div>
+          </div>
+        )}
+      </div>
 
       {/* Python Daemon Voice & Audio Hardware Probe */}
       <Panel>
