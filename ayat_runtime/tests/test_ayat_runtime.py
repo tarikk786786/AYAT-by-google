@@ -1324,6 +1324,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
     def test_28_local_faster_whisper_uses_only_configured_model_path_and_cleans_audio(self) -> None:
         import base64
+        import json
         import sys
         import tempfile
         import types
