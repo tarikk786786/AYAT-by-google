@@ -67,8 +67,28 @@ class SpeechIOService:
             return None
         if not resolved.is_dir():
             return None
-        # A faster-whisper/CTranslate2 model directory must contain model.bin.
-        if not (resolved / "model.bin").is_file():
+        # A complete offline bundle must include the CTranslate2 weights, config,
+        # tokenizer and feature-extractor config. Without tokenizer.json upstream
+        # faster-whisper may fetch the Whisper tokenizer from Hugging Face.
+        required_files = (
+            "model.bin",
+            "config.json",
+            "tokenizer.json",
+            "preprocessor_config.json",
+        )
+        if any(not (resolved / name).is_file() for name in required_files):
+            return None
+        try:
+            model_config = json.loads((resolved / "config.json").read_text(encoding="utf-8"))
+            tokenizer = json.loads((resolved / "tokenizer.json").read_text(encoding="utf-8"))
+            json.loads((resolved / "preprocessor_config.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if (
+            not isinstance(model_config, dict)
+            or not {"lang_ids", "suppress_ids", "suppress_ids_begin"}.issubset(model_config)
+            or not isinstance(tokenizer, dict)
+        ):
             return None
         return resolved
 
