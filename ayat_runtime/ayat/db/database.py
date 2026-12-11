@@ -412,6 +412,19 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        8,
+        "task_worker_leases_and_retry_metadata",
+        """
+        ALTER TABLE tasks ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE tasks ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3;
+        ALTER TABLE tasks ADD COLUMN started_at TEXT;
+        ALTER TABLE tasks ADD COLUMN lease_owner TEXT;
+        ALTER TABLE tasks ADD COLUMN lease_expires_at TEXT;
+        ALTER TABLE tasks ADD COLUMN last_error TEXT;
+        CREATE INDEX IF NOT EXISTS idx_tasks_state_created ON tasks (state, created_at);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {
