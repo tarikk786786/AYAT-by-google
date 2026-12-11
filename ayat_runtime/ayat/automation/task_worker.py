@@ -462,7 +462,7 @@ class PersistentTaskWorker:
         finally:
             self._active_task_id = None
 
-    def _claim_due_schedules(self, now_dt: datetime, limit: int = 10) -> List[Dict[str, Any]]:
+    def _claim_due_schedules(self, now_dt: datetime, limit: int = 1) -> List[Dict[str, Any]]:
         """Atomically claim due schedules so two worker instances cannot run the same routine concurrently."""
         now_iso = now_dt.isoformat()
         lease_until = (now_dt + timedelta(seconds=self.lease_timeout_s)).isoformat()
