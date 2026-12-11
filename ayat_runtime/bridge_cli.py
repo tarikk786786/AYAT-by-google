@@ -617,7 +617,53 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
 
     # --- VOICE PIPELINE & TRUE BARGE-IN ---
     if op == "voice.status":
-        return {"ok": True, "voice": rt.voice.diagnostics()}
+        return {
+            "ok": True,
+            "voice": rt.voice.diagnostics(),
+            "speech": rt.speech.status(),
+        }
+
+    if op == "speech.status":
+        return {"ok": True, "speech": rt.speech.status()}
+
+    if op == "speech.transcribe":
+        result = rt.speech.transcribe_base64(
+            audio_base64=str(payload.get("audioBase64", "")),
+            mime_type=str(payload.get("mimeType", "audio/webm")),
+            spoken_language=str(payload.get("language", "hinglish")),
+        )
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "local_speech",
+                "speech.transcribed",
+                {
+                    "language": result.get("language"),
+                    "recognitionLanguage": result.get("recognitionLanguage"),
+                    "audioBytes": result.get("audioBytes"),
+                    "transcriptCharacters": len(str(result.get("transcript", ""))),
+                },
+            )
+        return result
+
+    if op == "speech.synthesize":
+        result = rt.speech.synthesize_base64(
+            text=str(payload.get("text", "")),
+            spoken_language=str(payload.get("language", "hinglish")),
+        )
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "local_speech",
+                "speech.synthesized",
+                {
+                    "language": result.get("language"),
+                    "textCharacters": result.get("textCharacters"),
+                    "audioBytes": result.get("audioBytes"),
+                    "provider": "piper_local",
+                },
+            )
+        return result
 
     if op == "voice.update_config":
         try:
