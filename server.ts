@@ -1,7 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import 'dotenv/config';
 import express from 'express';
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,6 +22,21 @@ import {
   selectProviderForTask,
   type RoutingTaskType,
 } from './src/lib/providerEngine.ts';
+import {
+  createOwnerSession,
+  extractBearerToken,
+  getAuthState,
+  hashPasscodeScrypt,
+  isValidOwnerSession,
+  requireOwnerAuthIfEnabled,
+  revokeOwnerSession,
+  verifyOwnerPasscode,
+  verifySameOriginMiddleware,
+} from './src/server/authSecurity.ts';
+import {
+  type BridgeResult,
+  getPersistentPythonRuntime,
+} from './src/server/pythonRuntime.ts';
 import type {
   CanonicalEventEnvelope,
   ProviderCategory,
@@ -36,9 +50,12 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-// Per-IP rate limiter for gateway API routes (90 req/min)
+// Supervised persistent single-authority Python runtime (cross-platform Windows & Linux discovery)
+const pythonRuntime = getPersistentPythonRuntime(__dirname);
+
+// Per-IP rate limiter for gateway API routes (120 req/min)
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
-function checkRateLimit(ip: string, limit = 90, windowMs = 60_000): boolean {
+function checkRateLimit(ip: string, limit = 120, windowMs = 60_000): boolean {
   const now = Date.now();
   const entry = rateBucket.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -53,77 +70,51 @@ function checkRateLimit(ip: string, limit = 90, windowMs = 60_000): boolean {
 const healthCache = new Map<string, { expiresAt: number; result: ProviderHealthCheckResponse }>();
 const circuitBreaker = new ProviderCircuitBreaker(3, 60_000);
 
-interface PythonBridgeResult {
-  ok: boolean;
-  error?: string;
-  [key: string]: unknown;
-}
+type PythonBridgeResult = BridgeResult;
 
 async function runPythonBridge<T extends PythonBridgeResult = PythonBridgeResult>(
   op: string,
   payload: Record<string, unknown> = {},
-  timeoutMs = 10_000,
+  timeoutMs = 20_000,
+  onStreamChunk?: (chunk: Record<string, unknown>) => void,
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const scriptPath = path.join(__dirname, 'ayat_runtime', 'bridge_cli.py');
-    const pythonPath = path.join(__dirname, 'ayat_runtime');
-    const child = spawn('python3', [scriptPath], {
-      cwd: __dirname,
-      env: {
-        ...process.env,
-        PYTHONPATH: pythonPath,
-        PYTHONIOENCODING: 'utf-8',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
+  return pythonRuntime.request<T>(op, payload, { timeoutMs, onStreamChunk });
+}
+
+async function probeExternalLocalAyat(localUrl: string): Promise<{
+  reachable: boolean;
+  checked: boolean;
+  reason: string;
+}> {
+  if (isRunningInCloudContainer()) {
+    return {
+      reachable: false,
+      checked: false,
+      reason: 'Cloud preview container is network-isolated from local desktop loopback (Mode A runs on your local Windows machine).',
+    };
+  }
+  try {
+    const parsed = new URL(localUrl);
+    if (!['127.0.0.1', 'localhost'].includes(parsed.hostname.toLowerCase())) {
+      return { reachable: false, checked: false, reason: 'Local probe restricted to loopback host.' };
+    }
+    const resp = await fetch(`${parsed.origin}/health`, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(1200),
     });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGKILL');
-      reject(new Error(`Python bridge timeout on op "${op}"`));
-    }, timeoutMs);
-
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk;
-    });
-
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-
-    child.on('close', () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const trimmed = stdout.trim();
-      if (!trimmed) {
-        reject(new Error(redactSecrets(stderr.trim() || `Empty bridge output for "${op}"`)));
-        return;
-      }
-      try {
-        const parsed = JSON.parse(trimmed) as T;
-        resolve(parsed);
-      } catch {
-        reject(new Error(redactSecrets(`Invalid JSON from Python bridge (${op}): ${trimmed.slice(0, 180)}`)));
-      }
-    });
-
-    child.stdin.write(JSON.stringify({ op, payload }), 'utf8');
-    child.stdin.end();
-  });
+    return {
+      reachable: resp.ok,
+      checked: true,
+      reason: resp.ok ? `External Mode A daemon responded HTTP ${resp.status}.` : `HTTP ${resp.status}`,
+    };
+  } catch {
+    return {
+      reachable: false,
+      checked: true,
+      reason: `No standalone FastAPI daemon listening on ${localUrl} (persistent embedded Python daemon is active).`,
+    };
+  }
 }
 
 function getRuntimeConfig() {
@@ -613,6 +604,7 @@ async function startServer() {
   });
 
   app.use(express.json({ limit: '256kb' }));
+  app.use('/api', verifySameOriginMiddleware);
 
   app.use('/api', (req, res, next) => {
     const ip = req.ip || 'local';
@@ -634,26 +626,33 @@ async function startServer() {
     });
   });
 
-  // 2. Gateway Health
-  app.get('/api/gateway/health', (_req, res) => {
+  // 2. Gateway Health (performs actual local daemon probe instead of hardcoded false)
+  app.get('/api/gateway/health', async (_req, res) => {
     const cfg = getRuntimeConfig();
     const providers = buildRuntimeProviders();
     const cloudProviders = providers.filter((p) => !p.localFirst);
     const configuredCount = cloudProviders.filter((p) => p.configuredInEnv).length;
     const inCloud = isRunningInCloudContainer();
+    const procStatus = pythonRuntime.getStatus();
+    const localProbe = await probeExternalLocalAyat(cfg.ayatLocalUrl);
 
     res.json({
       gatewayOk: true,
       runtimeEnvironment: inCloud ? 'cloud_preview' : 'local_host',
       localAyatUrl: cfg.ayatLocalUrl,
       pairedRelayConfigured: Boolean(cfg.ayatPairedRelayUrl),
-      localAyatReachable: false,
+      localAyatReachable: localProbe.reachable,
+      localAyatProbeDetail: localProbe.reason,
+      embeddedPythonDaemonHealthy: procStatus.healthy,
+      embeddedPythonPid: procStatus.pid,
       configuredProviderCount: configuredCount,
       totalCloudProviders: cloudProviders.length,
       lastCheckedAt: new Date().toISOString(),
       notice: inCloud
-        ? 'Cloud preview container cannot reach your local Windows 127.0.0.1 AYAT daemon directly. Run AYAT Studio locally for Mode A or configure AYAT_PAIRED_RELAY_URL for Mode B.'
-        : `Running on local host. Probe local AYAT daemon at ${cfg.ayatLocalUrl} to establish Mode A.`,
+        ? 'Persistent Python SQLite + AI Brain daemon is live inside gateway. Local Windows 127.0.0.1 desktop automation requires running AYAT Studio locally (Mode A) or pairing via AYAT_PAIRED_RELAY_URL (Mode B).'
+        : localProbe.reachable
+          ? `Connected to standalone local AYAT daemon at ${cfg.ayatLocalUrl} (Mode A).`
+          : `Persistent embedded Python AYAT daemon is active (pid=${procStatus.pid ?? 'starting'}).`,
     });
   });
 
@@ -1314,24 +1313,104 @@ async function startServer() {
   // 17. COMPLETE AYAT FULL-STACK RUNTIME API (Backed by Python SQLite FTS5)
   // =========================================================================
 
-  // 17a. Canonical Health & Runtime Status / Capabilities
-  app.get('/api/health', async (_req, res) => {
+  // 17a. Canonical Health, Liveness (/api/health/live), Readiness (/api/health/ready), & Runtime Status
+  app.get('/api/health/live', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 'alive',
+      uptimeSec: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/health/ready', async (_req, res) => {
     try {
-      const py = await runPythonBridge('health');
-      const providers = buildRuntimeProviders();
-      const configuredCloud = providers.filter((p) => !p.localFirst && p.configuredInEnv);
-      res.json({
-        ok: true,
-        gatewayOk: true,
-        pythonRuntimeOk: Boolean(py.ok),
+      const py = await runPythonBridge('health', {}, 6000);
+      const proc = pythonRuntime.getStatus();
+      const ready = Boolean(py.ok && proc.healthy && py.dbIntegrity === 'ok');
+      res.status(ready ? 200 : 503).json({
+        ok: ready,
+        status: ready ? 'ready' : 'degraded',
+        pythonRuntimeHealthy: proc.healthy,
+        pythonPid: proc.pid,
         schemaVersion: py.schemaVersion ?? null,
-        counts: py.counts ?? {},
-        runtimeEnvironment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
-        configuredCloudProviders: configuredCloud.map((p) => p.id),
+        dbIntegrity: py.dbIntegrity ?? 'unknown',
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+      res.status(503).json({
+        ok: false,
+        status: 'not_ready',
+        error: redactSecrets(String(err)),
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const py = await runPythonBridge('health', {}, 8000);
+      const proc = pythonRuntime.getStatus();
+      const providers = buildRuntimeProviders();
+      const configuredCloud = providers.filter((p) => !p.localFirst && p.configuredInEnv);
+      const mcpServers = (py.mcpServers as { status?: string }[] | undefined) ?? [];
+      const connectedMcp = mcpServers.filter((m) => m.status === 'connected').length;
+      const inCloud = isRunningInCloudContainer();
+
+      res.json({
+        ok: Boolean(py.ok && proc.healthy),
+        gatewayOk: true,
+        pythonRuntimeOk: Boolean(py.ok && proc.healthy),
+        executionMode: inCloud ? 'mode_c_cloud_preview' : process.platform === 'win32' ? 'mode_a_windows_local' : 'mode_a_posix_local',
+        schemaVersion: py.schemaVersion ?? null,
+        dbIntegrity: py.dbIntegrity ?? 'unknown',
+        counts: py.counts ?? {},
+        runtimeEnvironment: inCloud ? 'cloud_preview' : 'local_host',
+        configuredCloudProviders: configuredCloud.map((p) => p.id),
+        components: {
+          gateway: { status: 'healthy', uptimeSec: Math.round(process.uptime()) },
+          pythonRuntime: {
+            status: proc.healthy ? 'healthy' : 'degraded',
+            pid: proc.pid,
+            executable: proc.discovery.executable,
+            version: proc.discovery.version,
+            venvActive: proc.discovery.venvActive,
+            restartCount: proc.restartCount,
+            uptimeMs: proc.uptimeMs,
+          },
+          database: {
+            status: py.dbIntegrity === 'ok' ? 'healthy' : 'degraded',
+            schemaVersion: py.schemaVersion ?? null,
+            integrity: py.dbIntegrity ?? 'unknown',
+          },
+          aiBrain: {
+            status: configuredCloud.length > 0 ? 'available' : 'blocked_by_external_credentials',
+            authority: 'python_daemon',
+            configuredProviders: py.configuredLlmProviders ?? configuredCloud.map((p) => p.id),
+          },
+          voiceEngine: {
+            status: 'software_controller_ready',
+            hardwareAudio: ((py.voice as Record<string, unknown> | undefined)?.audioHardware as Record<string, unknown> | undefined)?.status ?? 'blocked_no_audio_driver',
+          },
+          toolRegistry: { status: 'healthy' },
+          mcpConnectivity: {
+            status: connectedMcp > 0 ? 'connected' : 'idle',
+            registeredServers: mcpServers.length,
+            connectedServers: connectedMcp,
+          },
+          taskWorker: py.worker ?? { running: false },
+          windowsAutomation: py.computerControl ?? { status: 'blocked_requires_windows_host' },
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        gatewayOk: true,
+        pythonRuntimeOk: false,
+        pythonProcess: pythonRuntime.getStatus(),
+        error: redactSecrets(String(err)),
+      });
     }
   });
 
@@ -1340,6 +1419,8 @@ async function startServer() {
       const py = await runPythonBridge('health');
       const cfg = getRuntimeConfig();
       const providers = buildRuntimeProviders();
+      const proc = pythonRuntime.getStatus();
+      const localProbe = await probeExternalLocalAyat(cfg.ayatLocalUrl);
       const activePref = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
         () => ({ ok: false, value: null }),
       );
@@ -1348,12 +1429,17 @@ async function startServer() {
         assistantName: cfg.assistantName,
         ownerName: cfg.ownerName,
         environment: isRunningInCloudContainer() ? 'cloud_preview' : 'local_host',
-        localWindowsDesktopConnected: false,
-        pythonSqliteEngineReady: Boolean(py.ok),
+        localWindowsDesktopConnected: process.platform === 'win32' || localProbe.reachable,
+        pythonSqliteEngineReady: Boolean(py.ok && proc.healthy),
+        pythonProcess: proc,
         schemaVersion: py.schemaVersion ?? 0,
+        dbIntegrity: py.dbIntegrity ?? 'unknown',
         counts: py.counts ?? {},
         voice: py.voice ?? null,
         hardware: py.hardware ?? null,
+        worker: py.worker ?? null,
+        companion: py.companion ?? null,
+        computerControl: py.computerControl ?? null,
         preferredLlmProvider: activePref.value ?? cfg.defaultLlmProvider,
         configuredProviders: providers.filter((p) => p.configuredInEnv).map((p) => p.id),
         checkedAt: new Date().toISOString(),
@@ -1524,97 +1610,75 @@ async function startServer() {
       return;
     }
 
-    const cleanLang = ['hinglish', 'urdu', 'arabic'].includes(String(language).toLowerCase())
+    const cleanLang = ['hinglish', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
       ? String(language).toLowerCase()
       : 'hinglish';
 
     try {
-      const ctxRes = await runPythonBridge('brain.context', {
-        message: message.trim(),
-        language: cleanLang === 'arabic' ? 'hinglish' : cleanLang,
-      });
-      const ctx = (ctxRes.context as {
-        intent?: string;
-        retrievedMemories?: { id: string; category: string; summary: string }[];
-      }) ?? { intent: 'conversation', retrievedMemories: [] };
+      // Single authoritative AI Brain execution inside persistent Python daemon
+      const prefRes = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
+        () => ({ ok: false, value: null }),
+      );
+      const preferredProvider =
+        manualProviderId || (typeof prefRes.value === 'string' ? prefRes.value : undefined);
 
-      const userTurn = await runPythonBridge('conversation.record', {
-        sessionId,
-        role: 'user',
-        content: message.trim(),
-        language: cleanLang,
-      });
+      const brainRes = await runPythonBridge(
+        'brain.chat',
+        {
+          message: message.trim(),
+          sessionId,
+          language: cleanLang,
+          preferredProvider,
+        },
+        30_000,
+      );
 
-      const { cfg, chain } = await resolveActiveChatChain(manualProviderId);
-      if (chain.length === 0) {
-        res.status(503).json({
-          ok: false,
-          error: 'No configured cloud LLM provider available in server Secrets. Configure GEMINI_API_KEY or another provider.',
-          userMessage: userTurn.message,
-        });
+      if (!brainRes.ok) {
+        const status = brainRes.status === 'blocked_by_external_credentials' ? 503 : 502;
+        res.status(status).json(brainRes);
         return;
       }
 
-      const systemPrompt = buildAyatSystemPrompt(cfg, cleanLang, ctx.retrievedMemories ?? []);
+      const providerId = String(brainRes.providerId ?? 'gemini');
+      const usage = (brainRes.usage as { totalTokens?: number } | undefined) ?? {};
+      circuitBreaker.recordSuccess(providerId, {
+        tokens: typeof usage.totalTokens === 'number' ? usage.totalTokens : 0,
+        auth: 'authenticated',
+      });
 
-      for (const candidate of chain) {
-        if (!circuitBreaker.isAvailable(candidate.id)) continue;
-        try {
-          const result = await callSingleInferenceProvider(candidate, message.trim(), 480, systemPrompt);
-          circuitBreaker.recordSuccess(candidate.id, { tokens: result.tokens, auth: 'authenticated' });
-          const assistantTurn = await runPythonBridge('conversation.record', {
-            sessionId,
-            role: 'assistant',
-            content: result.output,
-            language: cleanLang,
-            providerUsed: `${candidate.name} (${result.model})`,
-          });
-          await runPythonBridge('audit.record', {
-            source: 'ayat_runtime',
-            type: 'chat.completed',
-            sessionId,
-            payload: {
-              providerId: candidate.id,
-              model: result.model,
-              intent: ctx.intent,
-              memoryRefsCount: (ctx.retrievedMemories ?? []).length,
-              latencyMs: result.latencyMs,
-            },
-          });
-          broadcastWsEvent('chat.completed', {
-            sessionId,
-            providerId: candidate.id,
-            model: result.model,
-            latencyMs: result.latencyMs,
-          }, 'ayat_runtime');
-          res.json({
-            ok: true,
-            userMessage: userTurn.message,
-            assistantMessage: assistantTurn.message,
-            providerId: candidate.id,
-            providerName: candidate.name,
-            model: result.model,
-            latencyMs: result.latencyMs,
-            intent: ctx.intent,
-            memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
-          });
-          return;
-        } catch (err) {
-          circuitBreaker.recordFailure(candidate.id, redactSecrets(String(err)), 'failed');
-        }
-      }
+      broadcastWsEvent(
+        'chat.completed',
+        {
+          executionId: brainRes.executionId,
+          sessionId,
+          providerId,
+          model: brainRes.model,
+          intent: brainRes.intent,
+          latencyMs: brainRes.latencyMs,
+        },
+        'ayat_runtime',
+      );
 
-      res.status(502).json({
-        ok: false,
-        error: 'All configured LLM providers failed during chat completion.',
-        userMessage: userTurn.message,
+      res.json({
+        ok: true,
+        executionId: brainRes.executionId,
+        userMessage: brainRes.userMessage,
+        assistantMessage: brainRes.assistantMessage,
+        providerId,
+        providerName: providerId,
+        model: brainRes.model,
+        latencyMs: brainRes.latencyMs,
+        usage: brainRes.usage,
+        intent: brainRes.intent,
+        memoryRefs: brainRes.memoryRefs ?? [],
+        toolResults: brainRes.toolResults ?? [],
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }
   });
 
-  // 17e. Real Live SSE Streaming Chat (/api/chat/stream)
+  // 17e. Real Live SSE Streaming Chat (/api/chat/stream) — Owned by Centralized Python AI Brain
   app.post('/api/chat/stream', async (req, res) => {
     const {
       message,
@@ -1633,7 +1697,7 @@ async function startServer() {
       return;
     }
 
-    const cleanLang = ['hinglish', 'urdu', 'arabic'].includes(String(language).toLowerCase())
+    const cleanLang = ['hinglish', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
       ? String(language).toLowerCase()
       : 'hinglish';
 
@@ -1643,130 +1707,84 @@ async function startServer() {
     res.flushHeaders?.();
 
     const writeSse = (event: string, data: Record<string, unknown>) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
     };
 
     try {
-      const ctxRes = await runPythonBridge('brain.context', {
-        message: message.trim(),
-        language: cleanLang === 'arabic' ? 'hinglish' : cleanLang,
-      });
-      const ctx = (ctxRes.context as {
-        intent?: string;
-        retrievedMemories?: { id: string; category: string; summary: string }[];
-      }) ?? { intent: 'conversation', retrievedMemories: [] };
+      const prefRes = await runPythonBridge('settings.get', { key: 'preferred_llm_provider' }).catch(
+        () => ({ ok: false, value: null }),
+      );
+      const preferredProvider =
+        manualProviderId || (typeof prefRes.value === 'string' ? prefRes.value : undefined);
 
-      const userTurn = await runPythonBridge('conversation.record', {
-        sessionId,
-        role: 'user',
-        content: message.trim(),
-        language: cleanLang,
-      });
+      broadcastWsEvent('brain.thinking', { sessionId, language: cleanLang }, 'ayat_runtime');
 
-      writeSse('meta', {
-        userMessage: userTurn.message,
-        intent: ctx.intent ?? 'conversation',
-        memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
-      });
+      const brainRes = await runPythonBridge(
+        'brain.stream',
+        {
+          message: message.trim(),
+          sessionId,
+          language: cleanLang,
+          preferredProvider,
+        },
+        35_000,
+        (chunk) => {
+          const delta = typeof chunk.delta === 'string' ? chunk.delta : '';
+          if (delta) {
+            writeSse('delta', { text: delta, authority: 'python_brain' });
+          }
+        },
+      );
 
-      const { cfg, chain } = await resolveActiveChatChain(manualProviderId);
-      if (chain.length === 0) {
+      if (!brainRes.ok) {
         writeSse('error', {
-          error: 'No configured cloud LLM provider available in server Secrets.',
+          executionId: brainRes.executionId,
+          error: String(brainRes.error ?? 'Python AI Brain inference failed.'),
         });
         res.end();
         return;
       }
 
-      const systemPrompt = buildAyatSystemPrompt(cfg, cleanLang, ctx.retrievedMemories ?? []);
-      const started = Date.now();
-      let completed = false;
+      const providerId = String(brainRes.providerId ?? 'gemini');
+      const usage = (brainRes.usage as { totalTokens?: number } | undefined) ?? {};
+      circuitBreaker.recordSuccess(providerId, {
+        tokens: typeof usage.totalTokens === 'number' ? usage.totalTokens : 0,
+        auth: 'authenticated',
+      });
 
-      for (const candidate of chain) {
-        if (!circuitBreaker.isAvailable(candidate.id)) continue;
-        try {
-          let fullText = '';
-          let modelUsed = candidate.models[0] || 'gemini-2.5-flash';
+      writeSse('meta', {
+        executionId: brainRes.executionId,
+        userMessage: brainRes.userMessage,
+        intent: brainRes.intent ?? 'conversation',
+        memoryRefs: brainRes.memoryRefs ?? [],
+        toolResults: brainRes.toolResults ?? [],
+      });
 
-          if (candidate.id === 'gemini') {
-            const secret = getEnvSecret(candidate);
-            if (!secret) throw new Error('GEMINI_API_KEY not configured');
-            const ai = new GoogleGenAI({ apiKey: secret });
-            modelUsed = 'gemini-2.5-flash';
-            const stream = await ai.models.generateContentStream({
-              model: modelUsed,
-              contents: `${systemPrompt}\n\nUser: ${message.trim()}`,
-              config: { maxOutputTokens: 512 },
-            });
-            for await (const chunk of stream) {
-              const delta = chunk.text || '';
-              if (delta) {
-                fullText += delta;
-                writeSse('delta', { text: delta, providerId: candidate.id, model: modelUsed });
-              }
-            }
-          } else {
-            const single = await callSingleInferenceProvider(candidate, message.trim(), 512, systemPrompt);
-            fullText = single.output;
-            modelUsed = single.model;
-            // Stream real output progressively in clean segments
-            const parts = fullText.match(/\S+\s*/g) ?? [fullText];
-            for (const part of parts) {
-              writeSse('delta', { text: part, providerId: candidate.id, model: modelUsed });
-            }
-          }
+      broadcastWsEvent(
+        'chat.stream_completed',
+        {
+          executionId: brainRes.executionId,
+          sessionId,
+          providerId,
+          model: brainRes.model,
+          latencyMs: brainRes.latencyMs,
+        },
+        'ayat_runtime',
+      );
 
-          if (!fullText.trim()) throw new Error('Empty streamed completion');
-
-          const latencyMs = Date.now() - started;
-          const estTokens = Math.ceil((message.length + fullText.length) / 4);
-          circuitBreaker.recordSuccess(candidate.id, { tokens: estTokens, auth: 'authenticated' });
-
-          const assistantTurn = await runPythonBridge('conversation.record', {
-            sessionId,
-            role: 'assistant',
-            content: fullText.trim(),
-            language: cleanLang,
-            providerUsed: `${candidate.name} (${modelUsed})`,
-          });
-
-          await runPythonBridge('audit.record', {
-            source: 'ayat_runtime',
-            type: 'chat.stream_completed',
-            sessionId,
-            payload: {
-              providerId: candidate.id,
-              model: modelUsed,
-              intent: ctx.intent,
-              memoryRefsCount: (ctx.retrievedMemories ?? []).length,
-              latencyMs,
-            },
-          });
-
-          broadcastWsEvent(
-            'chat.stream_completed',
-            { sessionId, providerId: candidate.id, model: modelUsed, latencyMs },
-            'ayat_runtime',
-          );
-
-          writeSse('done', {
-            assistantMessage: assistantTurn.message,
-            providerId: candidate.id,
-            providerName: candidate.name,
-            model: modelUsed,
-            latencyMs,
-            memoryRefs: (ctx.retrievedMemories ?? []).map((m) => m.id),
-          });
-          completed = true;
-          break;
-        } catch (err) {
-          circuitBreaker.recordFailure(candidate.id, redactSecrets(String(err)), 'failed');
-        }
-      }
-
-      if (!completed) {
-        writeSse('error', { error: 'All configured LLM providers failed during streaming.' });
-      }
+      writeSse('done', {
+        executionId: brainRes.executionId,
+        assistantMessage: brainRes.assistantMessage,
+        providerId,
+        providerName: providerId,
+        model: brainRes.model,
+        latencyMs: brainRes.latencyMs,
+        usage: brainRes.usage,
+        memoryRefs: brainRes.memoryRefs ?? [],
+        toolResults: brainRes.toolResults ?? [],
+      });
       res.end();
     } catch (err) {
       writeSse('error', { error: redactSecrets(String(err)) });
@@ -2338,14 +2356,147 @@ async function startServer() {
       uptimeSec: Math.round(os.uptime()),
       nodeVersion: process.version,
       ollamaRequired: false,
+      pythonDaemon: pythonRuntime.getStatus(),
       checkedAt: new Date().toISOString(),
     });
   });
 
+  // 18. Companion Personality & Emotion State (SQLite-persisted)
+  app.get('/api/companion', async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('companion.get'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.patch('/api/companion', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('companion.update', (req.body ?? {}) as Record<string, unknown>);
+      broadcastWsEvent('companion.updated', { companion: result.companion }, 'ayat_runtime');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 19. Persistent Task Worker Status & Tool Execution History
+  app.get('/api/worker/status', async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('worker.status'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/tools/history', async (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 200);
+      res.json(await runPythonBridge('tools.history', { limit }));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 20. Real MCP Protocol Handshake & Tool Discovery Probe
+  app.post('/api/mcp/servers/:id/probe', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const result = await runPythonBridge('mcp.probe', { id }, 15_000);
+      broadcastWsEvent('mcp.probe', { serverId: id, ok: result.ok, status: result.status }, 'ayat_runtime');
+      res.status(result.ok ? 200 : 422).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 21. Computer Control Diagnostics & Emergency Stop
+  app.get('/api/computer/diagnostics', async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('computer.diagnostics'));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/computer/emergency-stop', async (_req, res) => {
+    try {
+      const result = await runPythonBridge('computer.emergency_stop');
+      broadcastWsEvent('computer.emergency_stop', result, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/computer/resume', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const result = await runPythonBridge('computer.resume');
+      broadcastWsEvent('computer.resumed', result, 'permission_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // 22. Server-Side Owner Authentication (scrypt + in-memory Bearer token)
+  app.get('/api/auth/status', async (req, res) => {
+    const state = await getAuthState(pythonRuntime);
+    const token = extractBearerToken(req);
+    res.json({
+      ok: true,
+      ...state,
+      authenticated: !state.protectionActive || isValidOwnerSession(token),
+    });
+  });
+
+  app.post('/api/auth/claim', async (req, res) => {
+    const { passcode } = (req.body ?? {}) as { passcode?: unknown };
+    if (typeof passcode !== 'string' || passcode.trim().length < 8) {
+      res.status(400).json({ ok: false, error: 'Owner passcode must be at least 8 characters.' });
+      return;
+    }
+    const state = await getAuthState(pythonRuntime);
+    if (state.envPasscodeConfigured || state.claimedInDb) {
+      res.status(409).json({ ok: false, error: 'Owner passcode is already configured.' });
+      return;
+    }
+    const { hash, salt } = hashPasscodeScrypt(passcode.trim());
+    const stored = await runPythonBridge('auth.claim_hash', { passwordHash: hash, salt });
+    if (!stored.ok) {
+      res.status(409).json(stored);
+      return;
+    }
+    const sess = createOwnerSession(req.ip || 'local');
+    res.status(201).json({ ok: true, claimed: true, token: sess.token, expiresAt: sess.expiresAt });
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const { passcode } = (req.body ?? {}) as { passcode?: unknown };
+    if (typeof passcode !== 'string' || !passcode.trim()) {
+      res.status(400).json({ ok: false, error: 'Passcode is required.' });
+      return;
+    }
+    const ok = await verifyOwnerPasscode(pythonRuntime, passcode.trim());
+    if (!ok) {
+      res.status(401).json({ ok: false, error: 'Invalid owner passcode.' });
+      return;
+    }
+    const sess = createOwnerSession(req.ip || 'local');
+    res.json({ ok: true, token: sess.token, expiresAt: sess.expiresAt });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) revokeOwnerSession(token);
+    res.json({ ok: true });
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true' || isRunningInCloudContainer();
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: disableHmr ? false : undefined },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2428,8 +2579,23 @@ async function startServer() {
     ws.on('close', () => clearInterval(timer));
   });
 
+  // Pre-warm the single persistent Python daemon before listening so first request is instant
+  await pythonRuntime.ensureStarted().catch((err) => {
+    console.error('[AYAT] Persistent Python daemon initial startup warning:', redactSecrets(String(err)));
+  });
+
+  const cleanExit = async () => {
+    await pythonRuntime.shutdown().catch(() => {});
+    process.exit(0);
+  };
+  process.once('SIGINT', () => void cleanExit());
+  process.once('SIGTERM', () => void cleanExit());
+
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`AYAT Studio Integration Gateway running on http://0.0.0.0:${PORT} (SSE + WS /api/gateway/ws)`);
+    const st = pythonRuntime.getStatus();
+    console.log(
+      `AYAT Studio Integration Gateway running on http://0.0.0.0:${PORT} (SSE + WS /api/gateway/ws | Python daemon pid=${st.pid ?? 'degraded'})`,
+    );
   });
 }
 

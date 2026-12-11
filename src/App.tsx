@@ -35,6 +35,7 @@ import {
   executeRuntimeTool,
   fetchAuditEvents,
   fetchBackups,
+  fetchCompanionState,
   fetchConversationHistory,
   fetchGatewayHealth,
   fetchLiveIntegrations,
@@ -54,7 +55,9 @@ import {
   testServerProvider,
   toggleScheduleRecord,
   transitionTaskRecord,
+  triggerComputerEmergencyStop,
   triggerVoiceBargeIn,
+  updateCompanionState,
   verifyAllServerProviders,
   verifyLiveBackup,
 } from './lib/ayatClient.ts';
@@ -162,10 +165,10 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [connectionModalOpen, setConnectionModalOpen] = useState(false);
 
-  // Honest connection defaults (Gateway + Python SQLite live; Windows Mode A local host disconnected in cloud preview)
+  // Honest production defaults: sampleDataEnabled = false (no unmarked demonstration fixtures in production)
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [sampleDataEnabled, setSampleDataEnabled] = useState<boolean>(true);
+  const [sampleDataEnabled, setSampleDataEnabled] = useState<boolean>(false);
   const [localUrl, setLocalUrl] = useState('http://127.0.0.1:8000');
   const [pairedUrl, setPairedUrl] = useState('');
   const [runtimeNotice, setRuntimeNotice] = useState('Checking AYAT Integration Gateway status...');
@@ -209,15 +212,31 @@ export default function App() {
   const [liveMcpServers, setLiveMcpServers] = useState<McpServerRecord[]>([]);
   const [liveIntegrations, setLiveIntegrations] = useState<IntegrationConnector[]>(SAMPLE_INTEGRATIONS);
 
-  // Sample / UI Domain State
+  // Sample / UI Domain State (kept strictly isolated behind sampleDataEnabled toggle)
   const [tools, setTools] = useState<ToolManifest[]>(SAMPLE_TOOLS);
   const [devices, setDevices] = useState<PairedDevice[]>(SAMPLE_DEVICES);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>(SAMPLE_APPROVALS);
   const [proposals, setProposals] = useState<DailyProposal[]>(SAMPLE_DAILY_PROPOSALS);
-  const [events, setEvents] = useState<CanonicalEventEnvelope[]>(SAMPLE_EVENTS);
+  const [events, setEvents] = useState<CanonicalEventEnvelope[]>([]);
   const [activeApproval, setActiveApproval] = useState<ApprovalRequest | null>(null);
 
   const hydrateLiveSqliteState = useCallback(async () => {
+    void fetchCompanionState()
+      .then((res) => {
+        if (res.ok && res.companion) {
+          const c = res.companion;
+          setPersona((prev) => ({
+            ...prev,
+            warmth: c.warmth ?? prev.warmth,
+            playfulness: c.humor ?? prev.playfulness,
+            affection: c.expressiveness ?? prev.affection,
+            formality: c.formality ?? prev.formality,
+            proactiveCheckIns: (c.proactivity ?? 50) >= 50,
+          }));
+        }
+      })
+      .catch(() => {});
+
     const [memRes, taskRes, schedRes, backupRes, toolRes, mcpRes, auditRes, histRes, capRes, metRes, intRes] =
       await Promise.allSettled([
         fetchMemories(),
@@ -586,6 +605,7 @@ export default function App() {
     }
     if (target?.actionType === 'emergency_lock') {
       setVoiceState('offline');
+      await triggerComputerEmergencyStop().catch(() => {});
       for (const t of liveTasks.filter((tk) => tk.state === 'running')) {
         await transitionTaskRecord(t.id, 'pause');
       }
@@ -869,7 +889,17 @@ export default function App() {
           {activeScreen === 'companion-avatar' && (
             <CompanionAvatarScreen
               persona={persona}
-              onChangePersona={setPersona}
+              onChangePersona={(next) => {
+                setPersona(next);
+                void updateCompanionState({
+                  warmth: next.warmth,
+                  humor: next.playfulness,
+                  expressiveness: next.affection,
+                  formality: next.formality,
+                  proactivity: next.proactiveCheckIns ? 70 : 25,
+                  mood: next.expressionState === 'attentive' ? 'focused' : next.expressionState,
+                }).catch(() => {});
+              }}
               voiceState={voiceState}
               audioLevel={audioLevel}
               appearance={appearance}

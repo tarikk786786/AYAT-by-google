@@ -142,6 +142,52 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        3,
+        "companion_state_tool_history_and_owner_auth",
+        """
+        CREATE TABLE IF NOT EXISTS companion_state (
+            id TEXT PRIMARY KEY,
+            mood TEXT NOT NULL DEFAULT 'focused',
+            warmth INTEGER NOT NULL DEFAULT 78,
+            confidence INTEGER NOT NULL DEFAULT 82,
+            humor INTEGER NOT NULL DEFAULT 42,
+            formality INTEGER NOT NULL DEFAULT 36,
+            expressiveness INTEGER NOT NULL DEFAULT 68,
+            proactivity INTEGER NOT NULL DEFAULT 60,
+            response_length TEXT NOT NULL DEFAULT 'balanced',
+            voice_style TEXT NOT NULL DEFAULT 'calm_companion',
+            speaking_speed REAL NOT NULL DEFAULT 1.0,
+            initiative TEXT NOT NULL DEFAULT 'balanced',
+            active_activity TEXT NOT NULL DEFAULT 'idle',
+            interruption_state TEXT NOT NULL DEFAULT 'ready',
+            last_interaction_at TEXT,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tool_executions (
+            execution_id TEXT PRIMARY KEY,
+            tool_name TEXT NOT NULL,
+            arguments_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL,
+            verified INTEGER NOT NULL DEFAULT 0,
+            output_json TEXT NOT NULL DEFAULT '{}',
+            latency_ms REAL NOT NULL DEFAULT 0.0,
+            error TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tool_executions_created
+            ON tool_executions (created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS owner_auth (
+            id TEXT PRIMARY KEY,
+            password_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """,
+    ),
 ]
 
 
@@ -201,5 +247,13 @@ class AyatDatabase:
         try:
             row = conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
             return int(row["v"] or 0)
+        finally:
+            conn.close()
+
+    def check_integrity(self) -> str:
+        conn = self.connect()
+        try:
+            row = conn.execute("PRAGMA integrity_check;").fetchone()
+            return str(row[0] if row else "unknown")
         finally:
             conn.close()

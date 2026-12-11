@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "ayat:doctor": "tsx scripts/ayat-doctor.ts",
+    "test:unit": "tsx --test src/lib/ayatEngine.test.ts",
+    "test:python": "python3 -m unittest discover -s ayat_runtime/tests -v"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

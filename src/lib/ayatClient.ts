@@ -691,4 +691,49 @@ export async function selectPreferredProvider(providerId: string): Promise<{ ok:
   return res.json();
 }
 
+export async function fetchCompanionState(): Promise<{
+  ok: boolean;
+  companion?: {
+    mood: string;
+    warmth: number;
+    confidence: number;
+    humor: number;
+    formality: number;
+    expressiveness: number;
+    proactivity: number;
+    responseLength: string;
+    voiceStyle: string;
+    speakingSpeed: number;
+    initiative: string;
+    activeActivity: string;
+    interruptionState: string;
+    lastInteractionAt: string | null;
+  };
+}> {
+  const res = await fetch('/api/companion');
+  return res.json();
+}
 
+export async function updateCompanionState(patch: Record<string, unknown>): Promise<{ ok: boolean; companion?: Record<string, unknown> }> {
+  const res = await fetch('/api/companion', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  return res.json();
+}
+
+export async function probeMcpServer(id: string): Promise<{
+  ok: boolean;
+  status?: string;
+  discoveredTools?: string[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/mcp/servers/${encodeURIComponent(id)}/probe`, { method: 'POST' });
+  return res.json();
+}
+
+export async function triggerComputerEmergencyStop(): Promise<{ ok: boolean; emergencyStopped?: boolean }> {
+  const res = await fetch('/api/computer/emergency-stop', { method: 'POST' });
+  return res.json();
+}

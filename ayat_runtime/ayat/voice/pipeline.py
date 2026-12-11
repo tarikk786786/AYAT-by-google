@@ -1,14 +1,15 @@
-"""AYAT Voice Pipeline — Silero VAD / Energy Fallback, Hinglish/Urdu Lock, & True Real-Time Barge-In."""
+"""AYAT Voice Pipeline — Silero VAD / Energy Fallback, Wake-Word Hook, Hinglish/Urdu Lock, & True Real-Time Barge-In."""
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import math
 import platform
 import time
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Deque, Dict, List, Literal, Optional
+from dataclasses import dataclass
+from typing import Deque, Dict, List, Literal, Optional, Set
 
 from ayat.config import validate_spoken_language
 
@@ -45,6 +46,7 @@ ALLOWED_TRANSITIONS: Dict[VoiceState, tuple[VoiceState, ...]] = {
 class VadConfig:
     engine: Literal["silero_vad", "energy_fallback"] = "silero_vad"
     threshold: float = 0.5
+    echo_rejection_floor: float = 0.12
     min_speech_ms: int = 250
     min_silence_ms: int = 700
     max_speech_s: float = 30.0
@@ -59,6 +61,7 @@ class BargeInResult:
     interrupted: bool
     flushed_chunks: int
     cancelled_tts_id: Optional[str]
+    cancelled_brain_executions: List[str]
     new_state: VoiceState
     latency_ms: float
     hardware_verified: bool = False
@@ -67,9 +70,9 @@ class BargeInResult:
 class TrueBargeInController:
     """
     Single-capture voice state & real-time barge-in coordinator.
-    When AYAT is SPEAKING and confirmed user speech crosses VAD threshold:
+    When AYAT is SPEAKING and confirmed user speech crosses VAD threshold above echo floor:
       1. Transitions SPEAKING -> INTERRUPTING
-      2. Sets active TTS cancellation event
+      2. Sets active TTS cancellation event and cancels active brain execution IDs
       3. Flushes queued outbound playback audio frames
       4. Retains active conversation session ID
       5. Transitions INTERRUPTING -> LISTENING to capture complete new utterance
@@ -87,8 +90,27 @@ class TrueBargeInController:
         self.active_tts_id: Optional[str] = None
         self._cancel_event = asyncio.Event()
         self._tts_audio_queue: Deque[bytes] = deque()
+        self._active_brain_executions: Set[str] = set()
+        self._cancelled_brain_executions: Set[str] = set()
         self._speech_frames_ms: int = 0
         self.transition_history: List[str] = []
+        self.barge_in_count: int = 0
+
+    def register_brain_execution(self, execution_id: str) -> None:
+        self._active_brain_executions.add(execution_id)
+
+    def complete_brain_execution(self, execution_id: str) -> None:
+        self._active_brain_executions.discard(execution_id)
+
+    def is_execution_cancelled(self, execution_id: str) -> bool:
+        return execution_id in self._cancelled_brain_executions
+
+    def detect_wake_word(self, transcript: str) -> bool:
+        if not self.vad.wake_word_enabled:
+            return True
+        clean = " ".join((transcript or "").lower().split())
+        phrase = " ".join(self.vad.wake_word_phrase.lower().split())
+        return bool(phrase and phrase in clean)
 
     def transition(self, target: VoiceState) -> bool:
         if target == self.state:
@@ -96,6 +118,8 @@ class TrueBargeInController:
         if target not in ALLOWED_TRANSITIONS.get(self.state, ()):
             return False
         self.transition_history.append(f"{self.state}->{target}")
+        if len(self.transition_history) > 100:
+            self.transition_history = self.transition_history[-100:]
         self.state = target
         return True
 
@@ -103,9 +127,7 @@ class TrueBargeInController:
         self._cancel_event.clear()
         self.active_tts_id = tts_id
         self._tts_audio_queue = deque(audio_chunks)
-        if self.state == "idle":
-            self.transition("thinking")
-        if self.state == "listening":
+        if self.state in ("idle", "listening"):
             self.transition("thinking")
         self.transition("speaking")
 
@@ -121,12 +143,19 @@ class TrueBargeInController:
         pcm_samples: List[float],
         frame_ms: int = 32,
         vad_probability: Optional[float] = None,
+        speaker_echo_rms: float = 0.0,
     ) -> Optional[BargeInResult]:
         """
         Evaluates incoming microphone frame using Silero VAD score (when provided)
-        or energy fallback. Triggers true barge-in if sustained speech occurs during SPEAKING.
+        or energy fallback with speaker-echo floor suppression.
+        Triggers true barge-in if sustained user speech occurs during SPEAKING.
         """
-        score = vad_probability if vad_probability is not None else self.compute_rms_energy(pcm_samples)
+        raw_rms = self.compute_rms_energy(pcm_samples)
+        if speaker_echo_rms > 0.0 and raw_rms <= max(self.vad.echo_rejection_floor, speaker_echo_rms * 1.15):
+            self._speech_frames_ms = 0
+            return None
+
+        score = vad_probability if vad_probability is not None else raw_rms
         if score >= self.vad.threshold:
             self._speech_frames_ms += frame_ms
         else:
@@ -144,34 +173,87 @@ class TrueBargeInController:
             self._tts_audio_queue.clear()
             cancelled_id = self.active_tts_id
             self.active_tts_id = None
+            cancelled_execs = sorted(self._active_brain_executions)
+            self._cancelled_brain_executions.update(cancelled_execs)
+            self._active_brain_executions.clear()
             self._speech_frames_ms = 0
+            self.barge_in_count += 1
             self.transition("listening")
             elapsed = (time.perf_counter() - t0) * 1000.0
             return BargeInResult(
                 interrupted=True,
                 flushed_chunks=flushed,
                 cancelled_tts_id=cancelled_id,
+                cancelled_brain_executions=cancelled_execs,
                 new_state=self.state,
                 latency_ms=round(elapsed, 3),
-                hardware_verified=(platform.system() == "Windows"),
+                hardware_verified=(platform.system() == "Windows" and importlib.util.find_spec("sounddevice") is not None),
             )
         return None
 
     def is_tts_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
+    def probe_audio_devices(self) -> Dict[str, object]:
+        has_sd = importlib.util.find_spec("sounddevice") is not None
+        has_whisper = importlib.util.find_spec("faster_whisper") is not None
+        has_oww = importlib.util.find_spec("openwakeword") is not None
+        if not has_sd:
+            return {
+                "available": False,
+                "status": "blocked_no_audio_driver",
+                "sounddeviceInstalled": False,
+                "fasterWhisperInstalled": has_whisper,
+                "openWakeWordInstalled": has_oww,
+                "inputs": [],
+                "outputs": [],
+            }
+        try:
+            import sounddevice as sd  # type: ignore[import-not-found]
+
+            devs = sd.query_devices()
+            inputs = [d["name"] for d in devs if d.get("max_input_channels", 0) > 0]
+            outputs = [d["name"] for d in devs if d.get("max_output_channels", 0) > 0]
+            return {
+                "available": bool(inputs and outputs),
+                "status": "ready" if (inputs and outputs) else "no_audio_devices_found",
+                "sounddeviceInstalled": True,
+                "fasterWhisperInstalled": has_whisper,
+                "openWakeWordInstalled": has_oww,
+                "inputs": inputs,
+                "outputs": outputs,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "available": False,
+                "status": "audio_probe_error",
+                "error": str(exc),
+                "sounddeviceInstalled": True,
+                "fasterWhisperInstalled": has_whisper,
+                "openWakeWordInstalled": has_oww,
+                "inputs": [],
+                "outputs": [],
+            }
+
     def diagnostics(self) -> Dict[str, object]:
+        devices = self.probe_audio_devices()
         return {
             "state": self.state,
             "spokenLanguage": self.vad.spoken_language,
+            "allowedSpokenLanguages": ["hinglish", "urdu"],
             "vadEngine": self.vad.engine,
             "threshold": self.vad.threshold,
+            "echoRejectionFloor": self.vad.echo_rejection_floor,
+            "wakeWordEnabled": self.vad.wake_word_enabled,
+            "wakeWordPhrase": self.vad.wake_word_phrase,
             "bargeInEnabled": self.vad.barge_in_enabled,
+            "bargeInCount": self.barge_in_count,
             "queuedAudioChunks": len(self._tts_audio_queue),
             "platform": platform.system(),
+            "audioHardware": devices,
             "windowsHardwareVerified": False,
             "note": (
-                "True barge-in state machine and buffer flush logic verified in software; "
-                "acoustic WASAPI microphone + speaker hardware acceptance must be executed on Windows."
+                "True barge-in state machine, echo floor gate, brain cancellation propagation, and buffer flush verified in software; "
+                "physical WASAPI microphone + speaker acceptance requires a local Windows machine with audio hardware."
             ),
         }

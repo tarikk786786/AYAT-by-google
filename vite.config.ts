@@ -35,9 +35,18 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // HMR is disabled in AI Studio preview (no proxied HMR socket).
-      // Application real-time events run on /api/gateway/ws and /api/gateway/events.
-      hmr: false,
+      // Enable normal HMR during local development; disable cleanly in AI Studio
+      // preview or when DISABLE_HMR=true (proxied containers without HMR sockets).
+      hmr:
+        process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE)
+          ? false
+          : {
+              host: process.env.VITE_HMR_HOST || 'localhost',
+              protocol: process.env.VITE_HMR_PROTOCOL || 'ws',
+              ...(process.env.VITE_HMR_CLIENT_PORT
+                ? { clientPort: Number(process.env.VITE_HMR_CLIENT_PORT) }
+                : {}),
+            },
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
