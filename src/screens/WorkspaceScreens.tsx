@@ -22,192 +22,105 @@ import type {
   McpServerRecord,
   ResearchSession,
   TaskRecord,
-  ToolManifest,
 } from '../types/ayat.ts';
 
 export function ToolsMcpScreen({
-  tools,
   runtimeTools = [],
   mcpServers = [],
-  onToggleTool,
-  onExecuteRuntimeTool,
   onConnectMcpServer,
   onDisconnectMcpServer,
-  sampleDataEnabled,
 }: {
-  tools: ToolManifest[];
   runtimeTools?: { name: string; description: string; riskTier: string; enabled: boolean }[];
   mcpServers?: McpServerRecord[];
-  onToggleTool: (id: string) => void;
-  onExecuteRuntimeTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>;
-  onConnectMcpServer?: (payload: {
-    name: string;
-    transport: 'mcp_stdio' | 'mcp_http';
-    endpoint: string;
-  }) => Promise<void>;
+  onConnectMcpServer?: (payload: { name: string; transport: 'mcp_stdio' | 'mcp_http'; endpoint: string }) => Promise<void>;
   onDisconnectMcpServer?: (id: string) => Promise<void>;
-  sampleDataEnabled: boolean;
 }) {
-  const [query, setQuery] = useState('');
-  const [cat, setCat] = useState<string>('All');
-  const [toolOutput, setToolOutput] = useState<string | null>(null);
-  const [runningTool, setRunningTool] = useState<string | null>(null);
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<'mcp_stdio' | 'mcp_http'>('mcp_stdio');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
-  const categories = ['All', 'Core', 'Voice', 'Research', 'Desktop', 'MCP', 'Connector'];
-
-  const filtered = tools.filter((t) => {
-    if (cat !== 'All' && t.category !== cat) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
-  });
-
-  const handleRunLiveTool = async (name: string) => {
-    if (!onExecuteRuntimeTool) return;
-    setRunningTool(name);
-    try {
-      const args = name === 'memory.search' ? { query: 'AYAT' } : {};
-      const out = await onExecuteRuntimeTool(name, args);
-      setToolOutput(JSON.stringify(out, null, 2));
-    } finally {
-      setRunningTool(null);
-    }
-  };
+  const [registering, setRegistering] = useState(false);
+  const [registerError, setRegisterError] = useState<string | null>(null);
 
   const handleAddMcp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onConnectMcpServer || !mcpName.trim() || !mcpEndpoint.trim()) return;
-    await onConnectMcpServer({
-      name: mcpName.trim(),
-      transport: mcpTransport,
-      endpoint: mcpEndpoint.trim(),
-    });
-    setMcpName('');
-    setMcpEndpoint('');
+    if (!onConnectMcpServer || !mcpName.trim() || !mcpEndpoint.trim() || registering) return;
+    setRegistering(true);
+    setRegisterError(null);
+    try {
+      await onConnectMcpServer({ name: mcpName.trim(), transport: mcpTransport, endpoint: mcpEndpoint.trim() });
+      setMcpName('');
+      setMcpEndpoint('');
+    } catch (error) {
+      setRegisterError(error instanceof Error ? error.message : 'MCP server registration failed.');
+    } finally {
+      setRegistering(false);
+    }
   };
 
   return (
     <div className="space-y-5">
-      {/* Live Python Runtime Tool Registry */}
-      <section className="rounded-xl bg-[#141923] border border-cyan-400/25 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Terminal className="h-4 w-4 text-cyan-400" />
-            <span>Live Python Runtime Tools (Permission-Gated &amp; SQLite Audited)</span>
+      <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2"><Terminal className="h-4 w-4 text-cyan-400" />Runtime-discovered tools</h2>
+          <span className="text-[11px] font-mono text-slate-400">{runtimeTools.length} returned by runtime</span>
+        </div>
+        {runtimeTools.length === 0 ? (
+          <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-6 text-center text-xs text-slate-400">
+            No tools have been discovered from the AYAT runtime. Connect the local runtime and register real tool providers.
           </div>
-          <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
-            {runtimeTools.length} LIVE TOOLS
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {runtimeTools.map((rt) => (
-            <div
-              key={rt.name}
-              className="rounded-lg bg-[#0E1117] border border-white/[0.08] p-3 flex flex-col justify-between gap-2.5"
-            >
-              <div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {runtimeTools.map((tool) => (
+              <div key={tool.name} className="rounded-lg bg-[#0E1117] border border-white/[0.08] p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-semibold text-cyan-300">{rt.name}</span>
-                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 uppercase">
-                    {rt.riskTier}
-                  </span>
+                  <span className="text-xs font-mono font-semibold text-cyan-300">{tool.name}</span>
+                  <span className="text-[10px] font-mono text-slate-400 uppercase">{tool.riskTier}</span>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1">{rt.description}</p>
+                <p className="text-[11px] text-slate-400">{tool.description}</p>
+                <span className="text-[10px] font-mono text-slate-500">{tool.enabled ? 'ENABLED' : 'DISABLED'}</span>
               </div>
-              <button
-                type="button"
-                disabled={runningTool === rt.name}
-                onClick={() => void handleRunLiveTool(rt.name)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-              >
-                <Play className="h-3 w-3" />
-                <span>{runningTool === rt.name ? 'Executing...' : 'Execute Live'}</span>
-              </button>
-            </div>
-          ))}
-        </div>
-
-        {toolOutput && (
-          <pre className="rounded-lg bg-[#090B10] border border-white/[0.08] p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-48">
-            {toolOutput}
-          </pre>
+            ))}
+          </div>
         )}
+        <p className="text-[11px] text-slate-500">
+          Invocation is not exposed here because the runtime catalogue does not currently provide validated input schemas for safe interactive calls.
+        </p>
       </section>
 
-      {/* Live SQLite MCP Server Registry */}
       <section className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Server className="h-4 w-4 text-violet-400" />
-            <span>MCP Server Registry (SQLite Persisted)</span>
-          </h3>
-          <span className="text-[11px] font-mono text-slate-400">
-            {mcpServers.length} registered
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2"><Server className="h-4 w-4 text-violet-400" />MCP server registry</h2>
+          <span className="text-[11px] font-mono text-slate-400">{mcpServers.length} records</span>
         </div>
-
-        <form onSubmit={handleAddMcp} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-          <input
-            type="text"
-            value={mcpName}
-            onChange={(e) => setMcpName(e.target.value)}
-            placeholder="Server name (e.g. Playwright MCP)"
-            className="sm:col-span-3 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100"
-          />
-          <select
-            value={mcpTransport}
-            onChange={(e) => setMcpTransport(e.target.value as 'mcp_stdio' | 'mcp_http')}
-            className="sm:col-span-2 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100"
-          >
-            <option value="mcp_stdio">mcp_stdio</option>
-            <option value="mcp_http">mcp_http</option>
+        <form onSubmit={(e) => void handleAddMcp(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input required value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="Server name" className="sm:col-span-3 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100" />
+          <select value={mcpTransport} onChange={(e) => setMcpTransport(e.target.value as 'mcp_stdio' | 'mcp_http')} className="sm:col-span-2 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs text-slate-100">
+            <option value="mcp_stdio">STDIO</option>
+            <option value="mcp_http">HTTP</option>
           </select>
-          <input
-            type="text"
-            value={mcpEndpoint}
-            onChange={(e) => setMcpEndpoint(e.target.value)}
-            placeholder="npx @playwright/mcp or https://..."
-            className="sm:col-span-5 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs font-mono text-slate-100"
-          />
-          <button
-            type="submit"
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-md bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 px-3 py-1.5 text-xs font-medium cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Register</span>
+          <input required value={mcpEndpoint} onChange={(e) => setMcpEndpoint(e.target.value)} placeholder="Command or MCP endpoint" className="sm:col-span-5 rounded-md bg-[#0E1117] border border-white/[0.1] px-2.5 py-1.5 text-xs font-mono text-slate-100" />
+          <button type="submit" disabled={registering || !onConnectMcpServer} className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-md bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 px-3 py-1.5 text-xs font-medium disabled:opacity-40">
+            <Plus className="h-3.5 w-3.5" />{registering ? 'Saving…' : 'Register'}
           </button>
         </form>
-
-        {mcpServers.length > 0 && (
+        {registerError && <p className="text-xs text-rose-300">{registerError}</p>}
+        {mcpServers.length === 0 ? (
+          <div className="rounded-lg bg-[#0E1117] border border-white/[0.06] p-5 text-center text-xs text-slate-400">No MCP server records have been returned by AYAT runtime.</div>
+        ) : (
           <div className="space-y-2">
-            {mcpServers.map((srv) => (
-              <div
-                key={srv.id}
-                className="rounded-lg bg-[#0E1117] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
+            {mcpServers.map((server) => (
+              <div key={server.id} className="rounded-lg bg-[#0E1117] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
-                  <span className="font-semibold text-slate-100">{srv.name}</span>
+                  <span className="font-semibold text-slate-100">{server.name}</span>
                   <span className="mx-2 text-slate-600">·</span>
-                  <span className="font-mono text-cyan-300">{srv.transport}</span>
-                  <span className="mx-2 text-slate-600">·</span>
-                  <span className="font-mono text-slate-400">{srv.endpoint}</span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{srv.lastMessage}</div>
+                  <span className="font-mono text-cyan-300">{server.transport}</span>
+                  <div className="text-[11px] text-slate-500 mt-0.5 break-all">{server.endpoint}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{server.lastMessage}</div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono uppercase text-slate-300">
-                    {srv.status}
-                  </span>
-                  {srv.status !== 'disconnected' && onDisconnectMcpServer && (
-                    <button
-                      type="button"
-                      onClick={() => void onDisconnectMcpServer(srv.id)}
-                      className="rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 px-2 py-0.5 text-[11px] cursor-pointer"
-                    >
-                      Disconnect
-                    </button>
+                  <span className="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono uppercase text-slate-300">{server.status}</span>
+                  {server.status !== 'disconnected' && onDisconnectMcpServer && (
+                    <button type="button" onClick={() => void onDisconnectMcpServer(server.id)} className="rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 px-2 py-0.5 text-[11px]">Disconnect</button>
                   )}
                 </div>
               </div>
@@ -215,96 +128,6 @@ export function ToolsMcpScreen({
           </div>
         )}
       </section>
-
-      {/* Catalog Filter */}
-      <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-3.5 flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="h-4 w-4 text-slate-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tools, MCP servers, or connectors..."
-            className="w-full rounded-md bg-[#0E1117] border border-white/[0.1] pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-          />
-        </div>
-        <div className="flex flex-wrap gap-1">
-          {categories.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCat(c)}
-              className={`rounded-md px-2.5 py-1.5 text-xs cursor-pointer ${
-                cat === c
-                  ? 'bg-cyan-500/20 text-cyan-200'
-                  : 'bg-[#0E1117] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {filtered.length === 0 ? (
-        <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-          {sampleDataEnabled
-            ? 'No catalog tools match your filter.'
-            : 'Enable SAMPLE preview to inspect additional Windows Mode A tool manifests, or use the Live Python Runtime Tools above.'}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {filtered.map((tool) => (
-            <div
-              key={tool.id}
-              className="rounded-xl bg-[#141923] border border-white/[0.08] p-4 flex flex-col justify-between gap-3"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Wrench className="h-4 w-4 text-cyan-400 shrink-0" />
-                    <span className="text-sm font-mono font-medium text-slate-100 truncate">
-                      {tool.name}
-                    </span>
-                  </div>
-                  {tool.isSample && (
-                    <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                      SAMPLE
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">{tool.description}</p>
-                <div className="text-[11px] font-mono text-slate-500">
-                  {tool.protocol} · v{tool.version} · {tool.license} · {tool.compatibility} · tier:{' '}
-                  <span className="text-slate-300">{tool.permissionTier}</span>
-                </div>
-                {tool.lastLog && (
-                  <div className="rounded bg-[#0E1117] border border-white/[0.06] px-2.5 py-1.5 text-[11px] font-mono text-slate-400">
-                    {tool.lastLog}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px] font-mono text-slate-500 uppercase">
-                  {tool.installState.replace(/_/g, ' ')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onToggleTool(tool.id)}
-                  className={`rounded-md px-3 py-1 text-xs font-medium cursor-pointer ${
-                    tool.enabled
-                      ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-400/30'
-                      : 'bg-white/[0.05] text-slate-400'
-                  }`}
-                >
-                  {tool.enabled ? 'Enabled' : 'Disabled'}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -540,7 +363,7 @@ export function TaskCenterScreen({
 
       {tasks.length === 0 ? (
         <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-          No autonomous tasks stored in SQLite yet. Create one above to test real checkpoint &amp; lifecycle persistence.
+          No task records have been returned by AYAT runtime.
         </div>
       ) : (
         <div className="space-y-4">
@@ -553,15 +376,6 @@ export function TaskCenterScreen({
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-slate-100">{task.title}</h2>
-                    {task.isSample ? (
-                      <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                        SAMPLE
-                      </span>
-                    ) : (
-                      <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-emerald-500/15 text-emerald-300">
-                        LIVE SQLITE
-                      </span>
-                    )}
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">{task.objective}</p>
                 </div>
@@ -648,8 +462,7 @@ export function ResearchCenterScreen({ sessions }: { sessions: ResearchSession[]
   if (sessions.length === 0) {
     return (
       <div className="rounded-xl bg-[#141923] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
-        No research briefs loaded in disconnected mode. Enable SAMPLE preview to inspect source
-        credibility, quotations, and contradiction detection.
+        No research sessions have been returned by AYAT runtime.
       </div>
     );
   }
@@ -687,11 +500,6 @@ export function ResearchCenterScreen({ sessions }: { sessions: ResearchSession[]
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                {s.isSample && (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-                    SAMPLE BRIEF
-                  </span>
-                )}
                 <span className="text-[11px] font-mono text-cyan-300 uppercase">
                   {s.status.replace('_', ' ')}
                 </span>
@@ -799,7 +607,6 @@ export function DesktopControlScreen({
               <Monitor className="h-4 w-4 text-cyan-400" />
               <span>Detected Windows &amp; Monitor Layout</span>
             </span>
-            <span className="font-mono text-amber-300 text-[11px]">SAMPLE LAYOUT</span>
           </div>
           <div className="divide-y divide-white/[0.06]">
             {windows.map((win) => (
@@ -829,7 +636,6 @@ export function DesktopControlScreen({
                           requestedBy: 'Desktop Control Center',
                           requestedAt: new Date().toISOString(),
                           status: 'pending',
-                          isSample: win.isSample,
                         })
                       }
                       className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] text-slate-200 cursor-pointer"
