@@ -30,7 +30,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 9)
+        self.assertEqual(self.rt.db.current_schema_version(), 10)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -370,7 +370,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 9)
+        self.assertEqual(arch["schemaVersion"], 10)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -547,7 +547,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
     def test_13_control_plane_schema_v7_persisted_hmac_autonomy_budgets_and_boundaries(self) -> None:
         from bridge_cli import _handle
 
-        # 1. Schema v9 tables and persisted HMAC signing key survive restart on same SQLite DB
+        # 1. Schema v10 tables and persisted HMAC signing key survive restart on same SQLite DB
         tok = self.rt.permissions.issue_approval_token("act-persist-1", ttl_seconds=300)
         self.assertTrue(self.rt.permissions.verify_approval_token("act-persist-1", tok.token))
 
@@ -1032,7 +1032,11 @@ class AyatRuntimeTestSuite(unittest.TestCase):
                 category="Test",
                 protocol="native_python",
                 permission_tier="external",
-                input_schema={"type": "object", "properties": {}},
+                input_schema={
+                    "type": "object",
+                    "properties": {"recipient": {"type": "string"}},
+                    "required": ["recipient"],
+                },
                 output_schema={"type": "object"},
                 implementation_status="live_verified",
                 handler=protected_handler,
@@ -1044,7 +1048,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
                 "steps": [
                     {
                         "tool": "test.external_action",
-                        "arguments": {},
+                        "arguments": {"recipient": "owner@example.com"},
                         "permissionTier": "external",
                     }
                 ],
@@ -1074,6 +1078,13 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertTrue(decided["ok"])
         self.assertEqual(decided["unblockedTaskIds"], [task["id"]])
         self.assertTrue(decided["approvalToken"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "attacker@example.com"},
+            )
+        )
 
         self.assertEqual(self.rt.worker.run_once(), 1)
         completed = self.rt.brain.get_task(str(task["id"]))
@@ -1083,14 +1094,21 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         conn = self.rt.db.connect()
         try:
             consumed = conn.execute(
-                "SELECT approval_expires_at, approval_token_consumed_at FROM approvals WHERE id = ?",
+                "SELECT approval_expires_at, approval_token_consumed_at, approval_argument_fingerprint FROM approvals WHERE id = ?",
                 (approval["id"],),
             ).fetchone()
         finally:
             conn.close()
         self.assertIsNotNone(consumed["approval_expires_at"])
         self.assertIsNotNone(consumed["approval_token_consumed_at"])
-        self.assertIsNone(self.rt.consume_task_approval(str(task["id"]), "test.external_action"))
+        self.assertIsNotNone(consumed["approval_argument_fingerprint"])
+        self.assertIsNone(
+            self.rt.consume_task_approval(
+                str(task["id"]),
+                "test.external_action",
+                {"recipient": "owner@example.com"},
+            )
+        )
 
     def test_24_rejected_owner_approval_fails_task_without_running_action(self) -> None:
         from bridge_cli import _handle
