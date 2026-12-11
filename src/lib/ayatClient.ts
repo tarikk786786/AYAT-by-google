@@ -24,7 +24,7 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
   wakeWordEnabled: false,
   wakeWordPhrase: 'Hey Ayat',
   spokenLanguage: 'hinglish',
-  ttsProvider: 'piper_urdu',
+  ttsProvider: 'piper_local',
   sttProvider: 'faster_whisper',
 };
 
