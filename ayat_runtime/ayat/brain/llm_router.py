@@ -338,10 +338,15 @@ class PythonLlmRouter:
 
         chain = self.select_failover_chain(preferred_provider=preferred_provider, intent=intent)
         if not chain:
+            local_only = self._local_only_mode()
             return {
                 "ok": False,
-                "status": "blocked_by_external_credentials",
-                "error": "No LLM provider API key configured in server environment.",
+                "status": "local_provider_unavailable" if local_only else "blocked_by_external_credentials",
+                "error": (
+                    "Local-only mode is enabled but Ollama is disabled or its loopback URL is invalid."
+                    if local_only
+                    else "No configured LLM provider credentials were found."
+                ),
                 "attemptedProviders": [],
             }
 
