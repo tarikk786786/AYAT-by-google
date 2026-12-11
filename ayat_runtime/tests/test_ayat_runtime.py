@@ -1430,5 +1430,88 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             self.assertFalse(invalid["ok"])
             self.assertEqual(invalid["status"], "unsupported_language")
 
+    def test_30_incomplete_whisper_bundle_is_not_ready_and_never_attempts_model_load(self) -> None:
+        import base64
+        import json
+        import sys
+        import tempfile
+        import types
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from ayat.voice.speech_io import SpeechIOService
+
+        with tempfile.TemporaryDirectory(prefix="ayat-incomplete-whisper-") as temp:
+            model_path = Path(temp) / "incomplete"
+            model_path.mkdir()
+            (model_path / "model.bin").write_bytes(b"weights")
+            (model_path / "config.json").write_text(
+                json.dumps({"lang_ids": {}, "suppress_ids": [], "suppress_ids_begin": []}),
+                encoding="utf-8",
+            )
+            (model_path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+            # tokenizer.json is deliberately absent: loading it would make upstream
+            # faster-whisper attempt a separate tokenizer fetch.
+            load_calls = {"count": 0}
+
+            class MustNotLoadWhisper:
+                def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                    load_calls["count"] += 1
+                    raise AssertionError("Incomplete model bundle must not be loaded.")
+
+            fake_module = types.ModuleType("faster_whisper")
+            fake_module.WhisperModel = MustNotLoadWhisper  # type: ignore[attr-defined]
+            service = SpeechIOService(replace(self.cfg, whisper_model_path=model_path))
+
+            with patch.dict(sys.modules, {"faster_whisper": fake_module}):
+                status = service.status()
+                result = service.transcribe_base64(
+                    audio_base64=base64.b64encode(b"R" * 512).decode("ascii"),
+                    mime_type="audio/wav",
+                    spoken_language="hinglish",
+                )
+
+            self.assertFalse(status["sttReady"])
+            self.assertFalse(status["whisperModelConfigured"])
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "not_configured")
+            self.assertEqual(load_calls["count"], 0)
+
+    def test_31_fastapi_exposes_local_speech_status_transcription_and_synthesis(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from ayat.api.app import build_fastapi_app
+
+        app = build_fastapi_app(self.rt)
+        with TestClient(app) as client:
+            adapters = client.get("/api/speech/adapters")
+            self.assertEqual(adapters.status_code, 200, adapters.text)
+            data = adapters.json()
+            self.assertEqual(data["sttAdapters"][0]["id"], "local_faster_whisper")
+            self.assertEqual(data["ttsAdapters"][0]["id"], "local_piper")
+            self.assertFalse(data["sttAdapters"][0]["ready"])
+            self.assertFalse(data["ttsAdapters"][0]["ready"])
+            self.assertTrue(data["noAutomaticDownloads"])
+
+            voice_status = client.get("/api/voice/status")
+            self.assertEqual(voice_status.status_code, 200, voice_status.text)
+            self.assertIn("speech", voice_status.json())
+
+            transcription = client.post(
+                "/api/voice/transcribe?language=hinglish",
+                content=b"R" * 512,
+                headers={"Content-Type": "audio/wav"},
+            )
+            self.assertEqual(transcription.status_code, 503, transcription.text)
+            self.assertEqual(transcription.json()["detail"]["status"], "not_configured")
+
+            synthesis = client.post(
+                "/api/voice/synthesize",
+                json={"text": "AYAT, aaj ka plan batao.", "language": "hinglish"},
+            )
+            self.assertEqual(synthesis.status_code, 503, synthesis.text)
+            self.assertEqual(synthesis.json()["detail"]["status"], "not_configured")
+
+
 if __name__ == "__main__":
     unittest.main()
