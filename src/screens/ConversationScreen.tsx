@@ -1,7 +1,7 @@
-import { CheckCircle2, Database, FlaskConical, Search, Send, Trash2, Wrench } from 'lucide-react';
+import { CheckCircle2, Database, Search, Send, Trash2, Wrench } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BidiText } from '../components/BidiText.tsx';
-import { detectScriptProfile, RTL_ACCEPTANCE_SAMPLES } from '../lib/bidiScript.ts';
+import { detectScriptProfile } from '../lib/bidiScript.ts';
 import type {
   ChatMessage,
   ConnectionStatus,
@@ -13,7 +13,6 @@ interface ConversationScreenProps {
   messages: ChatMessage[];
   connectionStatus: ConnectionStatus;
   voiceState: VoiceState;
-  sampleDataEnabled: boolean;
   isStreaming?: boolean;
   onSendMessage: (content: string, language: WrittenLanguage) => void;
   onClearSession: () => void;
@@ -23,7 +22,6 @@ export function ConversationScreen({
   messages,
   connectionStatus,
   voiceState,
-  sampleDataEnabled,
   isStreaming = false,
   onSendMessage,
   onClearSession,
@@ -31,8 +29,7 @@ export function ConversationScreen({
   const [input, setInput] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showRtlDeck, setShowRtlDeck] = useState(false);
-  const [utf8Status, setUtf8Status] = useState<string | null>(null);
+    const [utf8Status, setUtf8Status] = useState<string | null>(null);
   const [utf8Testing, setUtf8Testing] = useState(false);
 
   const composerProfile = useMemo(
@@ -57,16 +54,15 @@ export function ConversationScreen({
     setInput('');
   };
 
-  const handleLoadAllRtlSamples = () => {
-    for (const sample of RTL_ACCEPTANCE_SAMPLES) {
-      onSendMessage(sample.text, sample.writtenLanguage);
-    }
-  };
-
   const handleVerifyUtf8RoundTrip = async () => {
     setUtf8Testing(true);
     setUtf8Status(null);
-    const probeText = `${RTL_ACCEPTANCE_SAMPLES[0].text} | ${RTL_ACCEPTANCE_SAMPLES[1].text} | مے\u200Cخانہ`;
+    const probeText = input.trim();
+    if (!probeText) {
+      setUtf8Status('Enter actual text before running the UTF-8 round-trip check.');
+      setUtf8Testing(false);
+      return;
+    }
     try {
       const res = await fetch('/api/text/echo-utf8', {
         method: 'POST',
@@ -100,14 +96,9 @@ export function ConversationScreen({
         <div className="flex items-center gap-2.5 text-xs">
           <span className="font-medium text-slate-200">Session: Primary AYAT Thread</span>
           <span className="text-slate-500">·</span>
-          <span className="font-mono text-emerald-300 uppercase">SQLite FTS5 + Live SSE</span>
+          <span className="font-mono text-slate-400 uppercase">Runtime: {connectionStatus}</span>
           <span className="text-slate-500">·</span>
           <span className="font-mono text-cyan-300 uppercase">Voice: {voiceState}</span>
-          {sampleDataEnabled && (
-            <span className="rounded px-1.5 py-0.5 text-[10px] font-mono bg-amber-500/15 text-amber-300">
-              + SAMPLE
-            </span>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -151,19 +142,6 @@ export function ConversationScreen({
 
           <button
             type="button"
-            onClick={() => setShowRtlDeck((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs cursor-pointer ${
-              showRtlDeck
-                ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/35'
-                : 'text-slate-300 bg-white/[0.04] hover:bg-white/[0.08]'
-            }`}
-          >
-            <FlaskConical className="h-3.5 w-3.5" />
-            <span>RTL Test Deck</span>
-          </button>
-
-          <button
-            type="button"
             onClick={onClearSession}
             className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-slate-400 hover:text-rose-300 hover:bg-white/[0.05] cursor-pointer"
           >
@@ -190,54 +168,6 @@ export function ConversationScreen({
       </div>
 
       {/* Collapsible Section 10 Arabic/Urdu/Roman-Urdu/Mixed RTL Verification Deck */}
-      {showRtlDeck && (
-        <div className="px-4 py-3 bg-[#101520] border-b border-white/[0.08] space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-slate-200">
-              Arabic, Urdu &amp; Mixed-Direction Verification Phrases
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleVerifyUtf8RoundTrip}
-                disabled={utf8Testing}
-                className="rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/30 px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-              >
-                {utf8Testing ? 'Checking UTF-8...' : 'Verify Server UTF-8 Round-Trip'}
-              </button>
-              <button
-                type="button"
-                onClick={handleLoadAllRtlSamples}
-                className="rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/30 px-2.5 py-1 text-[11px] font-medium cursor-pointer"
-              >
-                Render All 6 Samples in Thread
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-            {RTL_ACCEPTANCE_SAMPLES.map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                onClick={() => onSendMessage(sample.text, sample.writtenLanguage)}
-                className="rounded-lg bg-[#0E1117] hover:bg-white/[0.05] border border-white/[0.08] p-2.5 text-start space-y-1 cursor-pointer transition-colors"
-              >
-                <div className="text-[10px] font-mono uppercase text-cyan-300 flex items-center justify-between">
-                  <span>{sample.label}</span>
-                  <span className="text-slate-500">dir=&quot;{sample.expectedDir}&quot;</span>
-                </div>
-                <BidiText
-                  text={sample.text}
-                  languageHint={sample.writtenLanguage}
-                  as="div"
-                  className="text-xs text-slate-100"
-                />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Transcript Stream */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -283,7 +213,7 @@ export function ConversationScreen({
                   <div className="flex items-center justify-between gap-4 text-[11px] font-mono text-slate-500 mb-1.5">
                     <span className="uppercase">
                       {msg.role} · {msg.language ?? 'hinglish'} · {scriptBadge}
-                      {msg.isSample ? ' · SAMPLE' : ''}
+                      
                     </span>
                     <span className="shrink-0">
                       {new Date(msg.timestamp).toLocaleTimeString([], {
