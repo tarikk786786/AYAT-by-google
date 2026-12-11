@@ -718,7 +718,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertIsNotNone(failed_task)
         assert failed_task is not None
         self.assertEqual(failed_task["state"], "failed")
-        self.assertIn("did not substitute a system-health check", str(failed_task["logs"]))
+        self.assertIn("Task planning failed", str(failed_task["logs"]))
+        self.assertNotIn("Verified result from 'system.health'", str(failed_task["logs"]))
 
         conn = self.rt.db.connect()
         try:
@@ -737,6 +738,133 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         finally:
             conn.close()
 
+
+    def test_17_local_ollama_is_used_without_remote_keys_and_remote_keys_are_ignored_by_default(self) -> None:
+        import json
+        import os
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from unittest.mock import patch
+
+        from ayat.brain.llm_router import PythonLlmRouter, validate_ollama_url
+
+        self.assertTrue(validate_ollama_url("http://127.0.0.1:11434")[0])
+        self.assertFalse(validate_ollama_url("http://192.168.1.20:11434")[0])
+        self.assertFalse(validate_ollama_url("https://ollama.example.com")[0])
+
+        observed: Dict[str, Any] = {}
+
+        class LocalOllamaHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                observed["path"] = self.path
+                observed["body"] = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                payload = {
+                    "model": "qwen2.5:3b",
+                    "message": {"role": "assistant", "content": "Local AYAT planning provider ready."},
+                    "prompt_eval_count": 10,
+                    "eval_count": 5,
+                    "done": True,
+                }
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, _format: str, *_args: Any) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), LocalOllamaHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                "AYAT_OLLAMA_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                "AYAT_OLLAMA_MODEL": "qwen2.5:3b",
+                "AYAT_LOCAL_ONLY_MODE": "true",
+                "GEMINI_API_KEY": "test-key-must-not-be-used",
+                "OPENROUTER_API_KEY": "test-key-must-not-be-used",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                router = PythonLlmRouter()
+                result = router.generate(
+                    system_prompt="Return a concise diagnostic result.",
+                    messages=[{"role": "user", "content": "Check the local provider."}],
+                    intent="task_planning",
+                )
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["providerId"], "ollama")
+                self.assertEqual(result["attemptedProviders"], ["ollama"])
+                self.assertEqual(result["reply"], "Local AYAT planning provider ready.")
+                self.assertEqual(observed["path"], "/api/chat")
+                self.assertFalse(observed["body"]["stream"])
+                self.assertEqual(observed["body"]["model"], "qwen2.5:3b")
+                self.assertNotIn("Authorization", observed["body"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_18_task_plan_validation_allows_only_live_read_only_registered_tools(self) -> None:
+        from ayat.brain.task_planner import validate_task_plan
+
+        available = self.rt.tools.list_tools()
+        valid = {
+            "steps": [
+                {"tool": "system.health", "arguments": {}},
+                {"tool": "memory.search", "arguments": {"query": "AYAT"}},
+            ],
+            "completion_criteria": "Both read-only checks returned verified results.",
+        }
+        checked = validate_task_plan(valid, available)
+        self.assertTrue(checked["ok"])
+        self.assertEqual(len(checked["plan"]["steps"]), 2)
+
+        unknown_tool = {"steps": [{"tool": "shell.execute", "arguments": {"command": "whoami"}}]}
+        denied_tool = validate_task_plan(unknown_tool, available)
+        self.assertFalse(denied_tool["ok"])
+        self.assertEqual(denied_tool["status"], "invalid_plan")
+
+        write_tool = {"steps": [{"tool": "memory.store", "arguments": {"summary": "not approved"}}]}
+        denied_write = validate_task_plan(write_tool, available)
+        self.assertFalse(denied_write["ok"])
+
+        bad_argument = {"steps": [{"tool": "memory.search", "arguments": {"query": 123}}]}
+        denied_argument = validate_task_plan(bad_argument, available)
+        self.assertFalse(denied_argument["ok"])
+
+    def test_19_worker_executes_multi_step_verified_plans_and_fails_on_any_unverified_step(self) -> None:
+        planned_steps = [
+            {"tool": "system.health", "arguments": {}},
+            {"tool": "analytics.summarize", "arguments": {"series": []}},
+        ]
+        self.rt.worker._plan_task = lambda _title, _objective: {
+            "ok": True,
+            "plan": {"steps": planned_steps, "completion_criteria": "Both checks verified."},
+            "source": "unit_test_injected_plan",
+        }
+        task = self.rt.brain.create_task("Run two checks", "Execute the two-step plan")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        finished = self.rt.brain.get_task(str(task["id"]))
+        self.assertEqual(finished["state"], "completed")
+        self.assertEqual(finished["progress"], 100)
+        self.assertIn("2 individually verified", str(finished["logs"]))
+
+        calls = {"count": 0}
+
+        def fail_second(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return {"ok": True, "verified": True, "status": "executed"}
+            return {"ok": True, "verified": False, "status": "blocked_no_verified_connector"}
+
+        self.rt.worker._execute_tool = fail_second
+        failed = self.rt.brain.create_task("A plan with a failed second step", "Must not report success")
+        self.assertEqual(self.rt.worker.run_once(), 1)
+        failed_result = self.rt.brain.get_task(str(failed["id"]))
+        self.assertEqual(failed_result["state"], "failed")
+        self.assertLess(failed_result["progress"], 100)
 
 if __name__ == "__main__":
     unittest.main()
