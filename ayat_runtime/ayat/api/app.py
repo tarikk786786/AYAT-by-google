@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
@@ -610,7 +611,7 @@ class AyatRuntimeContainer:
 
 def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     """Constructs the FastAPI + WebSocket ASGI application with full Control Plane parity routes."""
-    from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+    from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.staticfiles import StaticFiles
     from bridge_cli import _handle as bridge_handle
@@ -635,6 +636,7 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             "dbIntegrity": rt.db.check_integrity(),
             "config": rt.config.public_summary(),
             "voice": rt.voice.diagnostics(),
+            "speech": rt.speech.status(),
             "hardware": rt.ops.hardware_profile(),
             "worker": rt.worker.status(),
             "companion": rt.companion.get_state(),
@@ -750,6 +752,95 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     @app.post("/api/supervisor/repair")
     async def supervisor_repair(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return bridge_handle(rt, "supervisor.repair", payload or {})
+
+    def _write_voice_audit(event_type: str, payload: Dict[str, Any]) -> None:
+        from bridge_cli import _write_audit
+        _write_audit(rt, "local_speech", event_type, payload)
+
+    @app.get("/api/voice/status")
+    async def voice_status() -> Dict[str, Any]:
+        return bridge_handle(rt, "voice.status", {})
+
+    @app.get("/api/speech/adapters")
+    async def speech_adapter_status() -> Dict[str, Any]:
+        speech = rt.speech.status()
+        tts = speech.get("tts", {})
+        return {
+            "ok": True,
+            "mode": speech.get("mode", "local_only"),
+            "noAutomaticDownloads": speech.get("noAutomaticDownloads", True),
+            "sttAdapters": [
+                {
+                    "id": "local_faster_whisper",
+                    "label": "faster-whisper (Local)",
+                    "configured": speech.get("whisperModelConfigured", False),
+                    "ready": speech.get("sttReady", False),
+                    "mode": "Local CPU/GPU",
+                }
+            ],
+            "ttsAdapters": [
+                {
+                    "id": "local_piper",
+                    "label": "Piper (Local)",
+                    "configured": speech.get("piperExecutableAvailable", False)
+                    and any((speech.get("piperVoiceModels") or {}).values()),
+                    "ready": bool(tts.get("ready", False)),
+                    "mode": "Local voice models",
+                    "modes": tts,
+                }
+            ],
+        }
+
+    @app.post("/api/voice/transcribe")
+    async def voice_transcribe(request: Request) -> Dict[str, Any]:
+        audio = await request.body()
+        if len(audio) < 64 or len(audio) > 12 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Audio must be between 64 bytes and 12 MiB.")
+
+        language = request.query_params.get(
+            "language",
+            request.headers.get("x-ayat-language", "hinglish"),
+        )
+        result = rt.speech.transcribe_base64(
+            audio_base64=base64.b64encode(audio).decode("ascii"),
+            mime_type=request.headers.get("content-type", "audio/webm"),
+            spoken_language=language,
+        )
+        if not result.get("ok"):
+            status_code = 503 if result.get("status") == "not_configured" else 422
+            raise HTTPException(status_code=status_code, detail=result)
+        _write_voice_audit(
+            rt,
+            "speech.transcribed",
+            {
+                "language": result.get("language"),
+                "recognitionLanguage": result.get("recognitionLanguage"),
+                "audioBytes": result.get("audioBytes"),
+                "transcriptCharacters": result.get("transcriptCharacters"),
+            },
+        )
+        return result
+
+    @app.post("/api/voice/synthesize")
+    async def voice_synthesize(payload: Dict[str, Any]) -> Dict[str, Any]:
+        result = rt.speech.synthesize_base64(
+            text=str(payload.get("text", "")),
+            spoken_language=str(payload.get("language", "hinglish")),
+        )
+        if not result.get("ok"):
+            status_code = 503 if result.get("status") == "not_configured" else 422
+            raise HTTPException(status_code=status_code, detail=result)
+        _write_voice_audit(
+            rt,
+            "speech.synthesized",
+            {
+                "language": result.get("language"),
+                "textCharacters": result.get("textCharacters"),
+                "audioBytes": result.get("audioBytes"),
+                "provider": "piper_local",
+            },
+        )
+        return result
 
     @app.patch("/api/voice/config")
     async def voice_config(payload: Dict[str, Any]) -> Dict[str, Any]:
