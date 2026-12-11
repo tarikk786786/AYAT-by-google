@@ -222,3 +222,145 @@
     transition: none !important;
   }
 }
+
+
+/* AYAT expressive companion portrait — procedural SVG, no external avatar asset */
+.ayat-portrait-stage {
+  position: relative;
+  display: flex;
+  width: min(100%, 290px);
+  min-height: 280px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  isolation: isolate;
+  padding: 4px 12px 10px;
+  color: #f7f2e7;
+}
+.ayat-portrait-aura {
+  position: absolute;
+  z-index: -1;
+  top: 12%;
+  width: 76%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(39,137,112,.28), rgba(16,59,54,.12) 50%, transparent 72%);
+  filter: blur(10px);
+  animation: ayat-portrait-aura 6s ease-in-out infinite;
+}
+.ayat-portrait-svg {
+  display: block;
+  width: min(100%, 264px);
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 16px 26px rgba(0,0,0,.25));
+}
+.ayat-portrait-head {
+  transform-box: fill-box;
+  transform-origin: 50% 65%;
+  animation: ayat-portrait-breathe 5.4s ease-in-out infinite;
+}
+.ayat-portrait-brow {
+  transition: transform 380ms cubic-bezier(.2,.8,.2,1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ayat-portrait-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ayat-portrait-blink {
+  opacity: 0;
+  transform: scaleY(.1);
+  transform-origin: center;
+  animation: ayat-portrait-blink 5.6s ease-in-out infinite;
+}
+.ayat-portrait-mouth {
+  transition: opacity 180ms ease;
+}
+.ayat-portrait-speaking-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ayat-portrait-jaw 150ms ease-in-out infinite alternate;
+}
+.ayat-portrait-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: -2px;
+  color: #c3cbd0;
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.ayat-portrait-name {
+  color: #e7d2a6;
+  font-weight: 700;
+}
+.ayat-portrait-divider { color: #c5a46d; }
+.ayat-portrait-note {
+  margin-top: 5px;
+  color: #65747b;
+  font-size: 9px;
+  font-family: var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.mood-happy .ayat-portrait-brow,
+.mood-affectionate .ayat-portrait-brow,
+.mood-caring .ayat-portrait-brow,
+.mood-comforting .ayat-portrait-brow,
+.mood-reassuring .ayat-portrait-brow { transform: translateY(1px); }
+.mood-curious .ayat-portrait-brow,
+.mood-surprised .ayat-portrait-brow { transform: translateY(-3px) scaleY(1.12); }
+.mood-concerned .ayat-portrait-brow,
+.mood-apologetic .ayat-portrait-brow,
+.mood-empathetic .ayat-portrait-brow { transform: translateY(2px) rotate(-4deg); }
+.mood-focused .ayat-portrait-eyes,
+.mood-thoughtful .ayat-portrait-eyes { transform: translateY(2px) scaleY(.88); }
+.voice-listening .ayat-portrait-head { animation-duration: 3.8s; }
+.voice-thinking .ayat-portrait-head { animation-name: ayat-portrait-thoughtful; }
+.voice-speaking .ayat-portrait-head { animation-duration: 4.4s; }
+.voice-offline .ayat-portrait-aura { opacity: .25; animation: none; }
+.ayat-portrait-compact { width: min(100%, 220px); min-height: 238px; }
+.ayat-portrait-compact .ayat-portrait-svg { max-width: 210px; }
+.ayat-portrait-stage[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] .ayat-portrait-stage * {
+  animation: none !important;
+  transition: none !important;
+}
+@keyframes ayat-portrait-breathe {
+  0%, 100% { transform: translateY(1px) rotate(-.4deg); }
+  50% { transform: translateY(-3px) rotate(.4deg); }
+}
+@keyframes ayat-portrait-thoughtful {
+  0%, 100% { transform: translateY(1px) rotate(-1deg); }
+  50% { transform: translateY(-1px) rotate(1deg); }
+}
+@keyframes ayat-portrait-blink {
+  0%, 43%, 46%, 78%, 81%, 100% { opacity: 0; transform: scaleY(.1); }
+  44.5%, 79.5% { opacity: .9; transform: scaleY(1); }
+}
+@keyframes ayat-portrait-jaw {
+  from { transform: scaleY(.82); }
+  to { transform: scaleY(1.14); }
+}
+@keyframes ayat-portrait-aura {
+  0%, 100% { transform: scale(.92); opacity: .62; }
+  50% { transform: scale(1.07); opacity: .95; }
+}
+@media (max-width: 639px) {
+  .ayat-portrait-stage { min-height: 248px; }
+  .ayat-portrait-svg { max-width: 230px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ayat-portrait-stage *,
+  .ayat-portrait-aura,
+  .ayat-portrait-head,
+  .ayat-portrait-blink,
+  .ayat-portrait-speaking-mouth {
+    animation: none !important;
+    transition: none !important;
+  }
+}

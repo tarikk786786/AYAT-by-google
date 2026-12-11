@@ -20,6 +20,7 @@ import { BidiText } from '../components/BidiText.tsx';
 import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
 import { Button, EmptyState, Panel, PanelHeader, StatusToneText } from '../components/ui/Primitives.tsx';
 import { VxeCore3D } from '../components/VxeCore3D.tsx';
+import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import { PHASES_92 } from '../data/phases92.ts';
 import { fetchBackendPhases } from '../lib/ayatClient.ts';
@@ -134,6 +135,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [livePhases, setLivePhases] = useState(PHASES_92);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
+  const [showCompanionPortrait, setShowCompanionPortrait] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -241,7 +243,9 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
             <div className="ayat-core-stage relative mx-auto flex min-h-[255px] w-full max-w-[620px] items-center justify-center py-3 sm:min-h-[300px]">
               <div className="ayat-core-halo pointer-events-none absolute h-[230px] w-[230px] rounded-full sm:h-[290px] sm:w-[290px]" aria-hidden="true" />
               <div className="relative z-10 w-full">
-                {use3dCore ? (
+                {showCompanionPortrait ? (
+                  <CompanionPortrait name="AYAT" mood={companionMood ?? 'caring'} voiceState={voiceState} audioLevel={audioLevel} reducedMotion={appearance.reducedMotion} />
+                ) : use3dCore ? (
                   <VxeCore3D
                     voiceState={voiceState}
                     audioLevel={audioLevel}
@@ -264,7 +268,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 )}
               </div>
               <div className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.08] bg-[#0B1112]/80 px-3 py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-slate-400 backdrop-blur">
-                AYAT visual core <span className="px-1 text-[#C5A46D]">·</span> {voiceState.replace(/_/g, ' ')}
+                AYAT {showCompanionPortrait ? 'companion portrait' : 'visual core'} <span className="px-1 text-[#C5A46D]">·</span> {voiceState.replace(/_/g, ' ')}
               </div>
             </div>
 
@@ -279,10 +283,18 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                   <span>Voice laboratory</span>
                 </Button>
               </div>
-              <Button size="sm" variant="ghost" onClick={onToggle3dCore}>
-                <Box className="h-3.5 w-3.5" />
-                <span>{use3dCore ? 'Use 2D view' : 'Use 3D view'}</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant={showCompanionPortrait ? 'secondary' : 'ghost'} onClick={() => setShowCompanionPortrait((value) => !value)}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>{showCompanionPortrait ? 'Show VXE core' : 'Show companion'}</span>
+                </Button>
+                {!showCompanionPortrait && (
+                  <Button size="sm" variant="ghost" onClick={onToggle3dCore}>
+                    <Box className="h-3.5 w-3.5" />
+                    <span>{use3dCore ? 'Use 2D core' : 'Use 3D core'}</span>
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
 
