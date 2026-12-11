@@ -755,7 +755,14 @@ export async function fetchAuditEvents(limit = 120): Promise<{
 
 export async function triggerVoiceBargeIn(reason = 'studio_barge_in_trigger'): Promise<{
   ok: boolean;
-  result?: { flushedChunks: number; ttsCancelled: boolean; state: string };
+  result?: {
+    interrupted?: boolean;
+    status?: string;
+    flushedChunks: number;
+    ttsCancelled: boolean;
+    state: string;
+    simulated?: boolean;
+  };
 }> {
   const res = await apiFetch('/api/voice/interrupt', {
     method: 'POST',
