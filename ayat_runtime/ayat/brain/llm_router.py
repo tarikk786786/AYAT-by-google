@@ -386,13 +386,29 @@ class PythonLlmRouter:
 
             try:
                 if spec.protocol == "ollama":
-                    res = self._call_ollama(base_url, model, system_prompt, messages, timeout_s)
+                    res = self._call_ollama(
+                        base_url,
+                        model,
+                        system_prompt,
+                        messages,
+                        timeout_s,
+                        on_chunk=on_chunk,
+                        cancel_event=cancel_event,
+                    )
                 elif spec.protocol == "gemini":
                     res = self._call_gemini(base_url, api_key or "", model, system_prompt, messages, timeout_s)
                 else:
                     res = self._call_openai_compat(base_url, api_key or "", model, system_prompt, messages, timeout_s, pid)
 
                 latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                if res.get("cancelled") or (cancel_event and cancel_event.is_set()):
+                    stats.last_latency_ms = latency_ms
+                    return {
+                        "ok": False,
+                        "status": "cancelled",
+                        "error": "Inference cancelled while receiving provider output.",
+                        "attemptedProviders": attempted,
+                    }
                 stats.requests_succeeded += 1
                 stats.failures = 0
                 stats.open_until = 0.0
@@ -410,8 +426,8 @@ class PythonLlmRouter:
                     }
 
                 reply_text = str(res.get("reply", "")).strip()
-                if on_chunk and reply_text:
-                    # Emit smooth sentence/word chunks to downstream SSE listeners, polling cancel_event
+                if on_chunk and reply_text and not res.get("streamed"):
+                    # Non-streaming providers receive bounded synthetic chunks after completion.
                     words = reply_text.split(" ")
                     buf: List[str] = []
                     for w in words:
@@ -468,8 +484,11 @@ class PythonLlmRouter:
         system_prompt: str,
         messages: List[Dict[str, str]],
         timeout_s: float,
+        *,
+        on_chunk: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
-        """Call Ollama's local, non-streaming chat endpoint without any API credential."""
+        """Call Ollama locally; use its NDJSON token stream when voice/UI streaming or cancellation is needed."""
         endpoint = f"{base_url}/api/chat"
         chat_messages = [{"role": "system", "content": system_prompt}] + [
             {
@@ -478,26 +497,70 @@ class PythonLlmRouter:
             }
             for m in messages[-12:]
         ]
+        use_stream = on_chunk is not None or cancel_event is not None
         req = urllib.request.Request(
             endpoint,
             data=json.dumps({
                 "model": model,
                 "messages": chat_messages,
-                "stream": False,
+                "stream": use_stream,
                 "options": {"temperature": 0.1},
             }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with self._opener.open(req, timeout=timeout_s) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
 
-        message = raw.get("message") or {}
-        reply = str(message.get("content", "")).strip()
+        prompt_tokens: Optional[int] = None
+        completion_tokens: Optional[int] = None
+        parts: List[str] = []
+        if not use_stream:
+            with self._opener.open(req, timeout=timeout_s) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            if raw.get("error"):
+                raise RuntimeError(f"Ollama error: {raw['error']}")
+            message = raw.get("message") or {}
+            reply = str(message.get("content", "")).strip()
+            prompt_tokens = raw.get("prompt_eval_count")
+            completion_tokens = raw.get("eval_count")
+        else:
+            done = False
+            with self._opener.open(req, timeout=timeout_s) as resp:
+                for raw_line in resp:
+                    if cancel_event and cancel_event.is_set():
+                        return {"cancelled": True, "streamed": on_chunk is not None}
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        frame = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        raise RuntimeError("Local Ollama returned an invalid streaming JSON frame.") from exc
+                    if not isinstance(frame, dict):
+                        raise RuntimeError("Local Ollama returned an invalid streaming frame.")
+                    if frame.get("error"):
+                        raise RuntimeError(f"Ollama stream error: {frame['error']}")
+
+                    message = frame.get("message") or {}
+                    delta = str(message.get("content", ""))
+                    if delta:
+                        parts.append(delta)
+                        if on_chunk:
+                            on_chunk(delta)
+
+                    if frame.get("done"):
+                        done = True
+                        prompt_tokens = frame.get("prompt_eval_count")
+                        completion_tokens = frame.get("eval_count")
+                        break
+
+            if cancel_event and cancel_event.is_set():
+                return {"cancelled": True, "streamed": on_chunk is not None}
+            if not done:
+                raise RuntimeError("Local Ollama stream ended before its final done frame.")
+            reply = "".join(parts).strip()
+
         if not reply:
             raise RuntimeError("Local Ollama returned an empty assistant message.")
-        prompt_tokens = raw.get("prompt_eval_count")
-        completion_tokens = raw.get("eval_count")
         total_tokens = (
             int(prompt_tokens or 0) + int(completion_tokens or 0)
             if prompt_tokens is not None or completion_tokens is not None
@@ -509,6 +572,7 @@ class PythonLlmRouter:
             "completionTokens": completion_tokens,
             "totalTokens": total_tokens,
             "measuredByProvider": prompt_tokens is not None or completion_tokens is not None,
+            "streamed": bool(use_stream and on_chunk),
         }
 
     def _call_gemini(

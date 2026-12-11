@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from ayat.api.app import AyatRuntimeContainer
 from ayat.automation.computer_use import AutomationAction
@@ -1204,6 +1204,95 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual([row["id"] for row in recovered_claim], ["sched-lease-1"])
         self.assertEqual(recovered_claim[0]["lease_owner"], second_worker.worker_id)
         self.assertIsNotNone(recovered_claim[0]["lease_expires_at"])
+
+    def test_26_ollama_streams_real_ndjson_chunks_and_stops_on_cancellation(self) -> None:
+        import json
+        import os
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from unittest.mock import patch
+
+        from ayat.brain.llm_router import PythonLlmRouter
+
+        observed: List[Dict[str, Any]] = []
+        response_sets = [
+            [
+                {"message": {"role": "assistant", "content": "Live "}, "done": False},
+                {"message": {"role": "assistant", "content": "token stream."}, "done": False},
+                {"done": True, "prompt_eval_count": 20, "eval_count": 4},
+            ],
+            [
+                {"message": {"role": "assistant", "content": "Stop "}, "done": False},
+                {"message": {"role": "assistant", "content": "after cancellation."}, "done": False},
+                {"done": True, "prompt_eval_count": 20, "eval_count": 4},
+            ],
+        ]
+        request_count = {"value": 0}
+
+        class StreamingOllamaHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                request_body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                observed.append(request_body)
+                response = response_sets[request_count["value"]]
+                request_count["value"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for frame in response:
+                    self.wfile.write(json.dumps(frame).encode("utf-8") + b"\n")
+                    self.wfile.flush()
+
+            def log_message(self, _format: str, *_args: Any) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), StreamingOllamaHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                "AYAT_OLLAMA_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                "AYAT_OLLAMA_MODEL": "qwen2.5:3b",
+                "AYAT_LOCAL_ONLY_MODE": "true",
+            }
+            with patch.dict(os.environ, env, clear=True):
+                router = PythonLlmRouter()
+                chunks: List[str] = []
+                streamed = router.generate(
+                    system_prompt="Speak naturally and briefly.",
+                    messages=[{"role": "user", "content": "Say hello."}],
+                    intent="conversation",
+                    on_chunk=chunks.append,
+                )
+                self.assertTrue(streamed["ok"], streamed)
+                self.assertEqual(streamed["reply"], "Live token stream.")
+                self.assertEqual(chunks, ["Live ", "token stream."])
+                self.assertTrue(observed[0]["stream"])
+                self.assertEqual(streamed["usage"]["totalTokens"], 24)
+
+                cancel_event = threading.Event()
+                cancelled_chunks: List[str] = []
+
+                def receive_then_cancel(delta: str) -> None:
+                    cancelled_chunks.append(delta)
+                    cancel_event.set()
+
+                cancelled = router.generate(
+                    system_prompt="Speak naturally and briefly.",
+                    messages=[{"role": "user", "content": "Start then stop."}],
+                    intent="conversation",
+                    on_chunk=receive_then_cancel,
+                    cancel_event=cancel_event,
+                )
+                self.assertFalse(cancelled["ok"])
+                self.assertEqual(cancelled["status"], "cancelled")
+                self.assertEqual(cancelled_chunks, ["Stop "])
+                self.assertTrue(observed[1]["stream"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()
