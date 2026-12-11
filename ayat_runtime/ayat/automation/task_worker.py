@@ -70,7 +70,7 @@ class PersistentTaskWorker:
         execute_tool: Callable[..., Dict[str, Any]],
         plan_task: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         request_approval: Optional[Callable[[str, str, Dict[str, Any], str], Dict[str, Any]]] = None,
-        get_approval: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None,
+        get_approval: Optional[Callable[[str, str, Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
         poll_interval_s: float = 2.0,
         on_maintenance: Optional[Callable[[], Any]] = None,
         control_plane: Optional["AyatControlPlane"] = None,
@@ -382,7 +382,7 @@ class PersistentTaskWorker:
                 approval: Optional[Dict[str, Any]] = None
                 if self._get_approval:
                     try:
-                        approval = self._get_approval(task_id, tool_name)
+                        approval = self._get_approval(task_id, tool_name, tool_args)
                     except Exception as exc:  # noqa: BLE001
                         self._last_error = redact_secrets(f"Approval lookup failed: {exc}")
 
