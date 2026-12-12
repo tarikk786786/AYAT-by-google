@@ -44,7 +44,7 @@ Status key: `DISCOVERED` · `AUDITED` · `PLANNED` · `IMPLEMENTED` · `INTEGRAT
 
 - Merge with `origin/main` kept companion navigation, local voice client functions, Windows-safe MCP command splitting, and main's factory foundry screens.
 - Typecheck, 17 frontend unit tests, 53 Python tests, and production build passed on this Windows host after the merge and follow-up fixes.
-- GitHub Actions frontend job passed on commit `950a5ad`. The Python job failed because the Ubuntu runner did not have NumPy, which local WAV decoding requires. CI now installs the already declared `numpy` dependency before the Python tests.
+- GitHub Actions frontend job passed on commit `950a5ad`. The Python job failed because the Ubuntu runner did not have NumPy, which local WAV decoding requires. CI now installs the already declared `numpy` dependency before the Python tests. The follow-up commit `989fe8b` passed both verification jobs.
 - `/api/health` reported `mode_a_windows_local`, Python runtime healthy, schema 11.
 - Companion Home showed Host connected, 2D portrait default, and the cooldown greeting text on desktop and mobile.
 - Local Ollama `qwen2.5:3b` answered `/api/chat` and `/api/chat/stream`. A kept-open browser session streamed a Hinglish reply and returned to Ready.
