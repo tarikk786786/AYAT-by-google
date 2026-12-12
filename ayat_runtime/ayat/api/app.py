@@ -983,7 +983,17 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
 
     # Serve prebuilt Studio frontend in standalone Mode A desktop executable when available
     workspace_root = Path(__file__).resolve().parents[3]
-    for candidate in (workspace_root / "studio_dist", workspace_root / "dist"):
+    studio_candidates = [workspace_root / "studio_dist", workspace_root / "dist"]
+    if getattr(__import__("sys"), "frozen", False):
+        import sys
+
+        meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        studio_candidates = [
+            meipass / "studio_dist",
+            Path(sys.executable).resolve().parent / "studio_dist",
+            *studio_candidates,
+        ]
+    for candidate in studio_candidates:
         if (candidate / "index.html").is_file():
             app.mount("/", StaticFiles(directory=str(candidate), html=True), name="studio_spa")
             break
