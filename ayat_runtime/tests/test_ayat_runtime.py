@@ -211,6 +211,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             server_id="test-stdio",
             name="Test Stdio MCP",
             transport="mcp_stdio",
+            # Use the active interpreter so Windows/CI hosts without a `python3` shim still handshake.
             endpoint=f"{sys.executable} {mock_mcp_script}",
         )
         # Registered-only is NEVER 'connected'
@@ -265,6 +266,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         repeat = self.rt.companion.generate_greeting(owner_name="Tarik", language="hinglish", now_dt=day_dt, force=False)
         self.assertTrue(repeat["suppressed"])
         self.assertEqual(repeat["reason"], "cooldown")
+        self.assertIn("Tarik", repeat["greeting"])
 
     def test_08_worker_executes_due_schedules_and_updates_next_run(self) -> None:
         conn = self.rt.db.connect()
@@ -749,8 +751,93 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             self.assertIn('"ok": false', str(audit["payload_json"]))
             self.assertIn('"tools": []', str(audit["payload_json"]))
             self.assertNotIn("system.health", str(audit["payload_json"]))
+            self.assertNotIn("github.list_issues", str(audit["payload_json"]))
         finally:
             conn.close()
+
+    def test_16c_hinglish_reply_policy_rejects_devanagari_and_unsolicited_hindi_greetings(self) -> None:
+        from ayat.brain.language_policy import companion_reply_policy_violation
+
+        self.assertEqual(
+            companion_reply_policy_violation("Assalamu alaikum, kaise ho?", "hinglish"),
+            None,
+        )
+        self.assertEqual(
+            companion_reply_policy_violation("नमस्कार, कैसे हो?", "hinglish"),
+            "devanagari_outside_hinglish_urdu_contract",
+        )
+        self.assertEqual(
+            companion_reply_policy_violation(
+                'How about we start with a simple greeting in Hindi? How about "Namaskar"?',
+                "hinglish",
+                "AYAT, ek short Hinglish greeting do.",
+            ),
+            "hindi_greeting_outside_hinglish_contract",
+        )
+        self.assertIsNone(
+            companion_reply_policy_violation(
+                "Namaskar ka matlab greeting hota hai.",
+                "hinglish",
+                "Namaskar ka matlab kya hai?",
+            )
+        )
+
+    def test_16d_brain_rewrites_hinglish_reply_that_breaks_language_policy(self) -> None:
+        calls = {"n": 0}
+
+        def fake_generate(**kwargs):  # type: ignore[no-untyped-def]
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {
+                    "ok": True,
+                    "reply": 'How about we start with a simple greeting in Hindi? How about "Namaskar"?',
+                    "providerId": "ollama",
+                    "model": "qwen2.5:3b",
+                    "latencyMs": 12,
+                    "usage": {"totalTokens": 8},
+                    "attemptedProviders": ["ollama"],
+                }
+            self.assertIn("language policy", str(kwargs.get("system_prompt", "")).lower())
+            return {
+                "ok": True,
+                "reply": "Assalamu alaikum. Main AYAT hoon, tumhari AI companion. Kaise ho?",
+                "providerId": "ollama",
+                "model": "qwen2.5:3b",
+                "latencyMs": 9,
+                "usage": {"totalTokens": 10},
+                "attemptedProviders": ["ollama"],
+            }
+
+        self.rt.brain.llm.generate = fake_generate  # type: ignore[method-assign]
+        result = self.rt.brain.execute_turn(
+            user_text="AYAT, ek short Hinglish greeting do. Tum AI companion ho.",
+            session_id="language-policy",
+            language="hinglish",
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls["n"], 2)
+        self.assertTrue(result["languagePolicy"]["ok"])
+        self.assertTrue(result["languagePolicy"]["corrected"])
+        self.assertIn("Assalamu alaikum", result["reply"])
+        self.assertNotIn("Namaskar", result["reply"])
+
+    def test_16b_planner_rejects_unrelated_tool_for_unsupported_objective(self) -> None:
+        from ayat.brain.task_planner import plan_matches_objective
+
+        self.assertFalse(
+            plan_matches_objective(
+                "Deploy application",
+                "Deploy the production application",
+                {"steps": [{"tool": "github.list_issues", "arguments": {"repo": "tarikk786786/AYAT-by-google"}}]},
+            )
+        )
+        self.assertTrue(
+            plan_matches_objective(
+                "List GitHub issues",
+                "Show open GitHub issues for the AYAT repository",
+                {"steps": [{"tool": "github.list_issues", "arguments": {"repo": "tarikk786786/AYAT-by-google"}}]},
+            )
+        )
 
 
     def test_17_local_ollama_is_used_without_remote_keys_and_remote_keys_are_ignored_by_default(self) -> None:

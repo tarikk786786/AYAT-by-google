@@ -2,6 +2,7 @@ import {
   Activity,
   Bell,
   Bot,
+  Boxes,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -9,6 +10,7 @@ import {
   Database,
   Factory,
   FileText,
+  FlaskConical,
   Globe,
   HardDriveDownload,
   KeyRound,
@@ -21,11 +23,13 @@ import {
   Palette,
   Radio,
   RefreshCw,
+  ScrollText,
   Search,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Tv,
+  Undo2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -54,7 +58,6 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'tools-mcp', label: 'Tools, Skills & MCP', shortLabel: 'Tools & MCP', group: 'Capabilities', icon: Wrench },
   { id: 'integrations', label: 'Integration Center', shortLabel: 'Integrations', group: 'Capabilities', icon: Globe },
   { id: 'research-center', label: 'Research Center', shortLabel: 'Research', group: 'Capabilities', icon: Search },
-  { id: 'factory', label: 'Capability Factory', shortLabel: 'Factory', group: 'Capabilities', icon: Factory },
   { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Capabilities', icon: Bot },
 
   { id: 'task-center', label: 'Task Center', shortLabel: 'Tasks', group: 'Work', icon: Activity },
@@ -73,9 +76,17 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'backup-recovery', label: 'Backup & Recovery', shortLabel: 'Backups', group: 'Operations', icon: HardDriveDownload },
   { id: 'updates-reliability', label: 'Updates & Reliability', shortLabel: 'Updates', group: 'Operations', icon: RefreshCw },
   { id: 'daily-intelligence', label: 'Daily Intelligence', shortLabel: 'Daily Intel', group: 'Operations', icon: Sparkles },
+
+  { id: 'application-factory', label: 'Application Factory', shortLabel: 'App Factory', group: 'Factory', icon: Factory },
+  { id: 'capability-foundry', label: 'Capability Foundry', shortLabel: 'Foundry', group: 'Factory', icon: Boxes },
+  { id: 'app-library', label: 'App Library', shortLabel: 'Apps', group: 'Factory', icon: Layers },
+  { id: 'build-workspace', label: 'Build Workspace', shortLabel: 'Builds', group: 'Factory', icon: FlaskConical },
+  { id: 'mission-recorder', label: 'Mission Recorder', shortLabel: 'Missions', group: 'Factory', icon: ScrollText },
+  { id: 'verification-centre', label: 'Verification Centre', shortLabel: 'Verify', group: 'Factory', icon: ShieldCheck },
+  { id: 'recovery-centre', label: 'Recovery Centre', shortLabel: 'Recovery', group: 'Factory', icon: Undo2 },
 ];
 
-const NAV_GROUPS = ['Companion', 'Intelligence', 'Capabilities', 'Work', 'Trust', 'Operations'];
+const NAV_GROUPS = ['Companion', 'Intelligence', 'Capabilities', 'Work', 'Trust', 'Operations', 'Factory'];
 
 interface SidebarProps {
   activeScreen: ScreenId;

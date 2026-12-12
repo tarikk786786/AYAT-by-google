@@ -578,6 +578,9 @@ export function VoiceLabScreen({
           onDone: (done) => {
             responseSettled = true;
             const reply = (done.assistantMessage?.content || streamedReply).trim();
+            if (done.languagePolicy?.ok === false) {
+              setVoiceConversationStatus('AYAT replied, but the text still sits outside the Hinglish/Urdu language rule.');
+            }
             if (!reply) {
               setVoiceConversationStatus('AYAT returned an empty response.');
               setMicError('The AI provider returned no spoken response. Check Provider Hub and the runtime logs.');

@@ -768,10 +768,23 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     async def list_tools() -> Dict[str, Any]:
         return {"ok": True, "tools": rt.tools.list_tools()}
 
-    # --- Application & Capability Factory (proposal-only; never executes generated code) ---
+    # --- Application & Capability Factory (never executes generated code on host) ---
+    @app.get("/api/factory/overview")
+    async def factory_overview() -> Dict[str, Any]:
+        return rt.factory.overview()
+
+    @app.get("/api/factory/sandbox")
+    async def factory_sandbox() -> Dict[str, Any]:
+        return rt.factory.sandbox_status()
+
     @app.get("/api/factory/proposals")
-    async def list_factory_proposals(status: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
-        return rt.factory.list_proposals(status=status, limit=limit)
+    async def list_factory_proposals(
+        status: Optional[str] = None,
+        kind: Optional[str] = None,
+        q: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return rt.factory.list_proposals(status=status, kind=kind, query=q, limit=limit)
 
     @app.post("/api/factory/proposals")
     async def create_factory_proposal(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -824,6 +837,113 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
             raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid release decision."))
         return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/lifecycle")
+    async def factory_proposal_lifecycle(proposal_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        result = rt.factory.set_lifecycle(proposal_id, str(payload.get("action", "")), str(payload.get("note", "")))
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid lifecycle action."))
+        return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/build")
+    async def factory_start_build(proposal_id: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = payload or {}
+        result = rt.factory.start_build(proposal_id, allow_network=bool(body.get("allowNetwork", False)))
+        if not result.get("ok") and result.get("status") in {
+            "blocked_sandbox_unavailable",
+            "blocked_sandbox_daemon_unreachable",
+        }:
+            raise HTTPException(status_code=503, detail=result)
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Build rejected."))
+        return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/build/cancel")
+    async def factory_cancel_build(proposal_id: str) -> Dict[str, Any]:
+        result = rt.factory.cancel_build(proposal_id)
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Cancel rejected."))
+        return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/release-approve")
+    async def factory_release_approve(proposal_id: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = payload or {}
+        try:
+            result = rt.factory.approve_release(proposal_id, str(body.get("note", "")))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Release approval rejected."))
+        return result
+
+    @app.get("/api/factory/proposals/{proposal_id}/export")
+    async def factory_export_source(proposal_id: str) -> Dict[str, Any]:
+        result = rt.factory.export_proposal_source(proposal_id)
+        if not result.get("ok"):
+            raise HTTPException(status_code=404, detail=result.get("error", "Export failed."))
+        return result
+
+    @app.get("/api/factory/capabilities")
+    async def list_factory_capabilities(
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return rt.factory.list_capabilities(category=category, status=status, query=q, limit=limit)
+
+    @app.post("/api/factory/capabilities")
+    async def register_factory_capability(payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return rt.factory.register_capability_manifest(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/factory/capabilities/{capability_id}/activation")
+    async def factory_capability_activation(capability_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            result = rt.factory.set_capability_activation(
+                capability_id,
+                bool(payload.get("activate", False)),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Activation rejected."))
+        return result
+
+    @app.get("/api/factory/apps")
+    async def list_factory_apps(status: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+        return rt.factory.list_apps(status=status, limit=limit)
+
+    @app.post("/api/factory/action-contracts")
+    async def compile_factory_action_contract(payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return rt.factory.compile_action_contract(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/factory/action-contracts")
+    async def list_factory_action_contracts(limit: int = 40) -> Dict[str, Any]:
+        return rt.factory.list_action_contracts(limit=limit)
+
+    @app.get("/api/factory/missions")
+    async def list_factory_missions(
+        kind: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 80,
+    ) -> Dict[str, Any]:
+        return rt.factory.list_missions(kind=kind, status=status, limit=limit)
+
+    @app.get("/api/factory/recovery")
+    async def factory_recovery() -> Dict[str, Any]:
+        return rt.factory.recovery_insights()
 
     @app.post("/api/backups/create")
     async def create_backup() -> Dict[str, Any]:

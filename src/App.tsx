@@ -99,7 +99,7 @@ import {
   DeveloperWorkforceScreen,
   UpdatesReliabilityScreen,
 } from './screens/OperationsScreens.tsx';
-import { FactoryScreen } from './screens/FactoryScreen.tsx';
+import { FactoryScreens } from './screens/FactoryScreens.tsx';
 import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
@@ -147,7 +147,7 @@ const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: 'cyan',
-  orbLayout: 'core_3d',
+  orbLayout: 'avatar_core',
   glowIntensity: 'balanced',
   particlesEnabled: true,
   audioReactive: true,
@@ -412,7 +412,7 @@ export default function App() {
     if (greetingResult) return;
     void triggerCompanionGreeting({ language: 'hinglish' })
       .then((res) => {
-        if (res.ok && !res.suppressed && res.greeting) setGreetingResult(res);
+        if (res.ok && res.greeting) setGreetingResult(res);
       })
       .catch(() => {
         // Greeting stays unavailable until the companion runtime answers.
@@ -851,6 +851,17 @@ export default function App() {
                   : m,
               ),
             );
+            if (done.languagePolicy?.ok === false) {
+              setStatusBanner({
+                tone: 'warning',
+                text: `AYAT kept the model reply, but it still sits outside the Hinglish/Urdu language rule (${done.languagePolicy.reason ?? 'language policy'}).`,
+              });
+            } else if (done.languagePolicy?.corrected) {
+              setStatusBanner({
+                tone: 'info',
+                text: 'AYAT rewrote the reply so it stays in the selected Hinglish or Urdu language.',
+              });
+            }
             setVoiceState('idle');
             void fetchAuditEvents(80).then((a) => {
               if (a.ok) setEvents((prev) => mergeCanonicalEvents(prev, a.events ?? []));
@@ -1706,7 +1717,21 @@ export default function App() {
                 />
               )}
 
-              {activeScreen === 'factory' && <FactoryScreen />}
+              {(
+                activeScreen === 'application-factory' ||
+                activeScreen === 'capability-foundry' ||
+                activeScreen === 'app-library' ||
+                activeScreen === 'build-workspace' ||
+                activeScreen === 'mission-recorder' ||
+                activeScreen === 'verification-centre' ||
+                activeScreen === 'recovery-centre'
+              ) && (
+                <FactoryScreens
+                  mode={activeScreen}
+                  connectionStatus={connectionStatus}
+                  onNavigate={(screen) => navigate(screen)}
+                />
+              )}
 
               {activeScreen === 'phase-tracker' && (
                 <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />

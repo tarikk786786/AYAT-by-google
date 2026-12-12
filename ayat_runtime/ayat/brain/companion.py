@@ -424,26 +424,8 @@ class CompanionStateService:
                 "companion": state,
             }
 
-        # Prevent repeated greeting spam in the same slot within 3 hours
+        # Prevent repeated greeting spam in the same slot within 3 hours.
         last_at_raw = state.get("lastGreetingAt")
-        if not force and last_at_raw and state.get("lastGreetingSlot") == slot:
-            try:
-                last_dt = datetime.fromisoformat(str(last_at_raw).replace("Z", "+00:00"))
-                if last_dt.tzinfo is None:
-                    last_dt = last_dt.replace(tzinfo=timezone.utc)
-                elapsed_s = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds()
-                if elapsed_s < 10_800:
-                    return {
-                        "ok": True,
-                        "suppressed": True,
-                        "reason": "cooldown",
-                        "slot": slot,
-                        "cooldownRemainingSeconds": int(10_800 - elapsed_s),
-                        "language": lang,
-                        "companion": state,
-                    }
-            except ValueError:
-                pass
 
         # Detect returning user inactivity (>4h since last interaction)
         returning = False
@@ -459,7 +441,57 @@ class CompanionStateService:
                 pass
 
         profile_id = state["profileId"]
-        if lang == "urdu":
+        greeting_text = self._greeting_text(owner_name=owner_name, language=lang, profile_id=profile_id, slot=slot, returning=returning)
+
+        if not force and last_at_raw and state.get("lastGreetingSlot") == slot:
+            try:
+                last_dt = datetime.fromisoformat(str(last_at_raw).replace("Z", "+00:00"))
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                elapsed_s = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds()
+                if elapsed_s < 10_800:
+                    return {
+                        "ok": True,
+                        "suppressed": True,
+                        "reason": "cooldown",
+                        "slot": slot,
+                        "cooldownRemainingSeconds": int(10_800 - elapsed_s),
+                        "language": lang,
+                        "greeting": greeting_text,
+                        "companion": state,
+                    }
+            except ValueError:
+                pass
+
+        delivered_at = datetime.now(timezone.utc).isoformat()
+        updated_state = self.update_state(
+            {
+                "lastGreetingAt": delivered_at,
+                "lastGreetingSlot": slot,
+                "mood": "caring" if returning else state["mood"],
+            }
+        )
+        return {
+            "ok": True,
+            "suppressed": False,
+            "slot": slot,
+            "returningUser": returning,
+            "language": lang,
+            "greeting": greeting_text,
+            "deliveredAt": delivered_at,
+            "companion": updated_state,
+        }
+
+    def _greeting_text(
+        self,
+        *,
+        owner_name: str,
+        language: str,
+        profile_id: str,
+        slot: str,
+        returning: bool,
+    ) -> str:
+        if language == "urdu":
             templates = {
                 "morning": f"السلام علیکم {owner_name}، صبح بخیر! میں آپ کی ساتھی آیت ہوں — آج کس کام سے آغاز کریں؟",
                 "afternoon": f"آداب {owner_name}، دوپہر بخیر! امید ہے آپ کا دن اچھا گزر رہا ہے۔ آج کی ترجیحات دیکھیں؟",
@@ -496,25 +528,7 @@ class CompanionStateService:
                 greeting_text = f"Welcome back {owner_name}! Kaafi der baad aaye ho — main yahin hoon, batao abhi kya help karun?"
             else:
                 greeting_text = templates[slot]
-
-        delivered_at = datetime.now(timezone.utc).isoformat()
-        updated_state = self.update_state(
-            {
-                "lastGreetingAt": delivered_at,
-                "lastGreetingSlot": slot,
-                "mood": "caring" if returning else state["mood"],
-            }
-        )
-        return {
-            "ok": True,
-            "suppressed": False,
-            "slot": slot,
-            "returningUser": returning,
-            "language": lang,
-            "greeting": greeting_text,
-            "deliveredAt": delivered_at,
-            "companion": updated_state,
-        }
+        return greeting_text
 
     def prompt_directive(self) -> str:
         s = self.get_state()

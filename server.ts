@@ -1669,7 +1669,7 @@ async function startServer() {
           language: cleanLang,
           preferredProvider,
         },
-        30_000,
+        50_000,
       );
 
       if (!brainRes.ok) {
@@ -1718,6 +1718,7 @@ async function startServer() {
         intent: brainRes.intent,
         memoryRefs: brainRes.memoryRefs ?? [],
         toolResults: brainRes.toolResults ?? [],
+        languagePolicy: brainRes.languagePolicy ?? { ok: true, corrected: false },
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
@@ -1782,7 +1783,7 @@ async function startServer() {
           language: cleanLang,
           preferredProvider,
         },
-        35_000,
+        50_000,
         (chunk) => {
           const delta = typeof chunk.delta === 'string' ? chunk.delta : '';
           if (delta) {
@@ -1844,6 +1845,7 @@ async function startServer() {
         usage: brainRes.usage,
         memoryRefs: brainRes.memoryRefs ?? [],
         toolResults: brainRes.toolResults ?? [],
+        languagePolicy: brainRes.languagePolicy ?? { ok: true, corrected: false },
       });
       res.end();
     } catch (err) {
@@ -2853,6 +2855,298 @@ async function startServer() {
     }
   });
 
+  // 23b. Application Factory / Capability Foundry / Mission Recorder (Python authority; no host codegen execution)
+  const factoryProposalId = (raw: unknown): string | null => {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    return /^fab-[0-9a-f]{12}$/.test(id) ? id : null;
+  };
+  const factoryCapabilityId = (raw: unknown): string | null => {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    return /^cap-[0-9a-f]{12}$/.test(id) ? id : null;
+  };
+
+  app.get('/api/factory/overview', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('factory.overview', {}, 12_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/sandbox', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('factory.sandbox', {}, 8_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      res.json(
+        await runPythonBridge(
+          'factory.proposals.list',
+          {
+            status: typeof req.query.status === 'string' ? req.query.status : undefined,
+            kind: typeof req.query.kind === 'string' ? req.query.kind : undefined,
+            q: typeof req.query.q === 'string' ? req.query.q : undefined,
+            limit: Number(req.query.limit ?? 50),
+          },
+          12_000,
+        ),
+      );
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('factory.proposals.create', (req.body ?? {}) as Record<string, unknown>, 12_000);
+      res.status(result.ok ? 201 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/proposals/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('factory.proposals.get', { id }, 8_000);
+      res.status(result.ok ? 200 : 404).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/decision', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = await runPythonBridge(
+        'factory.proposals.decide',
+        { id, decision: body.decision, note: body.note ?? '' },
+        10_000,
+      );
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/lifecycle', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = await runPythonBridge(
+        'factory.proposals.lifecycle',
+        { id, action: body.action, note: body.note ?? '' },
+        10_000,
+      );
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/build', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = await runPythonBridge(
+        'factory.proposals.build',
+        { id, allowNetwork: Boolean(body.allowNetwork) },
+        20_000,
+      );
+      if (
+        !result.ok &&
+        (result.status === 'blocked_sandbox_unavailable' || result.status === 'blocked_sandbox_daemon_unreachable')
+      ) {
+        res.status(503).json(result);
+        return;
+      }
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/build/cancel', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('factory.proposals.build.cancel', { id }, 10_000);
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/release-approve', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = await runPythonBridge(
+        'factory.proposals.release_approve',
+        { id, note: body.note ?? '' },
+        10_000,
+      );
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/proposals/:id/export', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge('factory.proposals.export', { id }, 8_000);
+      res.status(result.ok ? 200 : 404).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/capabilities', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      res.json(
+        await runPythonBridge(
+          'factory.capabilities.list',
+          {
+            category: typeof req.query.category === 'string' ? req.query.category : undefined,
+            status: typeof req.query.status === 'string' ? req.query.status : undefined,
+            q: typeof req.query.q === 'string' ? req.query.q : undefined,
+            limit: Number(req.query.limit ?? 50),
+          },
+          10_000,
+        ),
+      );
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/capabilities', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('factory.capabilities.register', (req.body ?? {}) as Record<string, unknown>, 12_000);
+      res.status(result.ok ? 201 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/capabilities/:id/activation', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryCapabilityId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid capability id.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const result = await runPythonBridge(
+        'factory.capabilities.activation',
+        { id, activate: Boolean(body.activate), note: body.note ?? '' },
+        10_000,
+      );
+      const code = result.ok ? 200 : result.status === 'not_found' ? 404 : result.status === 'conflict' ? 409 : 400;
+      res.status(code).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/apps', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      res.json(
+        await runPythonBridge(
+          'factory.apps.list',
+          {
+            status: typeof req.query.status === 'string' ? req.query.status : undefined,
+            limit: Number(req.query.limit ?? 50),
+          },
+          10_000,
+        ),
+      );
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/action-contracts', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      res.json(await runPythonBridge('factory.contracts.list', { limit: Number(req.query.limit ?? 40) }, 8_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/action-contracts', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('factory.contracts.compile', (req.body ?? {}) as Record<string, unknown>, 10_000);
+      res.status(result.ok ? 201 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/missions', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      res.json(
+        await runPythonBridge(
+          'factory.missions.list',
+          {
+            kind: typeof req.query.kind === 'string' ? req.query.kind : undefined,
+            status: typeof req.query.status === 'string' ? req.query.status : undefined,
+            limit: Number(req.query.limit ?? 80),
+          },
+          10_000,
+        ),
+      );
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/recovery', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('factory.recovery', {}, 10_000));
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   // 24. Authoritative Backend 92-Phase Capability Engine, Unified Search, Docs FTS5, Analytics, Pairing & Supervisor
   app.get('/api/phases', async (_req, res) => {
     try {
@@ -3112,53 +3406,14 @@ async function startServer() {
     }
   });
 
-  app.get('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    try {
-      const out = await runPythonBridge('factory.list', {
-        status: typeof req.query.status === 'string' ? req.query.status : undefined,
-        limit: Number(req.query.limit ?? 50),
-      });
-      res.json(out);
-    } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
-    }
-  });
-
-  app.post('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    try {
-      const out = await runPythonBridge('factory.create', (req.body ?? {}) as Record<string, unknown>);
-      res.status(out.ok ? 201 : 400).json(out);
-    } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
-    }
-  });
-
-  app.get('/api/factory/proposals/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    try {
-      const out = await runPythonBridge('factory.get', { id: req.params.id });
-      res.status(out.ok ? 200 : 404).json(out);
-    } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
-    }
-  });
-
-  app.post('/api/factory/proposals/:id/decision', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    try {
-      const out = await runPythonBridge('factory.decide', {
-        id: req.params.id,
-        decision: (req.body as { decision?: unknown })?.decision,
-        note: (req.body as { note?: unknown })?.note ?? '',
-      });
-      const status = out.ok ? 200 : out.status === 'not_found' ? 404 : out.status === 'conflict' ? 409 : 400;
-      res.status(status).json(out);
-    } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
-    }
-  });
-
   app.post('/api/factory/proposals/:id/isolated-build', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
     try {
-      const out = await runPythonBridge('factory.prepare_build', { id: req.params.id });
+      const out = await runPythonBridge('factory.prepare_build', { id });
       const status = out.ok ? 200 : out.status === 'not_found' ? 404 : out.status === 'conflict' ? 409 : 400;
       res.status(status).json(out);
     } catch (err) {
@@ -3167,9 +3422,14 @@ async function startServer() {
   });
 
   app.post('/api/factory/proposals/:id/release', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const id = factoryProposalId(req.params.id);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Invalid factory proposal id.' });
+      return;
+    }
     try {
       const out = await runPythonBridge('factory.release_decide', {
-        id: req.params.id,
+        id,
         decision: (req.body as { decision?: unknown })?.decision,
         note: (req.body as { note?: unknown })?.note ?? '',
       });

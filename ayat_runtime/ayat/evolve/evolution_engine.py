@@ -551,7 +551,7 @@ class AutonomousEvolutionEngine:
             text = py_file.read_text(encoding="utf-8")
             ast.parse(text, filename=str(py_file))
             py_compile.compile(str(py_file), doraise=True)
-            # Execute a quick isolated compile check with the current interpreter.
+            # Re-check with the active interpreter (Windows hosts often lack a `python3` shim).
             proc = subprocess.run(
                 [sys.executable, "-m", "py_compile", str(py_file)],
                 cwd=str(py_file.parent),

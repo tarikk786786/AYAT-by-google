@@ -13,6 +13,47 @@ from ayat.tools.registry import ToolRegistry
 MAX_PLAN_STEPS = 5
 MAX_PLAN_RESPONSE_CHARS = 16_000
 
+# A live tool may be planned only when the objective actually asks for it.
+# This stops a local model from mapping an unsupported request onto an unrelated tool.
+_TOOL_INTENT_TERMS: Dict[str, tuple[str, ...]] = {
+    "system.health": ("health", "diagnostic", "system status", "runtime status", "hardware status"),
+    "memory.search": ("memory", "remember", "recall", "yaad", "یاد"),
+    "memory.store": ("remember", "memory", "store", "save", "yaad", "یاد"),
+    "github.list_issues": ("github", "issue", "issues", "repo", "repository", "pull request"),
+    "research.discover": ("research", "discover", "scout", "compare"),
+    "evolve.scan": ("evolve", "evolution", "scan candidate", "technology scan"),
+    "docs.index_workspace": ("index workspace", "index docs", "documentation index"),
+    "docs.search": ("search docs", "documentation search", "docs search"),
+    "analytics.summarize": ("analytics", "summarize", "summary"),
+    "brief.daily": ("daily brief", "briefing", "daily intelligence"),
+    "news.digest": ("news", "digest", "headlines"),
+    "search.unified": ("search", "find", "lookup"),
+    "device.pair_challenge": ("pair", "pairing", "device"),
+    "supervisor.diagnose": ("supervisor", "diagnose", "diagnostics"),
+    "vision.inspect": ("vision", "inspect image", "camera", "screenshot"),
+    "iot.status": ("iot", "device status", "sensor"),
+    "phases.verify_all": ("phase", "capability map", "verify phases"),
+    "desktop.send_external_message": ("send message", "external message", "notify"),
+}
+
+
+def plan_matches_objective(title: str, objective: str, plan: Dict[str, Any]) -> bool:
+    text = f"{title} {objective}".lower()
+    steps = plan.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    for step in steps:
+        tool = str(step.get("tool") or "")
+        terms = _TOOL_INTENT_TERMS.get(tool)
+        if terms:
+            if not any(term in text for term in terms):
+                return False
+            continue
+        tokens = [part for part in re.split(r"[._-]+", tool.lower()) if len(part) >= 4]
+        if tokens and not any(token in text for token in tokens):
+            return False
+    return True
+
 
 def _matches_type(value: Any, expected: str) -> bool:
     if expected == "string":
@@ -260,6 +301,12 @@ class AyatTaskPlanner:
         validated = validate_task_plan(decoded, available)
         if not validated.get("ok"):
             return validated
+        if not plan_matches_objective(clean_title, clean_objective, validated["plan"]):
+            return {
+                "ok": False,
+                "status": "unsupported_objective",
+                "error": "The planner selected tools that do not match the requested objective. No action was executed.",
+            }
         validated["source"] = str(inference.get("providerId", "unknown"))
         validated["model"] = str(inference.get("model", ""))
         return validated

@@ -2,9 +2,11 @@
 
 Per AYAT's zero-fake-success policy, every item below is documented from the current Windows host verification, not from an older cloud snapshot.
 
-1. **Local brain reply (`BLOCKED_BY_MISSING_LOCAL_MODEL`):**
+1. **Local brain reply (`PARTIAL`):**
    - `AYAT_LOCAL_ONLY_MODE` stays enabled, so AYAT does not silently fall back to cloud providers.
-   - Ollama is installed and listening, but `qwen2.5:3b` was still downloading during this verification. `/api/chat` reached the Python brain and failed with the local model unavailable.
+   - `qwen2.5:3b` is now loaded. `/api/chat` and `/api/chat/stream` returned live Ollama replies on this host.
+   - The small local model can still produce awkward Hinglish. AYAT now rejects Devanagari and unsolicited Namaskar/Namaste replies and retries once. If the retry still breaks the language rule, the model text is kept and the UI reports the policy miss.
+   - Closing the browser mid-stream cancels the turn. The user message stays in history and no assistant reply is stored.
 2. **Local speech output (`BLOCKED_BY_VOICE_LICENSE_AND_ASSETS`):**
    - Faster-Whisper can transcribe a local WAV fixture on this host.
    - Piper is not ready. No Hinglish or Urdu voice with a fully reviewed license chain was configured, and AYAT does not substitute another language's voice.
@@ -25,3 +27,9 @@ Per AYAT's zero-fake-success policy, every item below is documented from the cur
    - The local gateway limits requests to 120 per minute per IP. Rapid repeated browser probes can return HTTP 429 and the UI then shows a disconnected or preview state instead of inventing a live connection.
 7. **Factory execution:**
    - Proposal approval can prepare isolated artifacts. `executionAllowed` remains false. Generated code is not executed on the host.
+   - Docker CLI is installed, but the Docker Desktop daemon was unreachable. `/api/factory/sandbox` reports `blocked_sandbox_daemon_unreachable`.
+8. **Desktop packaging and optional frontend libraries:**
+   - Existing PyInstaller / PySide6 packaging remains the project approach. Tauri was not added.
+   - shadcn/ui, React Three Fiber, tsParticles, three-vrm, assistant-ui, and AG-UI were not added. The current React/Vite/Tailwind/Motion/Three stack already covers the live companion, streaming chat, and visual modes.
+9. **Frontend bundle:**
+   - The production main bundle is about 6.5 MB uncompressed because Monaco and the studio screens ship together. This is measured, not claimed as optimized.

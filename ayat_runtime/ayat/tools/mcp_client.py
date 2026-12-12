@@ -289,7 +289,9 @@ class McpClientManager:
                 exe_name = parts[0].split("/")[-1].split("\\")[-1].lower()
                 if exe_name.endswith(".exe"):
                     exe_name = exe_name[:-4]
-                if exe_name not in ALLOWED_STDIO_BINARIES:
+                # Allow versioned Windows embeds such as `pythoncore-3.14-64\\python.exe`.
+                allowlisted = exe_name in ALLOWED_STDIO_BINARIES or exe_name.startswith("python")
+                if not allowlisted:
                     raise PermissionError(
                         f"Stdio binary '{exe_name}' is not in allowlist ({', '.join(sorted(ALLOWED_STDIO_BINARIES))})."
                     )
