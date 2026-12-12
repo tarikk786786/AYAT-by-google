@@ -1522,4 +1522,244 @@ export async function resumeControlPlane(
   return res.json();
 }
 
+// --- Application Factory / Capability Foundry (live Python runtime) -------------
+
+export async function fetchFactoryOverview(): Promise<import('../types/ayat.ts').FactoryOverviewPayload> {
+  const res = await apiFetch('/api/factory/overview');
+  return res.json();
+}
+
+export async function fetchFactorySandbox(): Promise<import('../types/ayat.ts').FactorySandboxStatus> {
+  const res = await apiFetch('/api/factory/sandbox');
+  return res.json();
+}
+
+export async function fetchFactoryProposals(params?: {
+  status?: string;
+  kind?: string;
+  q?: string;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  proposals: import('../types/ayat.ts').FactoryProposal[];
+  count: number;
+  totalMatching?: number;
+  sandbox?: import('../types/ayat.ts').FactorySandboxStatus;
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.kind) qs.set('kind', params.kind);
+  if (params?.q) qs.set('q', params.q);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const res = await apiFetch(`/api/factory/proposals${qs.toString() ? `?${qs}` : ''}`);
+  return res.json();
+}
+
+export async function createFactoryProposal(payload: {
+  kind: 'application' | 'capability';
+  title: string;
+  objective: string;
+  summary?: string;
+  category?: string;
+  requirements?: string[];
+  dependencies?: string[];
+  requestedPermissions?: string[];
+}): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; error?: string }> {
+  const res = await apiFetch('/api/factory/proposals', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function decideFactoryProposal(
+  id: string,
+  decision: 'mark_reviewed' | 'approve_for_isolated_build' | 'reject',
+  note = '',
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; status?: string; error?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ decision, note }),
+  });
+  return res.json();
+}
+
+export async function factoryProposalLifecycle(
+  id: string,
+  action: string,
+  note = '',
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; status?: string; error?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/lifecycle`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ action, note }),
+  });
+  return res.json();
+}
+
+export async function startFactoryBuild(
+  id: string,
+): Promise<{
+  ok: boolean;
+  status?: string;
+  proposal?: import('../types/ayat.ts').FactoryProposal;
+  verification?: import('../types/ayat.ts').FactoryVerificationReport;
+  sandbox?: import('../types/ayat.ts').FactorySandboxStatus;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/build`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ allowNetwork: false }),
+  });
+  return res.json();
+}
+
+export async function cancelFactoryBuild(
+  id: string,
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; error?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/build/cancel`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  return res.json();
+}
+
+export async function approveFactoryRelease(
+  id: string,
+  note = '',
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; error?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/release-approve`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ note }),
+  });
+  return res.json();
+}
+
+export async function exportFactoryProposal(
+  id: string,
+): Promise<{ ok: boolean; sourceFiles?: unknown[]; note?: string; error?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/export`);
+  return res.json();
+}
+
+export async function fetchFactoryCapabilities(params?: {
+  category?: string;
+  status?: string;
+  q?: string;
+}): Promise<{
+  ok: boolean;
+  capabilities: import('../types/ayat.ts').FactoryCapabilityManifest[];
+  count: number;
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.category) qs.set('category', params.category);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.q) qs.set('q', params.q);
+  const res = await apiFetch(`/api/factory/capabilities${qs.toString() ? `?${qs}` : ''}`);
+  return res.json();
+}
+
+export async function registerFactoryCapability(payload: {
+  name: string;
+  description: string;
+  category: string;
+  protocol?: string;
+  version?: string;
+  license?: string;
+  dependencies?: string[];
+  requiredPermissions?: string[];
+  supportedPlatforms?: string[];
+}): Promise<{ ok: boolean; capability?: import('../types/ayat.ts').FactoryCapabilityManifest; error?: string }> {
+  const res = await apiFetch('/api/factory/capabilities', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function setFactoryCapabilityActivation(
+  id: string,
+  activate: boolean,
+  note = '',
+): Promise<{ ok: boolean; capability?: import('../types/ayat.ts').FactoryCapabilityManifest; note?: string; error?: string }> {
+  const res = await apiFetch(`/api/factory/capabilities/${encodeURIComponent(id)}/activation`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ activate, note }),
+  });
+  return res.json();
+}
+
+export async function fetchFactoryApps(status?: string): Promise<{
+  ok: boolean;
+  apps: Record<string, unknown>[];
+  count: number;
+  error?: string;
+}> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await apiFetch(`/api/factory/apps${qs}`);
+  return res.json();
+}
+
+export async function fetchFactoryMissions(params?: {
+  kind?: string;
+  status?: string;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  missions: import('../types/ayat.ts').FactoryMissionEvent[];
+  count: number;
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.kind) qs.set('kind', params.kind);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const res = await apiFetch(`/api/factory/missions${qs.toString() ? `?${qs}` : ''}`);
+  return res.json();
+}
+
+export async function fetchFactoryRecovery(): Promise<import('../types/ayat.ts').FactoryRecoveryPayload> {
+  const res = await apiFetch('/api/factory/recovery');
+  return res.json();
+}
+
+export async function compileFactoryActionContract(payload: {
+  objective: string;
+  preconditions?: string[];
+  requiredCapabilities?: string[];
+  executionSteps: string[];
+  dependencies?: string[];
+  permissionRequirements?: string[];
+  verificationCriteria?: string[];
+  expectedDeliverables?: string[];
+  recoveryStrategy?: string;
+  resourceBudget?: Record<string, unknown>;
+}): Promise<{ ok: boolean; contract?: import('../types/ayat.ts').FactoryActionContract; error?: string }> {
+  const res = await apiFetch('/api/factory/action-contracts', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function fetchFactoryActionContracts(): Promise<{
+  ok: boolean;
+  contracts: import('../types/ayat.ts').FactoryActionContract[];
+  count: number;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/factory/action-contracts');
+  return res.json();
+}
+
 

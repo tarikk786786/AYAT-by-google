@@ -99,6 +99,7 @@ import {
   DeveloperWorkforceScreen,
   UpdatesReliabilityScreen,
 } from './screens/OperationsScreens.tsx';
+import { FactoryScreens } from './screens/FactoryScreens.tsx';
 import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
@@ -1673,6 +1674,22 @@ export default function App() {
                   runtimeConfig={runtimeConfig}
                   systemHealth={systemHealth}
                   events={events}
+                />
+              )}
+
+              {(
+                activeScreen === 'application-factory' ||
+                activeScreen === 'capability-foundry' ||
+                activeScreen === 'app-library' ||
+                activeScreen === 'build-workspace' ||
+                activeScreen === 'mission-recorder' ||
+                activeScreen === 'verification-centre' ||
+                activeScreen === 'recovery-centre'
+              ) && (
+                <FactoryScreens
+                  mode={activeScreen}
+                  connectionStatus={connectionStatus}
+                  onNavigate={(screen) => navigate(screen)}
                 />
               )}
 

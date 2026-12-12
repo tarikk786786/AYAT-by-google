@@ -1,69 +1,82 @@
-# AYAT Application & Capability Factory — Initial Runtime Slice
+# AYAT Application & Capability Factory
 
 ## What is implemented
 
-This slice adds a persistent proposal registry to the authoritative Python runtime for two proposal types:
-- `application`: a user-facing application or mini-app request.
-- `capability`: a reusable AYAT tool, skill, API adapter or MCP integration request.
+Python-authoritative factory stack for proposals, capability manifests, lifecycle, quality-gate reports, mission recording, action contracts, and recovery insights:
 
-The registry stores bounded, validated metadata in the existing SQLite `app_settings` store. It exposes list, create, detail and owner-decision operations through the local FastAPI runtime.
+| Area | Module / surface | Behaviour |
+|---|---|---|
+| Proposal registry | `ayat_runtime/ayat/evolve/app_factory.py` | Create/list/search/filter/decide proposals |
+| Lifecycle | same | `proposed → reviewed → approved → building/blocked → release_approval → active` plus disable/archive/restore/rollback/reject/failed |
+| Capability foundry | same | Manifest registration with schemas, licence class, permissions; **never live** until verified |
+| Isolated builder | same | Detects Docker/Podman; otherwise returns honest `blocked_sandbox_unavailable` and refuses host execution |
+| Quality gate | same | Persistent verification report (12 steps); blocked/skipped when sandbox missing |
+| Action compiler | same | Validates execution contracts; `dispatchAllowed=false` |
+| Mission recorder | same | Correlation-linked factory events |
+| Recovery centre | same | Classifies sandbox/cancel failures; owner-escalation proposals only |
+| Studio UI | `src/screens/FactoryScreens.tsx` | Application Factory, Foundry, App Library, Build Workspace, Mission Recorder, Verification, Recovery |
+| Gateway | `server.ts` + `bridge_cli.py` | Owner-auth protected `/api/factory/*` ops |
+
+Storage remains SQLite `app_settings` keys (`factory.proposals.v1`, `factory.capabilities.v1`, `factory.missions.v1`, `factory.action_contracts.v1`). No second database.
 
 ## Safety boundary
 
-This is deliberately a proposal and approval foundation, **not an autonomous code executor**:
-- Creating a proposal never installs packages, writes generated source files, launches a process or makes network requests.
-- Approving a proposal only changes its status to `approved_for_isolated_build`.
-- `executionAllowed` remains false. A separate sandbox builder, resource limits, artifact scanning, tests and release approval are required before any generated code can run or become a live AYAT capability.
-- Permission requests are declarative and restricted to an allowlist. Unknown permissions are rejected.
-- No secrets or credential values are accepted in proposal metadata.
+- Creating or approving a proposal never installs packages, writes generated source to the host workspace, launches untrusted processes, or grants live Tool Registry execution.
+- `executionAllowed` stays `false` even after activate in this slice.
+- Network remains disabled by default; `allowNetwork=true` is rejected until a dedicated approval workflow exists.
+- Capability manifests can be owner-enabled for review only; `live=false` and `toolRegistryLinked=false`.
+- Secret-like strings in proposal text fields are rejected.
 
-## API
+## API (gateway → Python daemon)
 
-- `GET /api/factory/proposals?status=pending_review&limit=50`
-- `POST /api/factory/proposals`
-- `GET /api/factory/proposals/{proposal_id}`
-- `POST /api/factory/proposals/{proposal_id}/decision`
-
-Example proposal:
-```json
-{
-  "kind": "application",
-  "title": "Project Monitor",
-  "objective": "Create a read-only dashboard for authorised project status.",
-  "summary": "Track commits, checks and open issues.",
-  "category": "developer_tools",
-  "requirements": ["Show repository status", "Show latest CI result"],
-  "dependencies": ["react", "typescript"],
-  "requestedPermissions": ["read_only"]
-}
-```
-
-Decision payload:
-```json
-{"decision":"approve_for_isolated_build","note":"Reviewed scope"}
-```
-
-Allowed permissions: `read_only`, `workspace_read`, `workspace_write`, `network_access`, `process_execution`, `desktop_control`.
+- `GET /api/factory/overview`
+- `GET /api/factory/sandbox`
+- `GET|POST /api/factory/proposals`
+- `GET /api/factory/proposals/:id`
+- `POST /api/factory/proposals/:id/decision`
+- `POST /api/factory/proposals/:id/lifecycle`
+- `POST /api/factory/proposals/:id/build`
+- `POST /api/factory/proposals/:id/build/cancel`
+- `POST /api/factory/proposals/:id/release-approve`
+- `GET /api/factory/proposals/:id/export`
+- `GET|POST /api/factory/capabilities`
+- `POST /api/factory/capabilities/:id/activation`
+- `GET /api/factory/apps`
+- `GET|POST /api/factory/action-contracts`
+- `GET /api/factory/missions`
+- `GET /api/factory/recovery`
 
 ## Verification
 
-Run from repository root:
 ```bash
-PYTHONPATH=ayat_runtime python -m unittest discover -s ayat_runtime/tests -v
-python -m compileall -q ayat_runtime
 npm run lint
 npm run test:unit
 npm run build
+py -3 -m compileall -q ayat_runtime
+set PYTHONPATH=ayat_runtime
+py -3 -m unittest discover -s ayat_runtime/tests -v
 ```
 
-## Remaining implementation
+## Prompt 9 acceptance mapping (12 Dec 2026 consolidated plan)
 
-1. Add a Studio screen to create, filter, inspect and decide proposals using the live API; clearly distinguish sample data from runtime records.
-2. Implement an isolated builder using ephemeral workspaces/containers, no host mounts by default, no secrets, network disabled by default, CPU/memory/time/output limits.
-3. Generate a source manifest, dependency SBOM, licence report, security scan, tests and preview artifact.
-4. Add a separate release approval and rollback process before registration or execution.
-5. Add API contract, integration and browser tests; verify the actual Windows host separately.
+| Acceptance check | Status |
+|---|---|
+| Proposal UI reads real PR #20 / factory APIs | IMPLEMENTED — Factory Studio screens; no SAMPLE records |
+| Isolated build cannot read/write host by default | IMPLEMENTED policy — host execution refused; sandbox required |
+| SBOM, license/security scans and tests stored | PARTIAL — metadata SBOM/licence/secret/permission steps persist; vuln/unit/integration/runtime blocked without sandbox |
+| Separate build approval and release approval | IMPLEMENTED — `approve_for_isolated_build` vs `release-approve` / activate |
+| Execution disabled until explicit release gate | IMPLEMENTED — `executionAllowed` remains false |
+
+## Known limitations (honest)
+
+1. When Docker/Podman are absent, builds are **blocked** (`blocked_sandbox_unavailable`), not faked. Host execution of generated code is refused.
+2. Even with a sandbox binary present, this slice only reserves a workspace and runs metadata quality gates; a full containerized codegen runner is not yet enabled.
+3. Preview URLs / generated source file trees remain empty until the sandbox runner lands.
+4. Capability manifests are not auto-linked into `ToolRegistry` as live tools.
+5. Vulnerability scanning, unit/integration/runtime smoke steps stay blocked without sandbox.
+6. Spoken language contract remains Hinglish + Urdu only.
+7. This PR implements consolidated-plan **Prompt 9** only. P0 items (PR #14/#18/#19 reconcile, Windows voice hardware) remain separate open work.
 
 ## Architectural constraints
 
-AYAT's Python runtime remains the single authority for memory, brain, tools, permissions and execution. The Studio is a control surface, not a second brain. Keep this feature modular and do not introduce a second database or mandatory paid provider.
+AYAT’s Python runtime remains the single authority for memory, brain, tools, permissions and execution. Studio is the control surface. Keep this feature modular; do not introduce a competing AI brain, paid mandatory dependency, or second database.

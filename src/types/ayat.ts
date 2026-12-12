@@ -53,6 +53,13 @@ export type ScreenId =
   | 'updates-reliability'
   | 'daily-intelligence'
   | 'developer-workforce'
+  | 'application-factory'
+  | 'capability-foundry'
+  | 'app-library'
+  | 'build-workspace'
+  | 'mission-recorder'
+  | 'verification-centre'
+  | 'recovery-centre'
   | 'phase-tracker';
 
 interface SampleMetadata {
@@ -820,5 +827,159 @@ export interface EvolutionOverviewPayload {
   lessons: EngineeringLessonItem[];
   releaseCandidates: ReleaseCandidateItem[];
   lastBackgroundScanAt: string | null;
+}
+
+/** Live Application / Capability Factory records from the Python runtime (never sample fixtures). */
+export interface FactorySandboxStatus {
+  ok: boolean;
+  available: boolean;
+  engine: string | null;
+  dockerPath?: string | null;
+  podmanPath?: string | null;
+  networkDefault: string;
+  hostSecretsExposed: boolean;
+  status: string;
+  message: string;
+}
+
+export interface FactoryVerificationStep {
+  id: string;
+  status: string;
+  detail: unknown;
+}
+
+export interface FactoryVerificationReport {
+  reportId: string;
+  createdAt: string;
+  overall: string;
+  releaseApproved: boolean;
+  releaseApprovedAt?: string;
+  releaseNote?: string;
+  steps: FactoryVerificationStep[];
+  sandbox?: FactorySandboxStatus;
+}
+
+export interface FactoryBuildRecord {
+  buildId: string;
+  workspaceId: string;
+  status: string;
+  startedAt: string;
+  finishedAt?: string;
+  network: string;
+  hostSecretsExposed: boolean;
+  nonRoot: boolean;
+  limits: Record<string, unknown>;
+  logs: { at: string; level: string; message: string }[];
+  artifacts: unknown[];
+  sourceFiles: unknown[];
+  cancellable?: boolean;
+  cancelled?: boolean;
+}
+
+export interface FactoryProposal {
+  id: string;
+  kind: 'application' | 'capability' | string;
+  title: string;
+  objective: string;
+  summary?: string;
+  category: string;
+  requirements: string[];
+  dependencies: string[];
+  requestedPermissions: string[];
+  status: string;
+  lifecycle?: string;
+  executionStatus: string;
+  executionAllowed: boolean;
+  version?: number;
+  versions?: Record<string, unknown>[];
+  build?: FactoryBuildRecord | null;
+  verification?: FactoryVerificationReport | null;
+  preview?: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  decision?: Record<string, unknown> | null;
+  history?: Record<string, unknown>[];
+}
+
+export interface FactoryCapabilityManifest {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  protocol: string;
+  version: string;
+  source: string;
+  provenance: string;
+  license: string;
+  licenseClass: string;
+  dependencies: string[];
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+  requiredPermissions: string[];
+  supportedPlatforms: string[];
+  testResults: Record<string, unknown>;
+  securityStatus: string;
+  installationStatus: string;
+  activationStatus: string;
+  live: boolean;
+  toolRegistryLinked: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FactoryMissionEvent {
+  id: string;
+  kind: string;
+  summary: string;
+  correlationId: string;
+  taskId?: string | null;
+  status: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface FactoryActionContract {
+  id: string;
+  objective: string;
+  preconditions: string[];
+  requiredCapabilities: string[];
+  executionSteps: string[];
+  dependencies: string[];
+  permissionRequirements: string[];
+  resourceBudget: Record<string, unknown>;
+  deadline?: string | null;
+  timeoutSec: number;
+  verificationCriteria: string[];
+  recoveryStrategy: string;
+  expectedDeliverables: string[];
+  validated: boolean;
+  dispatchAllowed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FactoryOverviewPayload {
+  ok: boolean;
+  sandbox: FactorySandboxStatus;
+  counts: {
+    proposals: number;
+    capabilities: number;
+    missions: number;
+    contracts: number;
+    byStatus: Record<string, number>;
+  };
+  watermark: string;
+  authority: string;
+  executionPolicy: string;
+}
+
+export interface FactoryRecoveryPayload {
+  ok: boolean;
+  generatedAt: string;
+  classifications: Record<string, number>;
+  failureCount: number;
+  blockedProposalCount: number;
+  recoveryProposals: { id: string; proposal: string; severity: string; autoApply: boolean }[];
+  escalation: string;
 }
 
