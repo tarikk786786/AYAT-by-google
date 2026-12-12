@@ -72,24 +72,24 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-black/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-black/72"
       role="dialog"
       aria-modal="true"
       aria-label="AYAT Studio Command Palette"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl rounded-xl bg-[#141A1D] border border-white/[0.12] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl origin-top rounded-2xl bg-[#12181B] border border-[#F7F2E7]/[0.12] shadow-[0_24px_80px_rgb(0_0_0_/_0.45)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-white/[0.08]">
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#F7F2E7]/[0.08]">
           <Search className="h-4 w-4 text-[#C5A46D] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Unified search across memories, docs, tasks, tools, screens, and phases (1-92)..."
+            placeholder="Search memories, tasks, tools, screens, and phases"
             className="w-full bg-transparent text-sm text-[#F7F2E7] placeholder:text-slate-500 focus:outline-none"
           />
           <button
@@ -105,8 +105,8 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
         <div className="max-h-96 overflow-y-auto p-2 space-y-3">
           {backendHits.length > 0 && (
             <div>
-              <div className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-emerald-400">
-                Unified Backend Search (SQLite + Docs + 92 Phases)
+              <div className="px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                Runtime search
               </div>
               {backendHits.map((hit) => (
                 <button
@@ -132,8 +132,8 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
 
           {results.screens.length > 0 && (
             <div>
-              <div className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                Studio Screens
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#7E8B97]">
+                Screens
               </div>
               {results.screens.map((item) => {
                 const Icon = item.icon;
@@ -160,8 +160,8 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
 
           {results.phases.length > 0 && (
             <div>
-              <div className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                92-Phase Master Specification
+              <div className="px-2.5 py-1 text-[11px] font-medium text-[#7E8B97]">
+                92-phase specification
               </div>
               {results.phases.map((p) => (
                 <button

@@ -313,6 +313,7 @@ export interface GatewayHealthPayload {
   runtimeEnvironment: 'cloud_preview' | 'local_host';
   localAyatUrl: string;
   localAyatReachable: boolean;
+  embeddedPythonDaemonHealthy?: boolean;
   configuredProviderCount: number;
   totalCloudProviders: number;
   lastCheckedAt: string;
@@ -504,6 +505,7 @@ export async function streamChatMessage(
       model: string;
       latencyMs: number;
       memoryRefs: string[];
+      languagePolicy?: { ok?: boolean; corrected?: boolean; reason?: string };
     }) => void;
     onError?: (error: string) => void;
     onCancelled?: () => void;
@@ -528,15 +530,12 @@ export async function streamChatMessage(
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
+    const consumeBlocks = (chunk: string, flush = false) => {
+      buffer += chunk;
       const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() ?? '';
-
-      for (const block of blocks) {
+      buffer = flush ? '' : (blocks.pop() ?? '');
+      const ready = flush ? blocks.filter((block) => block.trim()) : blocks;
+      for (const block of ready) {
         const lines = block.split('\n');
         let evtName = 'message';
         let dataStr = '';
@@ -555,6 +554,15 @@ export async function streamChatMessage(
           // Ignore malformed SSE block
         }
       }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        consumeBlocks(decoder.decode(), true);
+        break;
+      }
+      consumeBlocks(decoder.decode(value, { stream: true }));
     }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -1522,6 +1530,31 @@ export async function resumeControlPlane(
   return res.json();
 }
 
+export async function transcribeLocalVoice(payload: {
+  audioBase64: string;
+  mimeType: string;
+  language: SpokenLanguage;
+}): Promise<{ ok: boolean; text?: string; transcript?: string; status?: string; error?: string; language?: string }> {
+  const res = await apiFetch('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function synthesizeLocalVoice(payload: {
+  text: string;
+  language: SpokenLanguage;
+}): Promise<{ ok: boolean; audioBase64?: string | null; status?: string; error?: string; mimeType?: string }> {
+  const res = await apiFetch('/api/voice/synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 // --- Application Factory / Capability Foundry (live Python runtime) -------------
 
 export async function fetchFactoryOverview(): Promise<import('../types/ayat.ts').FactoryOverviewPayload> {
@@ -1759,6 +1792,30 @@ export async function fetchFactoryActionContracts(): Promise<{
   error?: string;
 }> {
   const res = await apiFetch('/api/factory/action-contracts');
+  return res.json();
+}
+
+export async function prepareFactoryIsolatedBuild(
+  id: string,
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; error?: string; status?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/isolated-build`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  return res.json();
+}
+
+export async function decideFactoryRelease(
+  id: string,
+  decision: 'approve_release' | 'reject_release',
+  note = '',
+): Promise<{ ok: boolean; proposal?: import('../types/ayat.ts').FactoryProposal; error?: string; status?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, note }),
+  });
   return res.json();
 }
 

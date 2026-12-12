@@ -19,9 +19,16 @@ import {
   segmentBidiText,
 } from './bidiScript.ts';
 import {
+  avatarModeHonestyLabel,
+  COMPANION_EMOTION_IDS,
+  resolveExpression,
+} from './emotionExpressionEngine.ts';
+import {
   buildEnvVariableReport,
   loadDynamicAppConfig,
   ProviderCircuitBreaker,
+  resolveAssistantIdentity,
+  resolveWakeWordPhrase,
   resolveSafeProviderBaseUrl,
   selectProviderForTask,
 } from './providerEngine.ts';
@@ -294,7 +301,10 @@ test('Dynamic app config and 24-variable accountability matrix hydrate cleanly w
     OPENROUTER_API_KEY: 'sk-or-v1-synthetic-secret-value-never-leak',
   };
   const cfg = loadDynamicAppConfig(fakeEnv);
+  assert.equal(loadDynamicAppConfig({}).defaultTtsProvider, 'piper_urdu');
   assert.equal(cfg.assistantName, 'AYAT');
+  assert.equal(resolveAssistantIdentity('DAZY'), 'AYAT');
+  assert.equal(resolveWakeWordPhrase('Hey Dazy'), 'Hey Ayat');
   assert.equal(cfg.ownerName, 'Tarik');
   assert.equal(cfg.defaultLanguageMode, 'urdu');
   assert.equal(cfg.wakeWordEnabled, true);
@@ -372,6 +382,25 @@ test('Control Plane policy metadata, budget percentage clamping, and high-impact
   assert.equal(isHighImpactAction('system.health', 'read_only'), false);
 
   assert.ok(summarizePolicyDecision('deny').toLowerCase().includes('blocked'));
+});
+
+test('Emotion expression engine maps known moods, persona states, and unknown IDs safely', () => {
+  assert.equal(COMPANION_EMOTION_IDS.length, 20);
+  const caring = resolveExpression('caring');
+  assert.equal(caring.emotionId, 'caring');
+  assert.equal(caring.smile, true);
+  assert.equal(caring.unmapped, false);
+
+  const thinking = resolveExpression('thinking');
+  assert.equal(thinking.emotionId, 'thinking');
+  assert.equal(thinking.unmapped, false);
+
+  const unknown = resolveExpression('sentient-overlord');
+  assert.equal(unknown.emotionId, 'neutral');
+  assert.equal(unknown.unmapped, true);
+
+  assert.equal(avatarModeHonestyLabel('portrait'), '2D portrait / expression preview');
+  assert.equal(avatarModeHonestyLabel('rigged').includes('not present'), true);
 });
 
 

@@ -183,13 +183,12 @@ export function ConversationScreen({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-8.25rem)] min-h-[540px]">
-      {/* Multi-Session Thread Sidebar (Open WebUI / LibreChat Pattern) */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-8.5rem)] min-h-[560px]">
       <Panel className="lg:col-span-3 flex flex-col overflow-hidden">
-        <div className="px-3.5 py-3 border-b border-white/[0.08] bg-[#0E1315] flex items-center justify-between gap-2">
+        <div className="px-4 py-3.5 border-b border-[#F7F2E7]/[0.08] bg-[#101618] flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-[#F7F2E7]">Sessions</div>
-            <div className="text-[10px] font-mono text-slate-500">SQLite FTS5 Threads</div>
+            <div className="text-sm font-semibold text-[#F7F2E7]">Sessions</div>
+            <div className="text-[11px] text-[#7E8B97]">Local conversation threads</div>
           </div>
           <Button
             size="sm"
@@ -234,10 +233,10 @@ export function ConversationScreen({
                 key={sid}
                 type="button"
                 onClick={() => onSelectSession(sid)}
-                className={`w-full rounded-lg px-3 py-2 text-start text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                className={`w-full min-h-10 rounded-lg px-3 py-2 text-start text-sm flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#103B36]/55 text-[#F7F2E7] border border-[#C5A46D]/40 font-medium'
-                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-[#F7F2E7] border border-transparent'
+                    ? 'bg-[#103B36]/62 text-[#F7F2E7] shadow-[inset_2px_0_0_#C5A46D] font-medium'
+                    : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.04] hover:text-[#F7F2E7]'
                 }`}
               >
                 <span className="truncate font-mono">{sid}</span>
@@ -283,13 +282,13 @@ export function ConversationScreen({
       {/* Main Assistant-UI Thread Workspace */}
       <Panel className="lg:col-span-9 flex flex-col overflow-hidden">
         {/* Header Bar */}
-        <div className="px-4 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#0E1315]">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-medium text-[#F7F2E7] font-mono">{activeSessionId}</span>
-            <span className="text-slate-600">·</span>
-            <StatusToneText tone="healthy">SQLite FTS5 + Live SSE</StatusToneText>
-            <span className="text-slate-600">·</span>
-            <StatusToneText tone="info">Voice: {voiceState}</StatusToneText>
+        <div className="px-4 py-3.5 border-b border-[#F7F2E7]/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#101618]">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium text-[#F7F2E7]">{activeSessionId}</span>
+            <span className="text-[#C5A46D]">/</span>
+            <StatusToneText tone="healthy">Persisted thread</StatusToneText>
+            <span className="text-[#C5A46D]">/</span>
+            <StatusToneText tone="info">Voice {voiceState}</StatusToneText>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -348,12 +347,9 @@ export function ConversationScreen({
         </div>
 
         {/* Spoken vs Written Policy Note */}
-        <div className="px-4 py-1.5 bg-[#0E1315]/80 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <div className="px-4 py-2 bg-[#101618]/80 border-b border-[#F7F2E7]/[0.06] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#9AA5B1]">
           <span>
-            Written display supports <strong className="text-[#F7F2E7]">Arabic (Naskh)</strong> &amp;{' '}
-            <strong className="text-[#F7F2E7]">Urdu (Nastaliq)</strong> with{' '}
-            <code className="text-[#C5A46D]">&lt;bdi dir=&quot;ltr&quot;&gt;</code> isolation.
-            Spoken output stays strictly Hinglish &amp; Urdu.
+            Written display supports Arabic Naskh and Urdu Nastaliq. Spoken output stays Hinglish and Urdu.
           </span>
           {utf8Status && (
             <span className="font-mono text-emerald-300 flex items-center gap-1">
@@ -418,10 +414,10 @@ export function ConversationScreen({
         )}
 
         {/* Transcript Stream */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-4">
           {filteredMessages.length === 0 ? (
             <EmptyState
-              className="h-full border-dashed"
+              className="h-full border-dashed bg-transparent"
               title={
                 searchQuery.trim()
                   ? 'No matching messages found'
@@ -431,8 +427,8 @@ export function ConversationScreen({
                 searchQuery.trim()
                   ? 'Try searching in Hinglish, Roman Urdu, Urdu script, or Arabic script.'
                   : connectionStatus === 'connected'
-                    ? 'Connected to Mode A local runtime and Python AI Brain.'
-                    : 'Send a prompt below to stream live responses from the Python AI Brain with SQLite FTS5 memory persistence.'
+                    ? 'Connected to the Mode A local runtime. Send a message to start this thread.'
+                    : 'Send a prompt below to stream a live response from the Python brain.'
               }
             />
           ) : (
@@ -451,17 +447,21 @@ export function ConversationScreen({
                   className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-3xl rounded-xl px-4 py-3 text-sm border ${
+                    className={`max-w-[42rem] rounded-2xl px-4 py-3 text-sm border ${
                       msg.role === 'user'
-                        ? 'bg-[#103B36]/45 border-[#C5A46D]/35 text-[#F7F2E7]'
+                        ? 'bg-[#103B36]/50 border-[#C5A46D]/30 text-[#F7F2E7]'
                         : msg.role === 'system'
                           ? 'bg-amber-500/10 border-amber-400/25 text-amber-200 text-xs'
-                          : 'bg-[#0E1315] border-white/[0.08] text-slate-200'
+                          : 'bg-[#101618] border-[#F7F2E7]/[0.08] text-[#E7E1D4]'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-4 text-[11px] font-mono text-slate-500 mb-1.5">
-                      <span className="uppercase">
-                        {msg.role} · {msg.providerUsed ?? 'Python AI Brain'} · {scriptLabel}
+                    <div className="flex flex-wrap items-center justify-between gap-4 text-[11px] text-[#7E8B97] mb-1.5">
+                      <span>
+                        {msg.role === 'user' ? 'You' : msg.role === 'assistant' ? 'AYAT' : 'System'}
+                        <span className="mx-1.5 text-[#C5A46D]">/</span>
+                        <span className="font-mono">{msg.providerUsed ?? 'Python brain'}</span>
+                        <span className="mx-1.5 text-[#C5A46D]">/</span>
+                        {scriptLabel.toLowerCase()}
                       </span>
                       <span className="shrink-0 tabular-nums">
                         {new Date(msg.timestamp).toLocaleTimeString([], {
@@ -551,7 +551,7 @@ export function ConversationScreen({
         {/* Rich Multi-line Composer */}
         <form
           onSubmit={handleSubmit}
-          className="p-3 border-t border-white/[0.08] bg-[#0E1315] flex items-end gap-2"
+          className="p-3.5 border-t border-[#F7F2E7]/[0.08] bg-[#101618] flex items-end gap-2"
         >
           <textarea
             rows={2}
@@ -565,9 +565,9 @@ export function ConversationScreen({
                 ? 'اكتب رسالة بالعربية أو نصاً مختلطاً... (Enter للإرسال)'
                 : language === 'urdu'
                   ? 'اردو یا رومن اردو میں پیغام لکھیں... (Enter سے بھیجیں)'
-                  : 'Message AYAT in Hinglish or Urdu (Enter to send, Shift+Enter for new line)...'
+                  : 'Message AYAT in Hinglish or Urdu. Enter sends, Shift+Enter adds a line.'
             }
-            className={`flex-1 resize-none rounded-lg bg-[#141A1D] border border-white/[0.1] px-3.5 py-2 text-sm text-[#F7F2E7] placeholder:text-slate-500 focus:outline-none focus:border-[#C5A46D] ${composerProfile.fontClass}`}
+            className={`flex-1 min-h-[72px] resize-none rounded-xl bg-[#0B1012] border border-[#F7F2E7]/[0.1] px-3.5 py-2.5 text-sm text-[#F7F2E7] placeholder:text-[#65747B] focus:outline-none focus:border-[#C5A46D] ${composerProfile.fontClass}`}
           />
           <div className="flex items-center gap-2 shrink-0">
             {isStreaming && onCancelStream && (

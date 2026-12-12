@@ -19,6 +19,11 @@ from typing import Any, Dict, Optional
 
 from ayat.config import AyatConfig, validate_spoken_language
 
+try:
+    import numpy as np
+except ImportError:  # Optional until local Faster-Whisper transcription is used.
+    np = None
+
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 2_000
 MIME_EXTENSIONS = {
@@ -54,14 +59,37 @@ class SpeechIOService:
         except (ImportError, ValueError):
             return False
 
-    def _piper_command(self) -> Optional[str]:
+    def _piper_argv(self) -> Optional[list[str]]:
+        """Resolve a local Piper command without downloading engines or voices.
+
+        The archived rhasspy binary accepts `--model` / `--output_file`.
+        The maintained `piper-tts` package is invoked as `python -m piper_tts`
+        and uses `-m` / `-f`. AYAT never falls back to a cloud voice.
+        """
         executable = (self.config.piper_executable or "").strip()
-        if not executable:
-            return None
-        candidate = Path(executable).expanduser()
-        if candidate.is_file():
-            return str(candidate.resolve())
-        return shutil.which(executable)
+        if executable:
+            candidate = Path(executable).expanduser()
+            if candidate.is_file():
+                return [str(candidate.resolve())]
+            resolved = shutil.which(executable)
+            if resolved:
+                return [resolved]
+        elif shutil.which("piper"):
+            return [str(shutil.which("piper"))]
+
+        if self._module_available("piper_tts"):
+            return [os.sys.executable, "-m", "piper_tts"]
+        return None
+
+    @staticmethod
+    def _piper_uses_modern_cli(argv: list[str]) -> bool:
+        style = (os.environ.get("AYAT_PIPER_CLI_STYLE") or "").strip().lower()
+        if style in {"modern", "piper_tts"}:
+            return True
+        if style in {"legacy", "rhasspy"}:
+            return False
+        joined = " ".join(argv).replace("\\", "/").lower()
+        return "piper_tts" in joined or joined.endswith("/piper-tts") or joined.endswith("piper-tts.exe")
 
     @staticmethod
     def _voice_ready(model_path: Optional[Path]) -> bool:
@@ -77,7 +105,7 @@ class SpeechIOService:
         whisper_model_exists = bool(whisper_path and Path(whisper_path).is_dir())
         stt_ready = whisper_installed and whisper_model_exists
 
-        piper_command = self._piper_command()
+        piper_command = self._piper_argv()
         hinglish_ready = bool(piper_command and self._voice_ready(self.config.piper_hinglish_model_path))
         urdu_ready = bool(piper_command and self._voice_ready(self.config.piper_urdu_model_path))
         return {
@@ -161,6 +189,63 @@ class SpeechIOService:
                 self._whisper_model_key = None
                 return None, {"ok": False, "status": "model_load_failed", "error": "Faster-Whisper could not load the configured local model. Check its files, runtime and device configuration."}
 
+    @staticmethod
+    def _decode_audio_array(path: Path) -> Any:
+        """Decode local audio to 16 kHz mono float32 without a network call.
+
+        Faster-Whisper 1.2 passes `metadata_errors` to PyAV. PyAV 19 removed that
+        argument, so AYAT decodes the clip itself and hands Whisper a NumPy array.
+        """
+        if np is None:
+            raise RuntimeError("NumPy is required for local audio decoding.")
+
+        suffix = path.suffix.lower()
+        if suffix == ".wav":
+            import wave
+
+            with wave.open(str(path), "rb") as wav_file:
+                channels = wav_file.getnchannels()
+                sample_width = wav_file.getsampwidth()
+                sample_rate = wav_file.getframerate()
+                frames = wav_file.readframes(wav_file.getnframes())
+            if sample_width != 2:
+                raise ValueError("Only 16-bit PCM WAV is decoded by the local WAV path.")
+            audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            if channels > 1:
+                audio = audio.reshape(-1, channels).mean(axis=1)
+            if sample_rate != 16000 and audio.size:
+                duration = audio.size / float(sample_rate)
+                target = max(1, int(round(duration * 16000)))
+                audio = np.interp(
+                    np.linspace(0, audio.size - 1, target),
+                    np.arange(audio.size),
+                    audio,
+                ).astype(np.float32)
+            return audio
+
+        import av
+
+        try:
+            container = av.open(str(path), mode="r", metadata_errors="ignore")
+        except TypeError:
+            container = av.open(str(path), mode="r")
+        resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=16000)
+        chunks: list[Any] = []
+        try:
+            for frame in container.decode(audio=0):
+                resampled = resampler.resample(frame)
+                frames = resampled if isinstance(resampled, list) else [resampled]
+                for item in frames:
+                    if item is None:
+                        continue
+                    chunks.append(item.to_ndarray().reshape(-1))
+        finally:
+            container.close()
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate(chunks).astype(np.float32) / 32768.0
+        return audio
+
     def transcribe_base64(
         self,
         audio_base64: str,
@@ -178,18 +263,21 @@ class SpeechIOService:
             return model_error
 
         extension = MIME_EXTENSIONS[(mime_type or "").split(";", 1)[0].strip().lower()]
+        temp_path: Optional[Path] = None
         try:
-            with tempfile.NamedTemporaryFile(prefix="ayat-stt-", suffix=extension, delete=True) as audio_file:
+            with tempfile.NamedTemporaryFile(prefix="ayat-stt-", suffix=extension, delete=False) as audio_file:
+                temp_path = Path(audio_file.name)
                 audio_file.write(audio or b"")
                 audio_file.flush()
-                segments, info = model.transcribe(
-                    audio_file.name,
-                    language=recognition_language,
-                    vad_filter=True,
-                    beam_size=5,
-                )
-                transcript = "".join(str(segment.text) for segment in segments).strip()
-                detected = getattr(info, "language", None) or recognition_language
+            audio_array = self._decode_audio_array(temp_path)
+            segments, info = model.transcribe(
+                audio_array,
+                language=recognition_language,
+                vad_filter=True,
+                beam_size=5,
+            )
+            transcript = "".join(str(segment.text) for segment in segments).strip()
+            detected = getattr(info, "language", None) or recognition_language
             if not transcript:
                 return {"ok": False, "status": "no_speech_detected", "error": "No speech was recognized in the audio."}
             return {
@@ -202,8 +290,15 @@ class SpeechIOService:
                 "transcriptCharacters": len(transcript),
                 "provider": "faster_whisper_local",
             }
-        except Exception:
-            return {"ok": False, "status": "transcription_failed", "error": "Local transcription failed. Check that the audio codec is supported by the installed Faster-Whisper/PyAV runtime."}
+        except Exception as exc:
+            return {
+                "ok": False,
+                "status": "transcription_failed",
+                "error": f"Local transcription failed ({type(exc).__name__}). Check that the audio codec is supported by the installed runtime.",
+            }
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     def synthesize_base64(self, text: str, spoken_language: str = "hinglish") -> Dict[str, Any]:
         _, language_error = self._language(spoken_language)
@@ -223,15 +318,19 @@ class SpeechIOService:
         model = Path(model_path).expanduser()
         if not self._voice_ready(model):
             return {"ok": False, "status": "voice_model_missing", "error": "The configured Piper .onnx voice and its .onnx.json sidecar must both exist."}
-        executable = self._piper_command()
-        if executable is None:
+        argv = self._piper_argv()
+        if argv is None:
             return {"ok": False, "status": "dependency_missing", "error": "Piper CLI is not installed or AYAT_PIPER_EXECUTABLE does not resolve to an executable."}
 
         try:
             with tempfile.TemporaryDirectory(prefix="ayat-tts-") as temp_dir:
                 output_path = Path(temp_dir) / "speech.wav"
+                if self._piper_uses_modern_cli(argv):
+                    command = [*argv, "-m", str(model.resolve()), "-f", str(output_path)]
+                else:
+                    command = [*argv, "--model", str(model.resolve()), "--output_file", str(output_path)]
                 completed = subprocess.run(
-                    [executable, "--model", str(model.resolve()), "--output_file", str(output_path)],
+                    command,
                     input=clean_text + "\n",
                     text=True,
                     capture_output=True,

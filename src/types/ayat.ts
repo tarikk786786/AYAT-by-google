@@ -532,7 +532,7 @@ export interface McpServerRecord {
 export interface RuntimeCapabilityItem {
   id: string;
   label: string;
-  status: 'live_available' | 'blocked_by_external_credentials' | 'requires_windows_local_host';
+  status: 'live_available' | 'configured_unverified' | 'blocked_by_external_credentials' | 'requires_windows_local_host';
   detail: string;
 }
 
@@ -637,9 +637,23 @@ export interface VoiceDiagnosticsDetails {
   };
 }
 
+export interface LocalSpeechStatus {
+  sttReady?: boolean;
+  whisperInstalled?: boolean;
+  whisperModelExists?: boolean;
+  piperExecutableAvailable?: boolean;
+  tts?: {
+    ready?: boolean;
+    hinglishReady?: boolean;
+    urduReady?: boolean;
+    configured?: boolean;
+  };
+}
+
 export interface VoiceStatusPayload {
   ok: boolean;
   voice?: VoiceDiagnosticsDetails;
+  speech?: LocalSpeechStatus;
   error?: string;
 }
 

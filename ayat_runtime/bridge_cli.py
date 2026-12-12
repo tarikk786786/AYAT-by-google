@@ -1208,6 +1208,52 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         _write_audit(rt, "permission_engine", "safety.lock_checked", {"locked": res.get("locked")})
         return res
 
+    if op == "factory.list":
+        return rt.factory.list_proposals(status=payload.get("status"), limit=payload.get("limit", 50))
+
+    if op == "factory.create":
+        try:
+            res = rt.factory.create_proposal(payload)
+        except ValueError as exc:
+            return {"ok": False, "status": "invalid", "error": str(exc)}
+        _write_audit(rt, "factory", "factory.proposal_created", {"id": res.get("proposal", {}).get("id")})
+        return res
+
+    if op == "factory.get":
+        proposal = rt.factory.get_proposal(str(payload.get("id", "")))
+        if proposal is None:
+            return {"ok": False, "status": "not_found", "error": "Factory proposal not found."}
+        return {"ok": True, "proposal": proposal}
+
+    if op == "factory.decide":
+        try:
+            res = rt.factory.decide(
+                str(payload.get("id", "")),
+                str(payload.get("decision", "")),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            return {"ok": False, "status": "invalid", "error": str(exc)}
+        _write_audit(rt, "factory", "factory.proposal_decided", {"id": payload.get("id"), "ok": res.get("ok")})
+        return res
+
+    if op == "factory.prepare_build":
+        res = rt.factory.prepare_isolated_build(str(payload.get("id", "")))
+        _write_audit(rt, "factory", "factory.isolated_build_prepared", {"id": payload.get("id"), "ok": res.get("ok")})
+        return res
+
+    if op == "factory.release_decide":
+        try:
+            res = rt.factory.decide_release(
+                str(payload.get("id", "")),
+                str(payload.get("decision", "")),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            return {"ok": False, "status": "invalid", "error": str(exc)}
+        _write_audit(rt, "factory", "factory.release_decided", {"id": payload.get("id"), "ok": res.get("ok")})
+        return res
+
     return {"ok": False, "error": f'Unknown bridge op "{op}"'}
 
 

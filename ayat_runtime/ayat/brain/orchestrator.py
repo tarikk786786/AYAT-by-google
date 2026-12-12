@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from ayat.brain.companion import CompanionStateService
+from ayat.brain.language_policy import companion_reply_policy_violation, language_correction_instruction
 from ayat.brain.llm_router import PythonLlmRouter
 from ayat.brain.task_planner import AyatTaskPlanner
 from ayat.config import AyatConfig, validate_spoken_language
@@ -138,11 +139,16 @@ class AyatBrainOrchestrator:
 
     def _build_system_prompt(self, ctx: Dict[str, Any], language: str, tool_results: List[Dict[str, Any]]) -> str:
         lang_hint = {
-            "urdu": "Respond naturally in clean Urdu script (اردو). Keep technical terms/code in LTR.",
+            "urdu": "Respond naturally in clean Urdu script (اردو), or Roman Urdu if the user wrote in Roman Urdu. Keep technical terms/code in LTR. Do not write Devanagari.",
             "arabic": "Respond cleanly in Arabic script (العربية) for written mode.",
             "english": "Respond clearly in English while staying warm and concise.",
-            "hinglish": "Respond in natural Hinglish (conversational Hindi/Urdu in Latin script + English technical terms).",
-        }.get(language, "Respond in natural Hinglish.")
+            "hinglish": (
+                "Respond in natural Hinglish: conversational Urdu/Hindi meaning written in Latin script, "
+                "with English technical terms when useful. Do not write Devanagari. "
+                "Do not suggest Namaskar, Namaste, or a Hindi-only greeting. "
+                "When a greeting fits, prefer Assalamu alaikum or a short Hinglish welcome."
+            ),
+        }.get(language, "Respond in natural Hinglish using Latin script only.")
 
         memories_text = ""
         if ctx["retrievedMemories"]:
@@ -266,6 +272,57 @@ class AyatBrainOrchestrator:
         reply_text = str(llm_res.get("reply", "")).strip()
         provider_used = str(llm_res.get("providerId", "unknown"))
         model_used = str(llm_res.get("model", ""))
+        language_policy: Dict[str, Any] = {"ok": True, "corrected": False}
+
+        policy_reason = companion_reply_policy_violation(reply_text, language, normalized)
+        if policy_reason and not (cancel_event and cancel_event.is_set()):
+            language_policy = {
+                "ok": False,
+                "corrected": False,
+                "reason": policy_reason,
+                "originalReply": reply_text,
+            }
+            correction_allowed = True
+            if self.control_plane is not None:
+                correction_gate = self.control_plane.authorize_llm()
+                correction_allowed = bool(correction_gate.get("ok"))
+                if correction_allowed:
+                    timeout_s = float(correction_gate.get("timeoutSeconds") or timeout_s)
+            if correction_allowed:
+                correction = self.llm.generate(
+                    system_prompt=f"{system_prompt}\n{language_correction_instruction(language, policy_reason)}",
+                    messages=history + [{"role": "assistant", "content": reply_text}],
+                    preferred_provider=preferred_provider or self.config.default_llm_provider,
+                    preferred_model=preferred_model or self.config.default_llm_model,
+                    intent=intent,
+                    timeout_s=min(float(timeout_s), 20.0),
+                    cancel_event=cancel_event,
+                )
+                if correction.get("ok"):
+                    correction_usage = correction.get("usage") or {}
+                    if self.control_plane is not None:
+                        correction_tot = correction_usage.get("totalTokens")
+                        if correction_tot is None:
+                            correction_tot = int(correction_usage.get("promptTokens") or 0) + int(
+                                correction_usage.get("completionTokens") or 0
+                            )
+                        self.control_plane.record_llm_usage(int(correction_tot or 0))
+                    corrected_reply = str(correction.get("reply", "")).strip()
+                    corrected_reason = companion_reply_policy_violation(corrected_reply, language, normalized)
+                    if corrected_reply and not corrected_reason:
+                        reply_text = corrected_reply
+                        provider_used = str(correction.get("providerId", provider_used))
+                        model_used = str(correction.get("model", model_used))
+                        usage = correction_usage or usage
+                        llm_res = correction
+                        language_policy = {
+                            "ok": True,
+                            "corrected": True,
+                            "reason": policy_reason,
+                        }
+                    elif corrected_reply:
+                        language_policy["correctionReason"] = corrected_reason
+                        language_policy["correctionReply"] = corrected_reply
 
         assistant_msg = self.record_turn(
             session_id=session_id,
@@ -294,6 +351,7 @@ class AyatBrainOrchestrator:
             "toolResults": tool_results,
             "userMessage": user_msg,
             "assistantMessage": assistant_msg,
+            "languagePolicy": language_policy,
         }
 
     def record_turn(

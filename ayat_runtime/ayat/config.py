@@ -10,6 +10,22 @@ from typing import Dict, Mapping, Optional
 ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "urdu")
 
 
+def _resolve_assistant_name(raw: Optional[str]) -> str:
+    """Keep AYAT's companion identity. DAZY is a separate product and is not an AYAT name."""
+    name = (raw or "").strip() or "AYAT"
+    if name.lower() == "dazy":
+        return "AYAT"
+    return name
+
+
+def resolve_wake_word_phrase(raw: Optional[str]) -> str:
+    """Reject DAZY wake phrases so AYAT never answers to another product's name."""
+    phrase = (raw or "").strip() or "Hey Ayat"
+    if "dazy" in phrase.lower():
+        return "Hey Ayat"
+    return phrase
+
+
 def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
     """Enforces AYAT's mandatory spoken-language contract: Hinglish and Urdu only."""
     clean = (candidate or "").strip().lower()
@@ -61,7 +77,7 @@ class AyatConfig:
         lang = normalized_lang if ok else "hinglish"
 
         return cls(
-            assistant_name=(src.get("ASSISTANT_NAME") or "AYAT").strip() or "AYAT",
+            assistant_name=_resolve_assistant_name(src.get("ASSISTANT_NAME")),
             owner_name=(src.get("OWNER_NAME") or "Tarik").strip() or "Tarik",
             host=src.get("AYAT_HOST", "127.0.0.1").strip() or "127.0.0.1",
             port=int(src.get("AYAT_PORT", "8000")),
@@ -74,7 +90,7 @@ class AyatConfig:
             default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
             default_language_mode=lang,
             wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
-            wake_word_phrase=(src.get("WAKE_WORD_PHRASE") or "Hey Ayat").strip(),
+            wake_word_phrase=resolve_wake_word_phrase(src.get("WAKE_WORD_PHRASE")),
             whisper_model_path=Path(src["AYAT_WHISPER_MODEL_PATH"]).expanduser() if src.get("AYAT_WHISPER_MODEL_PATH", "").strip() else None,
             whisper_device=(src.get("AYAT_WHISPER_DEVICE") or "cpu").strip().lower(),
             whisper_compute_type=(src.get("AYAT_WHISPER_COMPUTE_TYPE") or "int8").strip().lower(),
