@@ -82,7 +82,10 @@ class FactoryProposalRegistry:
         )
 
     def list_proposals(self, status: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
-        bounded_limit = min(max(int(limit), 1), 100)
+        try:
+            bounded_limit = min(max(int(limit), 1), 100)
+        except (TypeError, ValueError):
+            bounded_limit = 50
         conn = self.db.connect()
         try:
             records = self._load(conn)
@@ -106,7 +109,7 @@ class FactoryProposalRegistry:
         if not isinstance(payload, dict):
             raise ValueError("Proposal payload must be an object.")
         kind = payload.get("kind", "application")
-        if kind not in _ALLOWED_KINDS:
+        if not isinstance(kind, str) or kind not in _ALLOWED_KINDS:
             raise ValueError("kind must be 'application' or 'capability'.")
         title = _clean_text(payload.get("title"), "title", 100)
         objective = _clean_text(payload.get("objective"), "objective", 2_000)
@@ -158,7 +161,7 @@ class FactoryProposalRegistry:
     def decide(self, proposal_id: str, decision: str, note: str = "") -> Dict[str, Any]:
         if not isinstance(proposal_id, str) or not _ID_RE.fullmatch(proposal_id):
             return {"ok": False, "status": "not_found", "error": "Proposal not found."}
-        if decision not in {"approve_for_isolated_build", "reject"}:
+        if not isinstance(decision, str) or decision not in {"approve_for_isolated_build", "reject"}:
             return {"ok": False, "status": "invalid_decision", "error": "Decision must be approve_for_isolated_build or reject."}
         clean_note = _clean_text(note, "note", 500, required=False)
         conn = self.db.connect()
