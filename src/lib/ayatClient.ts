@@ -313,6 +313,7 @@ export interface GatewayHealthPayload {
   runtimeEnvironment: 'cloud_preview' | 'local_host';
   localAyatUrl: string;
   localAyatReachable: boolean;
+  embeddedPythonDaemonHealthy?: boolean;
   configuredProviderCount: number;
   totalCloudProviders: number;
   lastCheckedAt: string;
@@ -1518,6 +1519,118 @@ export async function resumeControlPlane(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
+  });
+  return res.json();
+}
+
+export interface FactoryProposalRecord {
+  id: string;
+  kind: 'application' | 'capability';
+  title: string;
+  objective: string;
+  summary?: string;
+  category?: string;
+  requirements?: string[];
+  dependencies?: string[];
+  requestedPermissions?: string[];
+  status: string;
+  executionStatus?: string;
+  executionAllowed?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  isolatedBuild?: {
+    preparedAt?: string;
+    workspace?: string;
+    artifacts?: string[];
+    findings?: string[];
+  };
+}
+
+export async function fetchFactoryProposals(status?: string): Promise<{
+  ok: boolean;
+  proposals?: FactoryProposalRecord[];
+  count?: number;
+  error?: string;
+}> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await apiFetch(`/api/factory/proposals${query}`);
+  return res.json();
+}
+
+export async function createFactoryProposal(payload: {
+  kind: 'application' | 'capability';
+  title: string;
+  objective: string;
+  summary?: string;
+  category?: string;
+  requirements?: string[];
+  dependencies?: string[];
+  requestedPermissions?: string[];
+}): Promise<{ ok: boolean; proposal?: FactoryProposalRecord; error?: string }> {
+  const res = await apiFetch('/api/factory/proposals', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function decideFactoryProposal(
+  id: string,
+  decision: 'approve_for_isolated_build' | 'reject',
+  note = '',
+): Promise<{ ok: boolean; proposal?: FactoryProposalRecord; error?: string; status?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, note }),
+  });
+  return res.json();
+}
+
+export async function prepareFactoryIsolatedBuild(
+  id: string,
+): Promise<{ ok: boolean; proposal?: FactoryProposalRecord; error?: string; status?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/isolated-build`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function decideFactoryRelease(
+  id: string,
+  decision: 'approve_release' | 'reject_release',
+  note = '',
+): Promise<{ ok: boolean; proposal?: FactoryProposalRecord; error?: string; status?: string }> {
+  const res = await apiFetch(`/api/factory/proposals/${encodeURIComponent(id)}/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, note }),
+  });
+  return res.json();
+}
+
+export async function transcribeLocalVoice(payload: {
+  audioBase64: string;
+  mimeType: string;
+  language: SpokenLanguage;
+}): Promise<{ ok: boolean; text?: string; transcript?: string; status?: string; error?: string; language?: string }> {
+  const res = await apiFetch('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function synthesizeLocalVoice(payload: {
+  text: string;
+  language: SpokenLanguage;
+}): Promise<{ ok: boolean; audioBase64?: string | null; status?: string; error?: string; mimeType?: string }> {
+  const res = await apiFetch('/api/voice/synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
   return res.json();
 }

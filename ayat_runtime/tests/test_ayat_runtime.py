@@ -12,7 +12,7 @@ from typing import Any, Dict, List
 from ayat.api.app import AyatRuntimeContainer
 from ayat.automation.computer_use import AutomationAction
 from ayat.brain.llm_router import validate_provider_url
-from ayat.config import AyatConfig, validate_spoken_language
+from ayat.config import AyatConfig, resolve_wake_word_phrase, validate_spoken_language
 
 
 class AyatRuntimeTestSuite(unittest.TestCase):
@@ -108,6 +108,10 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.rt.voice.vad.wake_word_enabled = True
         self.rt.voice.vad.wake_word_phrase = "Hey Ayat"
         self.assertTrue(self.rt.voice.detect_wake_word("Hey Ayat aaj ka plan kya hai"))
+        self.assertEqual(resolve_wake_word_phrase("Hey Dazy"), "Hey Ayat")
+        self.assertFalse(self.rt.voice.diagnostics()["windowsHardwareVerified"])
+        self.rt.voice.update_vad_config({"wakeWordPhrase": "Hey Dazy"})
+        self.assertEqual(self.rt.voice.vad.wake_word_phrase, "Hey Ayat")
         self.assertFalse(self.rt.voice.detect_wake_word("Random background speech"))
 
     def test_04_tools_eliminate_false_success_and_enforce_hmac_approvals(self) -> None:
@@ -207,7 +211,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             server_id="test-stdio",
             name="Test Stdio MCP",
             transport="mcp_stdio",
-            endpoint=f"python3 {mock_mcp_script}",
+            endpoint=f"{sys.executable} {mock_mcp_script}",
         )
         # Registered-only is NEVER 'connected'
         self.assertEqual(srv["status"], "registered")

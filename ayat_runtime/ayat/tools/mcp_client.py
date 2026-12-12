@@ -15,13 +15,17 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import shlex
+import shutil
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ayat.db.database import AyatDatabase
@@ -29,6 +33,48 @@ from ayat.security.permissions import redact_secrets
 from ayat.tools.registry import ToolDefinition, ToolRegistry
 
 ALLOWED_STDIO_BINARIES = {"python", "python3", "node", "npx", "uvx", "deno"}
+
+
+def split_stdio_command(endpoint: str) -> List[str]:
+    """Split an MCP stdio command without eating Windows path separators."""
+    raw = (endpoint or "").strip()
+    if not raw:
+        return []
+    if os.name != "nt":
+        return shlex.split(raw)
+    parts = shlex.split(raw, posix=False)
+    cleaned: List[str] = []
+    for part in parts:
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in {'"', "'"}:
+            cleaned.append(part[1:-1])
+        else:
+            cleaned.append(part)
+    return cleaned
+
+
+def resolve_stdio_command(parts: List[str]) -> List[str]:
+    """Resolve python/python3 to a real interpreter.
+
+    Windows often exposes a Microsoft Store stub named python3 that cannot run
+    scripts. AYAT must launch MCP stdio servers with the interpreter that is
+    actually executing the runtime.
+    """
+    if not parts:
+        return parts
+    raw = parts[0]
+    exe_name = Path(raw).name.lower()
+    if exe_name.endswith(".exe"):
+        exe_name = exe_name[:-4]
+    if exe_name not in {"python", "python3"}:
+        return parts
+    candidate = Path(raw)
+    if candidate.is_file():
+        resolved = str(candidate.resolve())
+    else:
+        resolved = shutil.which(raw)
+    if resolved and "windowsapps" not in resolved.lower():
+        return [resolved, *parts[1:]]
+    return [sys.executable, *parts[1:]]
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -237,7 +283,7 @@ class McpClientManager:
 
         try:
             if transport == "mcp_stdio":
-                parts = shlex.split(endpoint)
+                parts = split_stdio_command(endpoint)
                 if not parts:
                     raise ValueError("Empty stdio command.")
                 exe_name = parts[0].split("/")[-1].split("\\")[-1].lower()
@@ -247,6 +293,7 @@ class McpClientManager:
                     raise PermissionError(
                         f"Stdio binary '{exe_name}' is not in allowlist ({', '.join(sorted(ALLOWED_STDIO_BINARIES))})."
                     )
+                parts = resolve_stdio_command(parts)
 
                 old = self._stdio_sessions.pop(server_id, None)
                 if old:

@@ -802,6 +802,29 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid proposal decision."))
         return result
 
+    @app.post("/api/factory/proposals/{proposal_id}/isolated-build")
+    async def prepare_factory_isolated_build(proposal_id: str) -> Dict[str, Any]:
+        result = rt.factory.prepare_isolated_build(proposal_id)
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Isolated build could not be prepared."))
+        return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/release")
+    async def decide_factory_release(proposal_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            result = rt.factory.decide_release(
+                proposal_id,
+                str(payload.get("decision", "")),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid release decision."))
+        return result
+
     @app.post("/api/backups/create")
     async def create_backup() -> Dict[str, Any]:
         snap = rt.ops.create_backup()

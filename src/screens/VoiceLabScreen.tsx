@@ -26,7 +26,9 @@ import { computeRms } from '../lib/audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
   streamChatMessage,
+  synthesizeLocalVoice,
   synthesizeSarvamTts,
+  transcribeLocalVoice,
   transitionVoiceState,
   updateVoiceConfig,
   validateGatewayConfig,
@@ -156,7 +158,7 @@ export function VoiceLabScreen({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [lastAssistantReply, setLastAssistantReply] = useState('');
   const [bargeLog, setBargeLog] = useState<string[]>([
-    'Voice engine ready · Browser mic → speech recognition → AYAT brain → speech output',
+    'Voice engine ready · local Faster-Whisper/Piper when configured, otherwise labelled browser fallback',
   ]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -165,6 +167,18 @@ export function VoiceLabScreen({
   const vadThresholdRef = useRef<number>(vad.threshold);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const localCaptureRef = useRef(false);
+  const speechMsRef = useRef(0);
+  const silenceMsRef = useRef(0);
+  const lastTickRef = useRef(0);
+  const bargeFramesRef = useRef(0);
+  const discardLocalCaptureRef = useRef(false);
+  const bargeInEnabledRef = useRef(true);
+  const minSpeechMsRef = useRef(180);
+  const minSilenceMsRef = useRef(700);
+  const maxSpeechSRef = useRef(12);
   const micActiveRef = useRef(false);
   const processingVoiceRef = useRef(false);
   const speakingRef = useRef(false);
@@ -176,7 +190,11 @@ export function VoiceLabScreen({
 
   useEffect(() => {
     vadThresholdRef.current = vad.threshold;
-  }, [vad.threshold]);
+    bargeInEnabledRef.current = vad.bargeInEnabled;
+    minSpeechMsRef.current = vad.minSpeechMs;
+    minSilenceMsRef.current = vad.minSilenceMs;
+    maxSpeechSRef.current = vad.maxSpeechS;
+  }, [vad.threshold, vad.bargeInEnabled, vad.minSpeechMs, vad.minSilenceMs, vad.maxSpeechS]);
 
   useEffect(() => {
     spokenLanguageRef.current = vad.spokenLanguage;
@@ -239,7 +257,29 @@ export function VoiceLabScreen({
       });
   }, []);
 
+  const resumeListeningAfterReply = () => {
+    if (!micActiveRef.current) return;
+    processingVoiceRef.current = false;
+    speakingRef.current = false;
+    speechMsRef.current = 0;
+    silenceMsRef.current = 0;
+    lastTickRef.current = performance.now();
+    onSetVoiceState('listening');
+    if (localCaptureRef.current) {
+      setVoiceConversationStatus(
+        'Listening locally for ' + (spokenLanguageRef.current === 'urdu' ? 'Urdu' : 'Hinglish') + '…',
+      );
+      return;
+    }
+    scheduleRecognitionRestart();
+  };
+
   const scheduleRecognitionRestart = () => {
+    if (localCaptureRef.current) {
+      if (!micActiveRef.current || processingVoiceRef.current || speakingRef.current) return;
+      resumeListeningAfterReply();
+      return;
+    }
     if (
       !micActiveRef.current ||
       processingVoiceRef.current ||
@@ -269,6 +309,145 @@ export function VoiceLabScreen({
     }, 400);
   };
 
+  const localSttReady = Boolean(voiceStatus?.speech?.sttReady);
+  const localTtsReadyFor = (language: SpokenLanguage) =>
+    language === 'urdu' ? Boolean(voiceStatus?.speech?.tts?.urduReady) : Boolean(voiceStatus?.speech?.tts?.hinglishReady);
+
+  const blobToBase64 = (blob: Blob) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result ?? '');
+        const comma = result.indexOf(',');
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('Audio encoding failed.'));
+      reader.readAsDataURL(blob);
+    });
+
+  const playLocalSpeech = async (text: string) => {
+    const language = spokenLanguageRef.current;
+    const data = await synthesizeLocalVoice({ text, language });
+    if (!data.ok || !data.audioBase64) {
+      throw new Error(data.error ?? 'Local Piper synthesis is not ready.');
+    }
+    const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+    if (selectedSpeakerId && 'setSinkId' in audio) {
+      try {
+        await (audio as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> }).setSinkId(selectedSpeakerId);
+      } catch {
+        // Keep the default output device if the selected sink cannot be applied.
+      }
+    }
+    currentAudioRef.current = audio;
+    speakingRef.current = true;
+    setSpeakingPreview(true);
+    onSetVoiceState('speaking');
+    setVoiceConversationStatus('Speaking · local Piper audio');
+    await new Promise<void>((resolve, reject) => {
+      audio.onended = () => resolve();
+      audio.onerror = () => reject(new Error('Local audio playback failed.'));
+      void audio.play().catch(reject);
+    });
+    speakingRef.current = false;
+    setSpeakingPreview(false);
+    currentAudioRef.current = null;
+  };
+
+  const pickRecorderMimeType = () => {
+    if (typeof MediaRecorder === 'undefined') return '';
+    return (
+      ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((type) =>
+        MediaRecorder.isTypeSupported(type),
+      ) ?? ''
+    );
+  };
+
+  const stopLocalRecorder = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // Recorder already stopped.
+      }
+    }
+  };
+
+  const finalizeLocalUtterance = async (mimeType: string) => {
+    if (discardLocalCaptureRef.current || !micActiveRef.current || processingVoiceRef.current) {
+      recordedChunksRef.current = [];
+      return;
+    }
+    const chunks = recordedChunksRef.current;
+    recordedChunksRef.current = [];
+    if (!chunks.length) return;
+    const blob = new Blob(chunks, { type: mimeType });
+    if (blob.size < 1200) {
+      setInterimTranscript('');
+      setVoiceConversationStatus('Listening locally… the last clip was too short to transcribe.');
+      return;
+    }
+
+    processingVoiceRef.current = true;
+    setInterimTranscript('');
+    setVoiceConversationStatus('Transcribing with local Faster-Whisper…');
+    onSetVoiceState('thinking');
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      const result = await transcribeLocalVoice({
+        audioBase64,
+        mimeType: mimeType.split(';')[0] || 'audio/webm',
+        language: spokenLanguageRef.current,
+      });
+      const transcript = (result.transcript || result.text || '').trim();
+      if (!result.ok || !transcript) {
+        processingVoiceRef.current = false;
+        setVoiceConversationStatus('Local transcription did not return speech.');
+        setMicError(result.error ?? 'Local Faster-Whisper returned no transcript.');
+        onSetVoiceState(micActiveRef.current ? 'listening' : 'idle');
+        return;
+      }
+      processingVoiceRef.current = false;
+      await sendTranscriptToBrain(transcript);
+    } catch (err) {
+      processingVoiceRef.current = false;
+      setVoiceConversationStatus('Local transcription failed.');
+      setMicError(err instanceof Error ? err.message : 'Local transcription request failed.');
+      onSetVoiceState('error');
+      if (micActiveRef.current) resumeListeningAfterReply();
+    }
+  };
+
+  const beginLocalSegment = () => {
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      setMicError('This browser cannot record microphone audio for local Faster-Whisper transcription.');
+      return;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') return;
+    const mimeType = pickRecorderMimeType();
+    recordedChunksRef.current = [];
+    try {
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) recordedChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const usedMime = recorder.mimeType || mimeType || 'audio/webm';
+        mediaRecorderRef.current = null;
+        void finalizeLocalUtterance(usedMime);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start(120);
+      setInterimTranscript('Capturing speech for local transcription…');
+    } catch (err) {
+      setMicError(
+        'Local audio recorder could not start: ' + (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  };
+
   const speakAssistantReply = (text: string) => {
     const cleanText = text.trim();
     if (!cleanText) {
@@ -276,9 +455,29 @@ export function VoiceLabScreen({
       scheduleRecognitionRestart();
       return;
     }
+    if (localTtsReadyFor(spokenLanguageRef.current)) {
+      void playLocalSpeech(cleanText)
+        .then(() => {
+          processingVoiceRef.current = false;
+          onSetVoiceState(micActiveRef.current ? 'completed' : 'idle');
+          setVoiceConversationStatus('Reply spoken with local Piper · listening again');
+          if (micActiveRef.current) resumeListeningAfterReply();
+        })
+        .catch((err) => {
+          processingVoiceRef.current = false;
+          speakingRef.current = false;
+          setSpeakingPreview(false);
+          setVoiceConversationStatus('Local speech output failed: ' + (err instanceof Error ? err.message : String(err)));
+          setMicError('AYAT received a reply, but local Piper playback failed. Browser speech is not used as a silent substitute.');
+          onSetVoiceState('error');
+          if (micActiveRef.current) resumeListeningAfterReply();
+        });
+      return;
+    }
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setVoiceConversationStatus('Speech output is not supported in this browser.');
-      setMicError('This browser does not provide speech synthesis. Use current Chrome or Edge.');
+      setMicError('Local Piper is not ready, and this browser does not provide speech synthesis.');
       processingVoiceRef.current = false;
       onSetVoiceState('error');
       scheduleRecognitionRestart();
@@ -306,8 +505,8 @@ export function VoiceLabScreen({
       setSpeakingPreview(true);
       setVoiceConversationStatus(
         preferredVoice
-          ? 'Speaking · ' + preferredVoice.name
-          : 'Speaking · browser default voice (install a Hinglish/Urdu voice for better pronunciation)',
+          ? 'Speaking · browser fallback · ' + preferredVoice.name
+          : 'Speaking · browser fallback voice, not local Piper',
       );
       onSetVoiceState('speaking');
     };
@@ -352,6 +551,7 @@ export function VoiceLabScreen({
       utteranceTimerRef.current = null;
     }
     recognitionRef.current?.stop();
+    if (localCaptureRef.current) stopLocalRecorder();
     setInterimTranscript('');
     setLastHeardText(cleanTranscript);
     setLastAssistantReply('');
@@ -435,6 +635,11 @@ export function VoiceLabScreen({
     micActiveRef.current = false;
     processingVoiceRef.current = false;
     speakingRef.current = false;
+    discardLocalCaptureRef.current = true;
+    localCaptureRef.current = false;
+    stopLocalRecorder();
+    mediaRecorderRef.current = null;
+    recordedChunksRef.current = [];
     voiceRequestAbortRef.current?.abort();
     voiceRequestAbortRef.current = null;
     recognitionRef.current?.abort();
@@ -490,12 +695,15 @@ export function VoiceLabScreen({
     } else {
       setBargeLog((prev) => ['POST /api/voice/interrupt sent to Python daemon', ...prev].slice(0, 8));
     }
-    if (micActiveRef.current) scheduleRecognitionRestart();
+    if (micActiveRef.current) resumeListeningAfterReply();
   };
 
   useEffect(
     () => () => {
       micActiveRef.current = false;
+      discardLocalCaptureRef.current = true;
+      localCaptureRef.current = false;
+      stopLocalRecorder();
       voiceRequestAbortRef.current?.abort();
       recognitionRef.current?.abort();
       if (recognitionRestartTimerRef.current !== null) window.clearTimeout(recognitionRestartTimerRef.current);
@@ -517,15 +725,24 @@ export function VoiceLabScreen({
     }
     setMicError(null);
     setVadHits(0);
+    discardLocalCaptureRef.current = false;
+    const useLocalStt = localSttReady;
     const recognitionWindow = window as unknown as {
       SpeechRecognition?: BrowserSpeechRecognitionConstructor;
       webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor;
     };
     const Recognition =
       recognitionWindow.SpeechRecognition ?? recognitionWindow.webkitSpeechRecognition;
-    if (!Recognition) {
-      setMicError('Speech recognition is not supported here. Open AYAT in current Chrome or Edge over HTTPS or localhost.');
-      setVoiceConversationStatus('Browser speech recognition unavailable.');
+    if (!useLocalStt && !Recognition) {
+      setMicError(
+        'Local Faster-Whisper is not ready, and browser speech recognition is not supported here. Configure the local Whisper model or open AYAT in current Chrome or Edge.',
+      );
+      setVoiceConversationStatus('Local STT unavailable · browser speech recognition unavailable.');
+      return;
+    }
+    if (useLocalStt && typeof MediaRecorder === 'undefined') {
+      setMicError('Local Faster-Whisper is ready, but this browser cannot record microphone audio.');
+      setVoiceConversationStatus('Local audio capture unavailable.');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -551,6 +768,97 @@ export function VoiceLabScreen({
       streamRef.current = stream;
       audioCtxRef.current = ctx;
       setSampleRate(ctx.sampleRate);
+
+      if (useLocalStt) {
+        localCaptureRef.current = true;
+        micActiveRef.current = true;
+        processingVoiceRef.current = false;
+        speakingRef.current = false;
+        speechMsRef.current = 0;
+        silenceMsRef.current = 0;
+        lastTickRef.current = performance.now();
+        setMicActive(true);
+        setVoiceConversationStatus(
+          'Listening locally for ' + (spokenLanguageRef.current === 'urdu' ? 'Urdu' : 'Hinglish') + ' with Faster-Whisper…',
+        );
+        onSetVoiceState('listening');
+        setBargeLog((prev) => [
+          'Local microphone capture started. Speech is sent to Faster-Whisper, not browser recognition.',
+          ...prev,
+        ].slice(0, 8));
+
+        const timeData = new Float32Array(analyser.fftSize);
+        const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+        let aboveCount = 0;
+        let frame = 0;
+        const tick = () => {
+          if (!micActiveRef.current || !streamRef.current) return;
+          analyser.getFloatTimeDomainData(timeData);
+          analyser.getByteFrequencyData(freqBuf);
+          const rms = computeRms(timeData);
+          const normalized = Math.min(1, rms * 3.5);
+          const db = rms > 0.00001 ? Math.round(20 * Math.log10(rms)) : -96;
+          const now = performance.now();
+          const delta = lastTickRef.current ? now - lastTickRef.current : 16;
+          lastTickRef.current = now;
+          frame += 1;
+          if (frame % 2 === 0) {
+            setMicLevel(normalized);
+            setRmsDb(db);
+            setFreqData(new Uint8Array(freqBuf));
+            onAudioLevelChange(normalized);
+          }
+          const speakingNow = normalized >= vadThresholdRef.current;
+          if (speakingNow) {
+            aboveCount += 1;
+            if (aboveCount % 8 === 1) setVadHits((h) => h + 1);
+          }
+          if (speakingRef.current && bargeInEnabledRef.current && speakingNow) {
+            bargeFramesRef.current += 1;
+            if (bargeFramesRef.current >= 8) {
+              bargeFramesRef.current = 0;
+              cancelPlayback();
+              setBargeLog((prev) => ['BARGE-IN: user speech stopped local playback', ...prev].slice(0, 8));
+            }
+          } else if (!speakingRef.current) {
+            bargeFramesRef.current = 0;
+          }
+          if (!processingVoiceRef.current && !speakingRef.current) {
+            if (speakingNow) {
+              speechMsRef.current += delta;
+              silenceMsRef.current = 0;
+              beginLocalSegment();
+              if (speechMsRef.current >= maxSpeechSRef.current * 1000) {
+                stopLocalRecorder();
+                speechMsRef.current = 0;
+              }
+            } else if (mediaRecorderRef.current?.state === 'recording') {
+              silenceMsRef.current += delta;
+              if (
+                speechMsRef.current >= minSpeechMsRef.current &&
+                silenceMsRef.current >= minSilenceMsRef.current
+              ) {
+                stopLocalRecorder();
+                speechMsRef.current = 0;
+                silenceMsRef.current = 0;
+              }
+            }
+          }
+          rafRef.current = requestAnimationFrame(tick);
+        };
+        tick();
+        return;
+      }
+
+      if (!Recognition) {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        audioCtxRef.current?.close().catch(() => {});
+        audioCtxRef.current = null;
+        setMicError('Browser speech recognition is unavailable for the labelled fallback path.');
+        setVoiceConversationStatus('Browser speech recognition unavailable.');
+        return;
+      }
 
       const recognition = new Recognition();
       recognition.lang = spokenLanguageRef.current === 'urdu' ? 'ur-PK' : 'hi-IN';
@@ -630,7 +938,7 @@ export function VoiceLabScreen({
       processingVoiceRef.current = false;
       speakingRef.current = false;
       setMicActive(true);
-      setVoiceConversationStatus('Starting browser speech recognition…');
+      setVoiceConversationStatus('Starting browser speech recognition fallback…');
       onSetVoiceState('listening');
       recognition.start();
 
@@ -659,7 +967,10 @@ export function VoiceLabScreen({
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
-      setBargeLog((prev) => ['Browser microphone + speech recognition started', ...prev].slice(0, 8));
+      setBargeLog((prev) => [
+        'Browser speech recognition fallback started. Local Faster-Whisper is not ready on this host.',
+        ...prev,
+      ].slice(0, 8));
     } catch (err) {
       micActiveRef.current = false;
       recognitionRef.current?.abort();
@@ -845,7 +1156,10 @@ export function VoiceLabScreen({
           <span className="text-[11px] font-mono text-[#C5A46D]">{voiceConversationStatus}</span>
         </div>
         <div className="text-[11px] text-slate-500">
-          Browser speech recognition → AYAT Python AI Brain → browser speech output. Chrome/Edge and microphone permission required; browser speech services may require internet.
+          {localSttReady
+            ? 'Local path: microphone capture → Faster-Whisper → AYAT Python AI Brain → ' +
+              (localTtsReadyFor(vad.spokenLanguage) ? 'Piper playback.' : 'browser speech fallback, because Piper is not ready for this language.')
+            : 'Local Faster-Whisper is not ready. Browser speech recognition and browser speech output are labelled fallbacks and may require internet.'}
         </div>
         {lastHeardText && (
           <div className="rounded-lg bg-black/20 border border-white/[0.05] p-2.5">
@@ -955,19 +1269,19 @@ export function VoiceLabScreen({
                   </div>
                 </div>
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono uppercase ${
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
                     item.configured
                       ? 'bg-emerald-500/15 text-emerald-300'
-                      : item.mode.includes('Local')
+                      : String(item.mode ?? '').includes('Local')
                         ? 'bg-slate-500/15 text-slate-300'
                         : 'bg-amber-500/15 text-amber-300'
                   }`}
                 >
                   {item.configured
-                    ? 'CONFIGURED'
-                    : item.mode.includes('Local')
-                      ? 'LOCAL HOST'
-                      : 'NOT CONFIGURED'}
+                    ? 'Configured'
+                    : String(item.mode ?? '').includes('Local')
+                      ? 'Local host'
+                      : 'Not configured'}
                 </span>
               </div>
             ))}
@@ -1194,10 +1508,12 @@ export function VoiceLabScreen({
                     setVad({ ...vad, ttsProvider: e.target.value as VadSettings['ttsProvider'] })
                   }
                 >
-                  <option value="piper_urdu">Piper Urdu (ur_PK-aegis_female-medium · Local)</option>
-                  <option value="edge_tts">Edge TTS (Hinglish · Free)</option>
-                  <option value="vexyl">VEXYL Voice Runtime (Local)</option>
-                  <option value="sarvam_bulbul">Sarvam Bulbul (Cloud Hinglish/Urdu API)</option>
+                  <option value="piper_urdu">
+                    Piper local · {voiceStatus?.speech?.tts?.urduReady || voiceStatus?.speech?.tts?.hinglishReady ? 'voice ready' : 'voice not configured'}
+                  </option>
+                  <option value="edge_tts">Edge TTS · cloud network voice, not local Piper</option>
+                  <option value="vexyl">VEXYL · unavailable until a local runtime is installed</option>
+                  <option value="sarvam_bulbul">Sarvam Bulbul · cloud API, only if configured</option>
                 </SelectInput>
               </label>
 

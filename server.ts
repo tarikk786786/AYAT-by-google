@@ -1516,12 +1516,33 @@ async function startServer() {
 
   app.get('/api/runtime/capabilities', async (_req, res) => {
     const providers = buildRuntimeProviders();
+    const localOnly = process.env.AYAT_LOCAL_ONLY_MODE?.trim().toLowerCase() !== 'false';
     const hasCloudLlm = providers.some(
       (p) => !p.localFirst && p.categories.includes('llm') && p.configuredInEnv,
     );
     const hasSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
     const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
     const inCloud = isRunningInCloudContainer();
+    let localModelReady = false;
+    if (localOnly) {
+      try {
+        const ollamaBase = (process.env.AYAT_OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+        const tags = await fetch(`${ollamaBase}/api/tags`, { signal: AbortSignal.timeout(2500) });
+        if (tags.ok) {
+          const payload = (await tags.json()) as { models?: unknown[] };
+          localModelReady = Array.isArray(payload.models) && payload.models.length > 0;
+        }
+      } catch {
+        localModelReady = false;
+      }
+    }
+    const chatStatus = localOnly
+      ? localModelReady
+        ? 'live_available'
+        : 'configured_unverified'
+      : hasCloudLlm
+        ? 'configured_unverified'
+        : 'blocked_by_external_credentials';
 
     res.json({
       ok: true,
@@ -1531,15 +1552,19 @@ async function startServer() {
           id: 'sqlite_fts5_memory',
           label: 'Persistent SQLite + Unicode61 FTS5 Memory',
           status: 'live_available',
-          detail: 'Active via Python 3.11 AYAT Runtime (Arabic, Urdu & Hinglish FTS5 indexed).',
+          detail: 'Active via the Python AYAT runtime with Arabic, Urdu and Hinglish FTS5 indexing.',
         },
         {
           id: 'llm_chat_streaming',
           label: 'Unified AI Brain & SSE Streaming Chat',
-          status: hasCloudLlm ? 'live_available' : 'blocked_by_external_credentials',
-          detail: hasCloudLlm
-            ? 'Live cloud inference active with SQLite memory recall and conversation persistence.'
-            : 'No cloud LLM API key configured in server Secrets.',
+          status: chatStatus,
+          detail: localOnly
+            ? localModelReady
+              ? 'Local-only mode is using a loaded Ollama model. Cloud keys are ignored.'
+              : 'Local-only mode is active, but no Ollama model is loaded yet. Cloud keys are ignored.'
+            : hasCloudLlm
+              ? 'A cloud LLM credential is configured. This status is not a successful inference probe.'
+              : 'No cloud LLM API key configured in server Secrets.',
         },
         {
           id: 'tasks_schedules_audit',
@@ -1557,24 +1582,24 @@ async function startServer() {
           id: 'voice_barge_in_controller',
           label: 'True Barge-In State & Audio Queue Controller',
           status: 'live_available',
-          detail: 'Controller and browser mic level meter live; Windows WASAPI acoustic AEC runs in Mode A.',
+          detail: 'Software barge-in controller is available. Windows microphone and speaker acceptance is not verified.',
         },
         {
           id: 'cloud_stt_tts',
           label: 'Cloud Speech (Groq Whisper / Sarvam Bulbul)',
-          status: hasSarvam || hasGroq ? 'live_available' : 'blocked_by_external_credentials',
+          status: hasSarvam || hasGroq ? 'configured_unverified' : 'blocked_by_external_credentials',
           detail:
             hasSarvam || hasGroq
-              ? 'Configured cloud speech adapter ready.'
+              ? 'A cloud speech credential is present. This is not proof that cloud STT or TTS succeeded.'
               : 'GROQ_API_KEY and SARVAM_API_KEY not configured in server Secrets.',
         },
         {
           id: 'windows_desktop_automation',
           label: 'Windows Desktop, PyWinAuto & Playwright Local Control',
-          status: inCloud ? 'requires_windows_local_host' : 'live_available',
+          status: inCloud ? 'requires_windows_local_host' : 'configured_unverified',
           detail: inCloud
             ? 'Requires local Windows AYAT Python host (Mode A). Safety lock and approval gates active.'
-            : 'Local host mode active.',
+            : 'Local host mode is active. Desktop-control acceptance has not been verified on this machine.',
         },
       ],
     });
@@ -3082,6 +3107,74 @@ async function startServer() {
       const result = await runPythonBridge('control_plane.emergency_stop', { reason });
       broadcastWsEvent('control_plane.emergency_stop', result, 'permission_engine');
       res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.list', {
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        limit: Number(req.query.limit ?? 50),
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.create', (req.body ?? {}) as Record<string, unknown>);
+      res.status(out.ok ? 201 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/factory/proposals/:id', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.get', { id: req.params.id });
+      res.status(out.ok ? 200 : 404).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/decision', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.decide', {
+        id: req.params.id,
+        decision: (req.body as { decision?: unknown })?.decision,
+        note: (req.body as { note?: unknown })?.note ?? '',
+      });
+      const status = out.ok ? 200 : out.status === 'not_found' ? 404 : out.status === 'conflict' ? 409 : 400;
+      res.status(status).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/isolated-build', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.prepare_build', { id: req.params.id });
+      const status = out.ok ? 200 : out.status === 'not_found' ? 404 : out.status === 'conflict' ? 409 : 400;
+      res.status(status).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/factory/proposals/:id/release', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('factory.release_decide', {
+        id: req.params.id,
+        decision: (req.body as { decision?: unknown })?.decision,
+        note: (req.body as { note?: unknown })?.note ?? '',
+      });
+      const status = out.ok ? 200 : out.status === 'not_found' ? 404 : out.status === 'conflict' ? 409 : 400;
+      res.status(status).json(out);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }

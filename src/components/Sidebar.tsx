@@ -7,6 +7,7 @@ import {
   Compass,
   Cpu,
   Database,
+  Factory,
   FileText,
   Globe,
   HardDriveDownload,
@@ -28,7 +29,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { ComponentType } from 'react';
+import { useMemo, useState, type ComponentType } from 'react';
 import type { ScreenId } from '../types/ayat.ts';
 
 export interface NavItem {
@@ -40,46 +41,41 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  // Core (4)
-  { id: 'command-center', label: 'Command Center', shortLabel: 'Command', group: 'Core', icon: LayoutDashboard },
-  { id: 'conversation', label: 'Conversation', shortLabel: 'Chat', group: 'Core', icon: MessageSquare },
-  { id: 'voice-lab', label: 'Voice Laboratory', shortLabel: 'Voice Lab', group: 'Core', icon: Mic },
-  { id: 'phase-tracker', label: '92-Phase Tracker', shortLabel: '92 Phases', group: 'Core', icon: ListChecks },
+  { id: 'command-center', label: 'Companion Home', shortLabel: 'Home', group: 'Companion', icon: LayoutDashboard },
+  { id: 'conversation', label: 'Conversation', shortLabel: 'Chat', group: 'Companion', icon: MessageSquare },
+  { id: 'voice-lab', label: 'Voice Laboratory', shortLabel: 'Voice Lab', group: 'Companion', icon: Mic },
+  { id: 'companion-avatar', label: 'Companion & Avatar', shortLabel: 'Companion', group: 'Companion', icon: Sparkles },
 
-  // Models & Capabilities (3)
-  { id: 'provider-hub', label: 'Provider Hub', shortLabel: 'Providers', group: 'Models & APIs', icon: Cpu },
-  { id: 'credentials', label: 'API & Credentials', shortLabel: 'Credentials', group: 'Models & APIs', icon: KeyRound },
-  { id: 'tools-mcp', label: 'Tools, Skills & MCP', shortLabel: 'Tools & MCP', group: 'Models & APIs', icon: Wrench },
+  { id: 'provider-hub', label: 'Models & Providers', shortLabel: 'Models', group: 'Intelligence', icon: Cpu },
+  { id: 'credentials', label: 'API & Credentials', shortLabel: 'Credentials', group: 'Intelligence', icon: KeyRound },
+  { id: 'memory-center', label: 'Memory Center', shortLabel: 'Memory', group: 'Intelligence', icon: Database },
+  { id: 'phase-tracker', label: 'Capability Map', shortLabel: 'Capabilities', group: 'Intelligence', icon: ListChecks },
 
-  // Execution & Workspace (7)
-  { id: 'task-center', label: 'Task Center', shortLabel: 'Tasks', group: 'Workspace', icon: Activity },
-  { id: 'research-center', label: 'Research Center', shortLabel: 'Research', group: 'Workspace', icon: Search },
-  { id: 'desktop-control', label: 'Desktop Control', shortLabel: 'Desktop', group: 'Workspace', icon: Monitor },
-  { id: 'browser-automation', label: 'Browser Automation', shortLabel: 'Browser', group: 'Workspace', icon: Compass },
-  { id: 'notifications-scheduler', label: 'Schedules & Alerts', shortLabel: 'Schedules', group: 'Workspace', icon: Bell },
-  { id: 'multi-display', label: 'Multi-Display', shortLabel: 'Displays', group: 'Workspace', icon: Layers },
-  { id: 'media-display', label: 'Media & Cinema', shortLabel: 'Media', group: 'Workspace', icon: Tv },
+  { id: 'tools-mcp', label: 'Tools, Skills & MCP', shortLabel: 'Tools & MCP', group: 'Capabilities', icon: Wrench },
+  { id: 'integrations', label: 'Integration Center', shortLabel: 'Integrations', group: 'Capabilities', icon: Globe },
+  { id: 'research-center', label: 'Research Center', shortLabel: 'Research', group: 'Capabilities', icon: Search },
+  { id: 'factory', label: 'Capability Factory', shortLabel: 'Factory', group: 'Capabilities', icon: Factory },
+  { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Capabilities', icon: Bot },
 
-  // Companion & Hardware (3)
-  { id: 'companion-avatar', label: 'Companion & Avatar', shortLabel: 'Companion', group: 'Experience', icon: Sparkles },
-  { id: 'appearance', label: 'Appearance Studio', shortLabel: 'Appearance', group: 'Experience', icon: Palette },
-  { id: 'hardware-system', label: 'Hardware & System', shortLabel: 'Hardware', group: 'Experience', icon: Radio },
+  { id: 'task-center', label: 'Task Center', shortLabel: 'Tasks', group: 'Work', icon: Activity },
+  { id: 'notifications-scheduler', label: 'Schedules & Alerts', shortLabel: 'Schedules', group: 'Work', icon: Bell },
+  { id: 'desktop-control', label: 'Desktop Control', shortLabel: 'Desktop', group: 'Work', icon: Monitor },
+  { id: 'browser-automation', label: 'Browser Automation', shortLabel: 'Browser', group: 'Work', icon: Compass },
+  { id: 'multi-display', label: 'Multi-Display', shortLabel: 'Displays', group: 'Work', icon: Layers },
+  { id: 'media-display', label: 'Media & Cinema', shortLabel: 'Media', group: 'Work', icon: Tv },
 
-  // Connectors & Trust (5)
-  { id: 'integrations', label: 'Integration Center', shortLabel: 'Integrations', group: 'Trust & Data', icon: Globe },
-  { id: 'phone-devices', label: 'Phone & Devices', shortLabel: 'Devices', group: 'Trust & Data', icon: Smartphone },
-  { id: 'memory-center', label: 'Memory Center', shortLabel: 'Memory', group: 'Trust & Data', icon: Database },
-  { id: 'permissions-security', label: 'Permissions & Security', shortLabel: 'Security', group: 'Trust & Data', icon: ShieldCheck },
-  { id: 'audit-logs', label: 'Audit & Event Logs', shortLabel: 'Audit Logs', group: 'Trust & Data', icon: FileText },
+  { id: 'permissions-security', label: 'Permissions & Security', shortLabel: 'Security', group: 'Trust', icon: ShieldCheck },
+  { id: 'audit-logs', label: 'Audit & Event Logs', shortLabel: 'Audit Logs', group: 'Trust', icon: FileText },
+  { id: 'phone-devices', label: 'Phone & Devices', shortLabel: 'Devices', group: 'Trust', icon: Smartphone },
+  { id: 'appearance', label: 'Appearance Studio', shortLabel: 'Appearance', group: 'Trust', icon: Palette },
+  { id: 'hardware-system', label: 'Hardware & System', shortLabel: 'Hardware', group: 'Trust', icon: Radio },
 
-  // Operations & Dev (4)
   { id: 'backup-recovery', label: 'Backup & Recovery', shortLabel: 'Backups', group: 'Operations', icon: HardDriveDownload },
   { id: 'updates-reliability', label: 'Updates & Reliability', shortLabel: 'Updates', group: 'Operations', icon: RefreshCw },
   { id: 'daily-intelligence', label: 'Daily Intelligence', shortLabel: 'Daily Intel', group: 'Operations', icon: Sparkles },
-  { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Operations', icon: Bot },
 ];
 
-const NAV_GROUPS = ['Core', 'Models & APIs', 'Workspace', 'Experience', 'Trust & Data', 'Operations'];
+const NAV_GROUPS = ['Companion', 'Intelligence', 'Capabilities', 'Work', 'Trust', 'Operations'];
 
 interface SidebarProps {
   activeScreen: ScreenId;
@@ -100,14 +96,30 @@ export function Sidebar({
   onCloseMobile,
   pendingApprovalCount,
 }: SidebarProps) {
+  const [query, setQuery] = useState('');
+
+  const filteredIds = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    return new Set(
+      NAV_ITEMS.filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          item.shortLabel.toLowerCase().includes(q) ||
+          item.group.toLowerCase().includes(q),
+      ).map((item) => item.id),
+    );
+  }, [query]);
+
   const renderNavList = (isCollapsed: boolean) => (
-    <nav aria-label="AYAT Studio Navigation" className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
+    <nav aria-label="AYAT Studio Navigation" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
       {NAV_GROUPS.map((group) => {
-        const items = NAV_ITEMS.filter((i) => i.group === group);
+        const items = NAV_ITEMS.filter((i) => i.group === group && (!filteredIds || filteredIds.has(i.id)));
+        if (items.length === 0) return null;
         return (
           <div key={group}>
             {!isCollapsed && (
-              <div className="px-2.5 pb-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[#7E8B97]">
+              <div className="px-2.5 pb-1.5 text-[11px] font-medium text-[#7E8B97]">
                 {group}
               </div>
             )}
@@ -124,10 +136,11 @@ export function Sidebar({
                       onCloseMobile();
                     }}
                     title={isCollapsed ? item.label : undefined}
-                    className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors cursor-pointer ${
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-[background-color,color,box-shadow] duration-150 ease-out cursor-pointer ${
                       active
-                        ? 'bg-[#103B36]/55 text-[#F7F2E7] ring-1 ring-inset ring-[#C5A46D]/40'
-                        : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.04] hover:text-[#F7F2E7]'
+                        ? 'bg-[#103B36]/62 text-[#F7F2E7] shadow-[inset_2px_0_0_#C5A46D]'
+                        : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.045] hover:text-[#F7F2E7]'
                     }`}
                   >
                     <Icon
@@ -150,29 +163,45 @@ export function Sidebar({
           </div>
         );
       })}
+      {filteredIds && filteredIds.size === 0 && (
+        <p className="px-2.5 text-xs text-[#7E8B97]">No matching screen.</p>
+      )}
     </nav>
+  );
+
+  const searchField = (
+    <label className="relative block px-2.5 pt-3">
+      <span className="sr-only">Find a screen</span>
+      <Search className="pointer-events-none absolute start-5 top-[1.35rem] h-3.5 w-3.5 text-[#7E8B97]" />
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Find a screen"
+        className="w-full rounded-lg border border-[#F7F2E7]/[0.08] bg-[#0B1012] py-2 ps-8 pe-2.5 text-xs text-[#F7F2E7] placeholder:text-[#7E8B97] outline-none focus:border-[#C5A46D]/55"
+      />
+    </label>
   );
 
   return (
     <>
-      {/* Desktop sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#101518] border-e border-[#F7F2E7]/[0.08] transition-[width] duration-200 ${
-          collapsed ? 'w-16' : 'w-60'
+        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#101618]/92 border-e border-[#F7F2E7]/[0.08] transition-[width] duration-200 ease-out ${
+          collapsed ? 'w-[4.25rem]' : 'w-[15.5rem]'
         }`}
       >
         <div className="h-14 flex items-center justify-between px-3 border-b border-[#F7F2E7]/[0.08]">
           {!collapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-7 w-7 rounded-lg bg-[#103B36] border border-[#C5A46D]/50 flex items-center justify-center text-[#F7F2E7] font-editorial font-bold text-sm shrink-0">
+              <div className="h-8 w-8 rounded-lg bg-[#103B36] border border-[#C5A46D]/45 flex items-center justify-center text-[#F7F2E7] font-editorial font-semibold text-[15px] shrink-0">
                 A
               </div>
               <div className="min-w-0">
-                <div className="text-base font-editorial font-semibold text-[#F7F2E7] leading-tight truncate tracking-wide">
+                <div className="text-[17px] font-editorial font-semibold text-[#F7F2E7] leading-none truncate">
                   AYAT
                 </div>
-                <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#C5A46D] leading-tight truncate">
-                  Companion Console
+                <div className="mt-1 text-[11px] text-[#C5A46D] leading-none truncate">
+                  Companion console
                 </div>
               </div>
             </div>
@@ -181,17 +210,18 @@ export function Sidebar({
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7] hover:bg-[#F7F2E7]/[0.06] cursor-pointer mx-auto lg:mx-0"
+            className="p-2 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7] hover:bg-[#F7F2E7]/[0.06] cursor-pointer mx-auto lg:mx-0"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
         </div>
 
+        {!collapsed && searchField}
         {renderNavList(collapsed)}
 
         {!collapsed && (
           <div className="p-3 border-t border-[#F7F2E7]/[0.08] text-[11px] text-[#9AA5B1] flex items-center justify-between">
-            <span className="truncate font-mono text-[10px]">Python Runtime</span>
+            <span className="truncate">Python runtime</span>
             <kbd className="rounded bg-[#1B2326] border border-[#F7F2E7]/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-[#C5A46D]">
               Ctrl K
             </kbd>
@@ -199,21 +229,20 @@ export function Sidebar({
         )}
       </aside>
 
-      {/* Mobile slide-over drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-68 max-w-[82vw] flex flex-col bg-[#101518] border-e border-[#C5A46D]/25 h-full">
+          <aside className="relative z-10 w-72 max-w-[86vw] flex flex-col bg-[#101618] border-e border-[#C5A46D]/25 h-full">
             <div className="h-14 flex items-center justify-between px-4 border-b border-[#F7F2E7]/[0.08]">
               <div className="flex items-center gap-2.5">
-                <div className="h-7 w-7 rounded-lg bg-[#103B36] border border-[#C5A46D]/50 flex items-center justify-center text-[#F7F2E7] font-editorial font-bold text-sm">
+                <div className="h-8 w-8 rounded-lg bg-[#103B36] border border-[#C5A46D]/45 flex items-center justify-center text-[#F7F2E7] font-editorial font-semibold text-[15px]">
                   A
                 </div>
-                <span className="text-base font-editorial font-semibold text-[#F7F2E7] tracking-wide">
+                <span className="text-[17px] font-editorial font-semibold text-[#F7F2E7]">
                   AYAT
                 </span>
               </div>
@@ -221,11 +250,12 @@ export function Sidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation menu"
-                className="p-1.5 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7]"
+                className="p-2 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {searchField}
             {renderNavList(false)}
           </aside>
         </div>

@@ -9,6 +9,7 @@ import py_compile
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -550,9 +551,9 @@ class AutonomousEvolutionEngine:
             text = py_file.read_text(encoding="utf-8")
             ast.parse(text, filename=str(py_file))
             py_compile.compile(str(py_file), doraise=True)
-            # Execute quick isolated import check via python3 -c in sandbox folder
+            # Execute a quick isolated compile check with the current interpreter.
             proc = subprocess.run(
-                ["python3", "-m", "py_compile", str(py_file)],
+                [sys.executable, "-m", "py_compile", str(py_file)],
                 cwd=str(py_file.parent),
                 capture_output=True,
                 text=True,

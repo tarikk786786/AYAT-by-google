@@ -1,15 +1,27 @@
 # AYAT Studio — Known Limitations & Explicit Environment Boundaries
 
-Per AYAT's zero-fake-success policy, every item below is explicitly documented as currently blocked by environment or external credentials:
+Per AYAT's zero-fake-success policy, every item below is documented from the current Windows host verification, not from an older cloud snapshot.
 
-1. **Windows 10/11 Desktop Hardware & OS Control (`BLOCKED_ON_LINUX_CLOUD`):**
-   - PySide6/Qt6 frameless overlay window, `pywinauto` UIA window/app automation, multi-monitor HDMI display switching, and PyInstaller `.exe` binary generation cannot execute inside this Linux cloud container.
-   - All Python modules and PowerShell build scripts are complete under `/ayat_runtime/` and activate automatically when run on a Windows 10/11 machine (Mode A).
-2. **Hardware Microphone / WASAPI Acoustic Barge-In (`BLOCKED_ON_LINUX_CLOUD`):**
-   - While `TrueBargeInController` state transitions and TTS queue flushing (`0.017 ms`) are verified live, physical WASAPI acoustic echo cancellation, local `Silero VAD`, `faster-whisper`, and `Piper` Urdu audio I/O require a local machine with audio hardware.
-3. **External Multi-Provider & Cloud Speech Keys (`BLOCKED_BY_EXTERNAL_CREDENTIALS`):**
-   - Only `GEMINI_API_KEY` is present in this environment. OpenRouter, Groq, DeepSeek, NVIDIA NIM, AIMLAPI, HuggingFace, Sarvam AI, GitHub, and Vercel adapters are implemented and return truthful `not_configured` status until their respective server environment variables are supplied.
-4. **No Local Git History in Workspace Snapshot:**
-   - The workspace snapshot does not contain a `.git` directory, so forensic auditing was performed directly against the codebase and the 92-phase specification rather than git commit logs.
-5. **Sample Preview Fixtures (`SAMPLE` Toggle):**
-   - In Mode C Preview, illustrative sample tasks, approvals, and Urdu conversation turns are clearly badged `SAMPLE` and can be toggled off at any time via the header `SAMPLE: ON/OFF` control without affecting live SQLite data.
+1. **Local brain reply (`BLOCKED_BY_MISSING_LOCAL_MODEL`):**
+   - `AYAT_LOCAL_ONLY_MODE` stays enabled, so AYAT does not silently fall back to cloud providers.
+   - Ollama is installed and listening, but `qwen2.5:3b` was still downloading during this verification. `/api/chat` reached the Python brain and failed with the local model unavailable.
+2. **Local speech output (`BLOCKED_BY_VOICE_LICENSE_AND_ASSETS`):**
+   - Faster-Whisper can transcribe a local WAV fixture on this host.
+   - Piper is not ready. No Hinglish or Urdu voice with a fully reviewed license chain was configured, and AYAT does not substitute another language's voice.
+   - `/api/voice/synthesize` returns `not_configured` until a reviewed local voice and Piper runtime are present.
+3. **Microphone and speaker acceptance (`NOT_HARDWARE_VERIFIED`):**
+   - Windows audio devices were detected and the default microphone stream opened.
+   - Captured microphone levels stayed near silence, and local STT returned `no_speech_detected` for those captures.
+   - Default-output playback of a generated fixture completed, but that is not proof that AYAT's Piper voice was heard.
+   - Always-on wake word, barge-in against live speech, and Hinglish/Urdu microphone accuracy remain unverified.
+4. **Windows desktop control and packaging (`NOT_VERIFIED_ON_THIS_HOST`):**
+   - `pywinauto` was not installed in the runtime Python used for this session.
+   - A Windows EXE was not built or launched during this verification.
+   - Existing PyInstaller / PySide6 packaging remains the project approach. Tauri was not added.
+5. **Cloud speech and provider keys:**
+   - Some cloud provider credentials are present on the server, but local-only mode ignores them for chat.
+   - Cloud STT was reported configured and cloud TTS was not. Keys stay server-side and are not treated as the offline voice path.
+6. **Gateway rate limit:**
+   - The local gateway limits requests to 120 per minute per IP. Rapid repeated browser probes can return HTTP 429 and the UI then shows a disconnected or preview state instead of inventing a live connection.
+7. **Factory execution:**
+   - Proposal approval can prepare isolated artifacts. `executionAllowed` remains false. Generated code is not executed on the host.

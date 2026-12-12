@@ -1,6 +1,7 @@
 """Regression tests for the safe AYAT factory proposal registry."""
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -73,6 +74,25 @@ class FactoryProposalRegistryTests(unittest.TestCase):
         pending = self.factory.list_proposals(status="pending_review", limit=500)
         self.assertEqual(pending["count"], 1)
         self.assertEqual(pending["proposals"][0]["id"], two["id"])
+
+    def test_isolated_build_and_release_keep_execution_disabled(self) -> None:
+        proposal = self.factory.create_proposal(self.payload())["proposal"]
+        blocked = self.factory.prepare_isolated_build(proposal["id"])
+        self.assertFalse(blocked["ok"])
+        self.factory.decide(proposal["id"], "approve_for_isolated_build", "Reviewed scope")
+        prepared = self.factory.prepare_isolated_build(proposal["id"])
+        self.assertTrue(prepared["ok"])
+        self.assertEqual(prepared["proposal"]["status"], "isolated_build_prepared")
+        self.assertFalse(prepared["proposal"]["executionAllowed"])
+        workspace = Path(prepared["proposal"]["isolatedBuild"]["workspace"])
+        self.assertTrue((workspace / "manifest.json").is_file())
+        self.assertTrue((workspace / "sbom.json").is_file())
+        self.assertFalse(json.loads((workspace / "manifest.json").read_text(encoding="utf-8"))["generatedCodeExecuted"])
+        released = self.factory.decide_release(proposal["id"], "approve_release", "Owner reviewed preview")
+        self.assertTrue(released["ok"])
+        self.assertEqual(released["proposal"]["status"], "release_approved")
+        self.assertFalse(released["proposal"]["executionAllowed"])
+        self.assertEqual(released["proposal"]["executionStatus"], "awaiting_release_gate")
 
 
 if __name__ == "__main__":
