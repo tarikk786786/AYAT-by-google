@@ -997,6 +997,129 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     if op == "evolve.lessons.list":
         return {"ok": True, "lessons": rt.evolve.list_lessons(limit=int(payload.get("limit", 40)))}
 
+    # --- APPLICATION / CAPABILITY FACTORY (no host execution of generated code) ---
+    if op == "factory.overview":
+        return rt.factory.overview()
+
+    if op == "factory.sandbox":
+        return rt.factory.sandbox_status()
+
+    if op == "factory.proposals.list":
+        return rt.factory.list_proposals(
+            status=payload.get("status"),
+            kind=payload.get("kind"),
+            query=payload.get("q") or payload.get("query"),
+            limit=int(payload.get("limit", 50)),
+        )
+
+    if op == "factory.proposals.create":
+        try:
+            res = rt.factory.create_proposal(dict(payload))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.proposal_created", {"id": res["proposal"]["id"], "kind": res["proposal"]["kind"]})
+        return res
+
+    if op == "factory.proposals.get":
+        proposal = rt.factory.get_proposal(str(payload.get("id", "")))
+        if proposal is None:
+            return {"ok": False, "error": "Factory proposal not found."}
+        return {"ok": True, "proposal": proposal}
+
+    if op == "factory.proposals.decide":
+        try:
+            res = rt.factory.decide(str(payload.get("id", "")), str(payload.get("decision", "")), str(payload.get("note", "")))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.proposal_decided", {"id": payload.get("id"), "decision": payload.get("decision")})
+        return res
+
+    if op == "factory.proposals.lifecycle":
+        res = rt.factory.set_lifecycle(str(payload.get("id", "")), str(payload.get("action", "")), str(payload.get("note", "")))
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.lifecycle", {"id": payload.get("id"), "action": payload.get("action")})
+        return res
+
+    if op == "factory.proposals.build":
+        res = rt.factory.start_build(str(payload.get("id", "")), allow_network=bool(payload.get("allowNetwork", False)))
+        _write_audit(
+            rt,
+            "factory",
+            "factory.build_attempt",
+            {"id": payload.get("id"), "ok": res.get("ok"), "status": res.get("status") or (res.get("proposal") or {}).get("status")},
+        )
+        return res
+
+    if op == "factory.proposals.build.cancel":
+        res = rt.factory.cancel_build(str(payload.get("id", "")))
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.build_cancelled", {"id": payload.get("id")})
+        return res
+
+    if op == "factory.proposals.release_approve":
+        try:
+            res = rt.factory.approve_release(str(payload.get("id", "")), str(payload.get("note", "")))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.release_approved", {"id": payload.get("id")})
+        return res
+
+    if op == "factory.proposals.export":
+        return rt.factory.export_proposal_source(str(payload.get("id", "")))
+
+    if op == "factory.capabilities.list":
+        return rt.factory.list_capabilities(
+            category=payload.get("category"),
+            status=payload.get("status"),
+            query=payload.get("q") or payload.get("query"),
+            limit=int(payload.get("limit", 50)),
+        )
+
+    if op == "factory.capabilities.register":
+        try:
+            res = rt.factory.register_capability_manifest(dict(payload))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if res.get("ok"):
+            _write_audit(rt, "factory", "factory.capability_registered", {"id": res["capability"]["id"]})
+        return res
+
+    if op == "factory.capabilities.activation":
+        try:
+            res = rt.factory.set_capability_activation(
+                str(payload.get("id", "")),
+                bool(payload.get("activate", False)),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return res
+
+    if op == "factory.apps.list":
+        return rt.factory.list_apps(status=payload.get("status"), limit=int(payload.get("limit", 50)))
+
+    if op == "factory.contracts.compile":
+        try:
+            return rt.factory.compile_action_contract(dict(payload))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    if op == "factory.contracts.list":
+        return rt.factory.list_action_contracts(limit=int(payload.get("limit", 40)))
+
+    if op == "factory.missions.list":
+        return rt.factory.list_missions(
+            kind=payload.get("kind"),
+            status=payload.get("status"),
+            limit=int(payload.get("limit", 80)),
+        )
+
+    if op == "factory.recovery":
+        return rt.factory.recovery_insights()
+
     # --- MASTER 92-PHASE BACKEND CAPABILITY ENGINE & DOMAIN OPERATIONS ---
     if op == "phases.list":
         return rt.phases.list_phases()

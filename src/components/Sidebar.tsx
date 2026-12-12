@@ -2,12 +2,15 @@ import {
   Activity,
   Bell,
   Bot,
+  Boxes,
   ChevronLeft,
   ChevronRight,
   Compass,
   Cpu,
   Database,
+  Factory,
   FileText,
+  FlaskConical,
   Globe,
   HardDriveDownload,
   KeyRound,
@@ -20,11 +23,13 @@ import {
   Palette,
   Radio,
   RefreshCw,
+  ScrollText,
   Search,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Tv,
+  Undo2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -77,9 +82,18 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'updates-reliability', label: 'Updates & Reliability', shortLabel: 'Updates', group: 'Operations', icon: RefreshCw },
   { id: 'daily-intelligence', label: 'Daily Intelligence', shortLabel: 'Daily Intel', group: 'Operations', icon: Sparkles },
   { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Operations', icon: Bot },
+
+  // Factory & Verification (7)
+  { id: 'application-factory', label: 'Application Factory', shortLabel: 'App Factory', group: 'Factory', icon: Factory },
+  { id: 'capability-foundry', label: 'Capability Foundry', shortLabel: 'Foundry', group: 'Factory', icon: Boxes },
+  { id: 'app-library', label: 'App Library', shortLabel: 'Apps', group: 'Factory', icon: Layers },
+  { id: 'build-workspace', label: 'Build Workspace', shortLabel: 'Builds', group: 'Factory', icon: FlaskConical },
+  { id: 'mission-recorder', label: 'Mission Recorder', shortLabel: 'Missions', group: 'Factory', icon: ScrollText },
+  { id: 'verification-centre', label: 'Verification Centre', shortLabel: 'Verify', group: 'Factory', icon: ShieldCheck },
+  { id: 'recovery-centre', label: 'Recovery Centre', shortLabel: 'Recovery', group: 'Factory', icon: Undo2 },
 ];
 
-const NAV_GROUPS = ['Core', 'Models & APIs', 'Workspace', 'Experience', 'Trust & Data', 'Operations'];
+const NAV_GROUPS = ['Core', 'Models & APIs', 'Workspace', 'Experience', 'Trust & Data', 'Operations', 'Factory'];
 
 interface SidebarProps {
   activeScreen: ScreenId;

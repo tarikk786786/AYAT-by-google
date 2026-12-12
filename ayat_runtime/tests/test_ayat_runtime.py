@@ -207,7 +207,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             server_id="test-stdio",
             name="Test Stdio MCP",
             transport="mcp_stdio",
-            endpoint=f"python3 {mock_mcp_script}",
+            # Use the active interpreter so Windows/CI hosts without a `python3` shim still handshake.
+            endpoint=f"{sys.executable} {mock_mcp_script}",
         )
         # Registered-only is NEVER 'connected'
         self.assertEqual(srv["status"], "registered")
