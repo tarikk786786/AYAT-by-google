@@ -22,6 +22,7 @@ from ayat.brain.research_discovery import ResearchDiscoveryService
 from ayat.config import AyatConfig
 from ayat.db.database import AyatDatabase
 from ayat.evolve import AutonomousEvolutionEngine
+from ayat.evolve.app_factory import FactoryProposalRegistry
 from ayat.memory.service import MemoryService
 from ayat.ops.backup_update import BackupAndOpsService
 from ayat.phases import PhaseCapabilityEngine
@@ -64,6 +65,7 @@ class AyatRuntimeContainer:
         self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
         self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
+        self.factory = FactoryProposalRegistry(self.db)
         self.brain = AyatBrainOrchestrator(
             self.config,
             self.db,
@@ -765,6 +767,40 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     @app.get("/api/tools")
     async def list_tools() -> Dict[str, Any]:
         return {"ok": True, "tools": rt.tools.list_tools()}
+
+    # --- Application & Capability Factory (proposal-only; never executes generated code) ---
+    @app.get("/api/factory/proposals")
+    async def list_factory_proposals(status: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+        return rt.factory.list_proposals(status=status, limit=limit)
+
+    @app.post("/api/factory/proposals")
+    async def create_factory_proposal(payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return rt.factory.create_proposal(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/factory/proposals/{proposal_id}")
+    async def get_factory_proposal(proposal_id: str) -> Dict[str, Any]:
+        proposal = rt.factory.get_proposal(proposal_id)
+        if proposal is None:
+            raise HTTPException(status_code=404, detail="Factory proposal not found.")
+        return {"ok": True, "proposal": proposal}
+
+    @app.post("/api/factory/proposals/{proposal_id}/decision")
+    async def decide_factory_proposal(proposal_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            result = rt.factory.decide(
+                proposal_id,
+                str(payload.get("decision", "")),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid proposal decision."))
+        return result
 
     @app.post("/api/backups/create")
     async def create_backup() -> Dict[str, Any]:
