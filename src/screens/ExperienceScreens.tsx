@@ -111,9 +111,9 @@ export function CompanionAvatarScreen({
           </div>
 
           <div className="flex w-full flex-wrap justify-center gap-1.5" role="group" aria-label="Companion visual mode">
-            <Button size="sm" variant={companionVisual === 'portrait' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('portrait')}>Expressive portrait</Button>
-            <Button size="sm" variant={companionVisual === 'orb' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('orb')}>VXE 2D</Button>
-            <Button size="sm" variant={companionVisual === 'core3d' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('core3d')}>VXE 3D</Button>
+            <Button size="sm" variant={companionVisual === 'portrait' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('portrait')}>2D portrait preview</Button>
+            <Button size="sm" variant={companionVisual === 'orb' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('orb')}>VXE 2D core</Button>
+            <Button size="sm" variant={companionVisual === 'core3d' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('core3d')}>VXE 3D core</Button>
           </div>
           <div className="flex min-h-[285px] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,rgba(16,59,54,0.24),rgba(14,19,21,0.96)_68%)] px-2 py-3">
             {companionVisual === 'portrait' ? (

@@ -1,3 +1,7 @@
+import {
+  avatarModeHonestyLabel,
+  resolveExpression,
+} from '../lib/emotionExpressionEngine.ts';
 import type { VoiceState } from '../types/ayat.ts';
 
 interface CompanionPortraitProps {
@@ -9,32 +13,6 @@ interface CompanionPortraitProps {
   compact?: boolean;
 }
 
-const MOOD_LABELS: Record<string, string> = {
-  attentive: 'Attentive',
-  thinking: 'Thoughtful',
-  warm: 'Warm',
-  happy: 'Warm and happy',
-  excited: 'Excited',
-  affectionate: 'Affectionate',
-  caring: 'Caring',
-  curious: 'Curious',
-  playful: 'Playful',
-  shy: 'Shy',
-  empathetic: 'Empathetic',
-  concerned: 'Concerned',
-  comforting: 'Comforting',
-  calm: 'Calm',
-  focused: 'Focused',
-  thoughtful: 'Thoughtful',
-  proud: 'Proud',
-  disappointed: 'Disappointed',
-  apologetic: 'Apologetic',
-  surprised: 'Surprised',
-  romantic: 'Affectionate',
-  reassuring: 'Reassuring',
-  neutral: 'Neutral',
-};
-
 export function CompanionPortrait({
   name = 'AYAT',
   mood = 'caring',
@@ -43,18 +21,20 @@ export function CompanionPortrait({
   reducedMotion = false,
   compact = false,
 }: CompanionPortraitProps) {
-  const safeMood = MOOD_LABELS[mood.toLowerCase()] ? mood.toLowerCase() : 'neutral';
+  const expression = resolveExpression(mood);
   const speaking = voiceState === 'speaking';
-  const mouthOpen = speaking ? 2.5 + Math.max(0, Math.min(audioLevel, 1)) * 8 : 0;
-  const smiling = ['happy', 'affectionate', 'caring', 'warm', 'playful', 'comforting', 'reassuring', 'proud'].includes(safeMood);
-  const mouthPath = smiling ? 'M137 207 Q160 222 183 207' : 'M143 211 Q160 214 177 211';
+  const level = Math.max(0, Math.min(audioLevel, 1));
+  const mouthOpen = speaking ? 2.5 + level * 8 : 0;
+  const mouthPath = expression.smile ? 'M137 207 Q160 222 183 207' : 'M143 211 Q160 214 177 211';
+  const honesty = avatarModeHonestyLabel(compact ? 'compact' : 'portrait');
 
   return (
     <div
-      className={`ayat-portrait-stage ${compact ? 'ayat-portrait-compact' : ''} mood-${safeMood} voice-${voiceState}`}
+      className={`ayat-portrait-stage ${compact ? 'ayat-portrait-compact' : ''} mood-${expression.emotionId} voice-${voiceState}`}
       data-reduced-motion={reducedMotion ? 'true' : 'false'}
+      data-unmapped-mood={expression.unmapped ? 'true' : 'false'}
       role="img"
-      aria-label={`${name} expressive companion portrait, ${MOOD_LABELS[safeMood]}, ${voiceState}`}
+      aria-label={`${name} ${honesty}, ${expression.label}, ${voiceState}`}
     >
       <div className="ayat-portrait-aura" aria-hidden="true" />
       <svg className="ayat-portrait-svg" viewBox="0 0 320 350" aria-hidden="true">
@@ -94,10 +74,26 @@ export function CompanionPortrait({
           <path d="M90 144 C86 202 102 247 132 270 C103 262 78 239 68 205 C61 175 69 137 86 110Z" fill="#123a35" opacity=".88" />
           <path d="M230 144 C234 202 218 247 188 270 C217 262 242 239 252 205 C259 175 251 137 234 110Z" fill="#0d2c2b" opacity=".88" />
           <path d="M89 220 C104 257 126 281 160 290 C194 281 216 257 231 220 C219 275 194 296 160 304 C126 296 101 275 89 220Z" fill="#17473f" stroke="#c5a46d" strokeOpacity=".42" />
-          <path d="M115 146 Q133 137 148 145" className="ayat-portrait-brow" fill="none" stroke="#65483f" strokeWidth="4" strokeLinecap="round" />
-          <path d="M172 145 Q187 137 205 146" className="ayat-portrait-brow" fill="none" stroke="#65483f" strokeWidth="4" strokeLinecap="round" />
+          <path
+            d="M115 146 Q133 137 148 145"
+            className="ayat-portrait-brow"
+            fill="none"
+            stroke="#65483f"
+            strokeWidth={expression.browsRaised ? 4.6 : 4}
+            strokeLinecap="round"
+            transform={expression.browsRaised ? 'translate(0 -2)' : undefined}
+          />
+          <path
+            d="M172 145 Q187 137 205 146"
+            className="ayat-portrait-brow"
+            fill="none"
+            stroke="#65483f"
+            strokeWidth={expression.browsRaised ? 4.6 : 4}
+            strokeLinecap="round"
+            transform={expression.browsRaised ? 'translate(0 -2)' : undefined}
+          />
 
-          <g className="ayat-portrait-eyes">
+          <g className="ayat-portrait-eyes" opacity={expression.gazeSoft ? 0.92 : 1}>
             <path d="M116 164 Q132 151 149 164 Q133 179 116 164Z" fill="#fff8ef" />
             <path d="M171 164 Q188 151 204 164 Q188 179 171 164Z" fill="#fff8ef" />
             <circle cx="133" cy="164" r="6.2" fill="#59483e" />
@@ -116,7 +112,7 @@ export function CompanionPortrait({
             <ellipse
               cx="160"
               cy="210"
-              rx={7 + Math.max(0, Math.min(audioLevel, 1)) * 4}
+              rx={7 + level * 4}
               ry={mouthOpen}
               fill="#753e43"
               stroke="#8a4e4f"
@@ -136,9 +132,9 @@ export function CompanionPortrait({
       <div className="ayat-portrait-caption">
         <span className="ayat-portrait-name">{name}</span>
         <span className="ayat-portrait-divider">·</span>
-        <span>{MOOD_LABELS[safeMood]}</span>
+        <span>{expression.label}</span>
       </div>
-      <span className="ayat-portrait-note">Procedural portrait · expression preview</span>
+      <span className="ayat-portrait-note">{honesty}</span>
     </div>
   );
 }
