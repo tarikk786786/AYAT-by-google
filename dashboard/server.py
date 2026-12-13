@@ -1039,6 +1039,74 @@ class DashboardServer:
                 self._wake_callback()
             return JSONResponse({"ok": True})
 
+        # ── AYAT blueprint: truthful health + metrics (OPS-004, PERF-01) ──
+        # Real measurements only (psutil when present, else stdlib process
+        # numbers); a capability that is not configured reports itself
+        # unavailable with its reason, never a fabricated green. Bearer
+        # auth matches every other API route here.
+        @app.get("/api/health")
+        async def health(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            info: dict = {"ok": True, "service": "AYAT (Mark-LVIII blueprint merge)"}
+            try:
+                import psutil
+                proc = psutil.Process()
+                info["resources"] = {
+                    "cpu_percent": proc.cpu_percent(interval=0.1),
+                    "ram_mb": round(proc.memory_info().rss / 1_048_576, 1),
+                    "system_ram_percent": psutil.virtual_memory().percent,
+                    "disk_percent": psutil.disk_usage("/").percent,
+                }
+            except Exception as e:
+                info["resources"] = {"available": False,
+                                     "reason": f"psutil unavailable: {type(e).__name__}"}
+            try:
+                from memory.config_manager import (get_barge_in_config,
+                                                   get_provider_mode,
+                                                   get_wake_word_enabled)
+                info["settings"] = {
+                    "engine_mode": get_provider_mode(),
+                    "barge_in": get_barge_in_config(),
+                    "wake_word": bool(get_wake_word_enabled()),
+                }
+            except Exception as e:
+                info["settings"] = {"available": False,
+                                    "reason": type(e).__name__}
+            try:
+                from core.orin import autonomy_level
+                info["autonomy"] = f"L{autonomy_level()}"
+            except Exception:
+                info["autonomy"] = "unknown"
+            try:
+                from core import blueprint as _bp
+                info["blueprint"] = _bp.summary()
+            except Exception:
+                pass
+            try:
+                from core import audit as _audit
+                ok, checked, where = _audit.verify()
+                info["audit_chain"] = {"ok": ok, "records": checked,
+                                       "break_at": where}
+            except Exception:
+                pass
+            return JSONResponse(info)
+
+        @app.get("/api/metrics")
+        async def metrics(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            # Alias of health's resource block under the name dashboards
+            # conventionally poll; same truthful source, no second sampler.
+            health_resp = await health(req)
+            try:
+                body = json.loads(health_resp.body)
+            except Exception:
+                return JSONResponse({"error": "metrics unavailable"},
+                                    status_code=503)
+            return JSONResponse({"resources": body.get("resources"),
+                                 "autonomy": body.get("autonomy")})
+
         # ── Phone mic real-time audio → Gemini Live ──────────────────────────
 
         @app.websocket("/ws/phone-audio")

@@ -716,3 +716,45 @@ def get_ui_look() -> dict:
 
 def save_ui_look(look: dict) -> None:
     _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})
+
+
+# ── AYAT blueprint: barge-in (voice interruption) ────────────────────────────
+# Stored under "barge_in" in api_keys.json: {"enabled": bool, "threshold":
+# float 0..1, "min_frames": int}. OFF by default — the existing behaviour of
+# this app, where the microphone is not streamed while JARVIS speaks, stays
+# exactly as it was until the owner turns this on and tries it in their room
+# (see core/echo.py and main.py:_listen_audio). When enabled, the pipeline
+# engine's barge-in watch combines the VAD probability with the EchoGuard
+# content gate; either alone is not enough to interrupt.
+BARGE_IN_DEFAULTS = {"enabled": False, "threshold": 0.65, "min_frames": 5}
+
+
+def get_barge_in_config() -> dict:
+    """Barge-in settings, validated. Defaults to OFF with the AYAT skill's
+    tuned threshold (0.65) and minimum speech run (5 frames ≈ 160 ms)."""
+    raw = load_api_keys().get("barge_in")
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        threshold = float(raw.get("threshold", BARGE_IN_DEFAULTS["threshold"]))
+    except (TypeError, ValueError):
+        threshold = BARGE_IN_DEFAULTS["threshold"]
+    try:
+        min_frames = int(raw.get("min_frames", BARGE_IN_DEFAULTS["min_frames"]))
+    except (TypeError, ValueError):
+        min_frames = BARGE_IN_DEFAULTS["min_frames"]
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "threshold": max(0.05, min(0.99, threshold)),
+        "min_frames": max(1, min(50, min_frames)),
+    }
+
+
+@_locked
+def save_barge_in_config(values: dict) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    cur = data.get("barge_in")
+    cur = dict(cur) if isinstance(cur, dict) else {}
+    cur.update(values or {})
+    data["barge_in"] = cur
+    _write_config(data)

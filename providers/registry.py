@@ -35,7 +35,11 @@ from .base import Field, caps_of, validate
 _MODULES: dict[str, tuple[str, ...]] = {
     "llm": ("llm_openai",),
     "stt": ("stt_whisper",),
-    "tts": ("tts_piper", "tts_system", "tts_elevenlabs"),
+    # Sarvam + Azure joined with the AYAT blueprint merge: Hinglish/Urdu are
+    # the spoken languages (providers/voice_router.py), and both are opt-in
+    # cloud providers beside the local Piper default — never auto-selected.
+    "tts": ("tts_piper", "tts_system", "tts_elevenlabs",
+            "tts_sarvam", "tts_azure"),
     "engine": ("engine_pipeline",),
 }
 

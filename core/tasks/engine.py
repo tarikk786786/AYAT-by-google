@@ -191,13 +191,25 @@ class TaskEngine:
     # ── the public surface ───────────────────────────────────────────────────
     def start(self, task: str, agent: str = "general", minutes=None, rounds=None,
               deliver: str = "voice", origin: str = "desk", not_before: float = 0.0,
-              files=None, title: str = "", extra: dict | None = None) -> dict:
+              files=None, title: str = "", extra: dict | None = None,
+              idempotency_key: str = "") -> dict:
         """`extra` is the caller's own bookkeeping, kept on the task and never read
         here — the cloud body keeps which chat a task reports to. It cannot
-        overwrite a field the engine owns."""
+        overwrite a field the engine owns.
+
+        AYAT blueprint merge: `idempotency_key` (blueprint §14) — a retry of
+        a side-effecting request with the same key returns the EXISTING task
+        instead of creating a duplicate that would, say, send the message
+        twice. Empty key = no deduplication, exactly as before."""
         text = str(task or "").strip()
         if not text:
             raise ValueError("the task is empty")
+        idem = str(idempotency_key or "").strip()
+        if idem:
+            for existing in self.store.all():
+                if existing.get("idempotency_key") == idem and \
+                        existing.get("status") in ACTIVE + ("done",):
+                    return existing
         profiles = self.agents()
         prof = profiles.get(str(agent or "").lower()) or profiles.get("general") \
             or next(iter(profiles.values()))
@@ -217,6 +229,7 @@ class TaskEngine:
             "attempts": 0, "quota_until": 0.0, "wrap_up": False,
             "notes_in": [], "events": [], "files": copied,
             "result": "", "report": "", "error": "",
+            "idempotency_key": idem,
         }
         for key, value in (extra or {}).items():
             task_doc.setdefault(key, value)

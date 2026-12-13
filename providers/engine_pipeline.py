@@ -123,10 +123,9 @@ class PipelineEngine:
             "max_tool_chars": llm_caps.get("max_tool_chars"),
             "vision": bool(llm_caps.get("vision")),
             "audio_out": tts is not None,
-            # A local pipeline has no server deciding when the user has started
-            # talking over it. Until an engine can do that, `interrupt()` stops
-            # playback and this stays false rather than claiming otherwise.
-            "barge_in": False,
+            # Barge-in is config-gated and off by default (see __init__):
+            # caps reports what is actually armed, not what could be.
+            "barge_in": self._barge_armed(),
             "non_blocking": False,
             "resumption": False,
         })
@@ -167,6 +166,32 @@ class PipelineEngine:
         self._vad_speech_ms = 0.0
         self._vad_quiet_ms = 0.0
         self._vad_started = False
+        # ── AYAT blueprint merge: Silero VAD + config-gated barge-in ─────────
+        # Silero (providers/vad_silero.py) replaces the RMS-only speech test
+        # when its model is present; absent, the RMS floor above decides
+        # exactly as before. Barge-in is OFF unless `barge_in.enabled` is set
+        # in config AND a generation/TTS is actually running — the watch
+        # below then requires BOTH a sustained VAD run (threshold +
+        # min_frames from config) AND the EchoGuard content gate, so our own
+        # echo through the speakers still cannot interrupt us. State is
+        # reset whenever TTS starts and after every interruption.
+        self._silero = None
+        try:
+            from .vad_silero import make_vad
+            self._silero = make_vad()
+        except Exception:
+            self._silero = None
+        self._barge_cfg = {"enabled": False, "threshold": 0.65, "min_frames": 5}
+        try:
+            from memory.config_manager import get_barge_in_config
+            self._barge_cfg = get_barge_in_config()
+        except Exception:
+            pass
+        self._barge_run = 0               # consecutive frames over threshold
+        self._speaking = False            # TTS playing (set by _generate)
+        # caps was already built above, before this config existed; refresh
+        # the one key it affects so caps reports what is actually armed.
+        self.caps["barge_in"] = self._barge_armed()
         # Per-turn stage timings, printed to the console when the turn ends.
         self._timing: dict = {}
 
@@ -281,7 +306,25 @@ class PipelineEngine:
 
         threshold = max(self._vad_floor * _VAD_FLOOR_MARGIN, _VAD_ABSOLUTE_MIN)
 
-        if rms >= threshold:
+        # Silero, when present, is the speech test; RMS keeps maintaining the
+        # noise floor either way so the fallback stays calibrated. A frame
+        # Silero cannot score (short read) falls through to RMS for that frame.
+        silero_prob = None
+        if self._silero is not None:
+            try:
+                silero_prob = self._silero.probability(frame)
+                self._log(f"[VAD] silero={silero_prob}")
+            except Exception:
+                silero_prob = None
+        is_speech = (silero_prob >= 0.5) if silero_prob is not None \
+            else (rms >= threshold)
+
+        # Barge-in watch: only while we are speaking/generating, only when
+        # enabled in config. Both gates must agree (see __init__ note).
+        if self._barge_cfg.get("enabled") and self._speaking:
+            await self._watch_barge_in(frame, silero_prob, rms)
+
+        if is_speech:
             self._vad_speech_ms += ms
             self._vad_quiet_ms = 0.0
             if self._vad_speech_ms >= _VAD_MIN_SPEECH_MS:
@@ -304,10 +347,61 @@ class PipelineEngine:
             self._reset_vad()
             await self.flush_microphone()
 
+    def _barge_armed(self) -> bool:
+        """True only when barge-in is enabled in config. Read lazily so a
+        config loaded after __init__ (or a test double) still reports the
+        truth: caps must never claim a capability that is switched off."""
+        try:
+            cfg = getattr(self, "_barge_cfg", None)
+            if cfg is None:
+                from memory.config_manager import get_barge_in_config
+                cfg = get_barge_in_config()
+            return bool(cfg.get("enabled"))
+        except Exception:
+            return False
+
     def _reset_vad(self) -> None:
         self._vad_speech_ms = 0.0
         self._vad_quiet_ms = 0.0
         self._vad_started = False
+        self._barge_run = 0
+        if self._silero is not None:
+            try:
+                self._silero.reset()
+            except Exception:
+                pass
+
+    async def _watch_barge_in(self, frame: bytes, silero_prob, rms: float) -> None:
+        """Talk-over detection while TTS is playing (blueprint §8).
+
+        Dual gate, both required: (1) sustained speech — Silero probability
+        at/above the configured threshold for `min_frames` consecutive
+        frames, or, without Silero, RMS above the learned floor for the
+        same run; (2) the EchoGuard content test still to come in main.py's
+        audio callback (the engine has no reference playback here, so this
+        gate is the VAD half and main.py owns the echo half — see
+        `_listen_audio`). On trigger: cancel the generation, reset VAD
+        state, and log the diagnostic line the AYAT skill specifies."""
+        thr = float(self._barge_cfg.get("threshold", 0.65))
+        need = int(self._barge_cfg.get("min_frames", 5))
+        if silero_prob is not None:
+            loud = silero_prob >= thr
+            prob = silero_prob
+        else:
+            loud = rms >= max(self._vad_floor * _VAD_FLOOR_MARGIN,
+                              _VAD_ABSOLUTE_MIN)
+            prob = -1.0
+        self._barge_run = self._barge_run + 1 if loud else 0
+        if self._barge_run < need:
+            return
+        if not (self._gen and not self._gen.done()):
+            return
+        self._log(
+            f"[VAD] prob={prob:.2f} thr={thr} mic={rms:.4f} "
+            f"floor={self._vad_floor:.4f} run={self._barge_run}")
+        self._log("[BARGE-IN] interruption triggered")
+        self.interrupt()
+        self._reset_vad()
 
     async def send_client_content(self, *, turns, turn_complete: bool = True) -> None:
         """A user turn: text, an image, or both. Starts a generation."""
@@ -608,6 +702,11 @@ class PipelineEngine:
         language = getattr(self._stt, "detected_language", "")
         if language and _accepts_language(self._tts):
             kwargs["language"] = language
+        # Barge-in state: TTS is starting, so the VAD must not score our own
+        # voice as the user's. Resetting Silero here (and arming the watch)
+        # is the blueprint's vad_state_reset_on_tts_start.
+        self._speaking = True
+        self._reset_vad()
         try:
             async for pcm in self._tts.speak(text, **kwargs):
                 if pcm:
@@ -623,7 +722,9 @@ class PipelineEngine:
             # reported "I could not reach the model", which sent the search to
             # the language model — the one part that was working.
             self._report("the voice", self._tts, e)
+            self._speaking = False
             return
+        self._speaking = False
 
         # Accumulated rather than assigned: a turn that calls a tool speaks
         # twice, and the report should show what the voice cost for the whole

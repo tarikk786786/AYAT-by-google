@@ -149,3 +149,10 @@ av>=12            # Video summarizer: reads the sound of a video file
 #
 # Not installed by default (about 50 MB): the Push-up counter's body tracking.
 #   pip install mediapipe
+
+# ── AYAT blueprint merge (2026-12-13) — optional, opt-in only ─────────────
+# Sarvam + Azure TTS need only httpx (already required above); nothing new.
+# Silero VAD needs onnxruntime (arrives with faster-whisper/Piper) plus the
+# model file the owner downloads into models/silero_vad.onnx — see
+# providers/vad_silero.py. MCP client is stdlib-only.
+# pip install silero-vad   # optional alternative source of the ONNX model
