@@ -7,6 +7,9 @@ coverage/
 .env*
 !.env.example
 ayat_runtime/data/
+.venv/
+ayat_runtime/.venv/
+.local-speech/
 **/__pycache__/
 *.pyc
 

@@ -1257,21 +1257,22 @@ class DomainCapabilityService:
             {"id": "tool_registry", "label": "Central Tool Registry Active", "passed": len(self.tools.list_tools()) >= 10},
             {"id": "backup_restore_drill", "label": "Backup SHA-256 Restore Drill", "passed": backups_verified >= 1},
             {"id": "docs_fts_index", "label": "Workspace Document FTS5 Indexed", "passed": docs_indexed >= 1},
-            {"id": "windows_hardware_acceptance", "label": "Windows 10/11 Audio & UIA Hardware Acceptance", "passed": is_windows},
+            {"id": "windows_hardware_acceptance", "label": "Windows 10/11 Audio & UIA Hardware Acceptance", "passed": False},
         ]
         software_ready = gates[0]["passed"] and gates[1]["passed"]
         return {
             "ok": True,
             "status": "executed",
             "softwareCoreReady": software_ready,
-            "windowsHardwareVerified": is_windows,
-            "finalLaunchApproved": all(g["passed"] for g in gates),
+            "windowsHostDetected": is_windows,
+            "windowsHardwareVerified": False,
+            "finalLaunchApproved": False,
             "verifiedPhaseRuns": phase_runs_verified,
             "gates": gates,
             "note": (
-                "All Windows hardware gates must pass on target Windows 10/11 hardware before Phase 75 sign-off."
-                if not is_windows
-                else "Running on Windows host."
+                "Windows is detected, but microphone, speaker, and desktop-control acceptance have not been recorded. Hardware sign-off stays unverified."
+                if is_windows
+                else "All Windows hardware gates must pass on target Windows 10/11 hardware before Phase 75 sign-off."
             ),
         }
 

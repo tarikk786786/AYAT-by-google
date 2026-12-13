@@ -56,40 +56,40 @@ export function TopBar({
   const isConnected = connectionStatus === 'connected';
   const modeLabel =
     connectionMode === 'local'
-      ? 'MODE A · LOCAL'
+      ? 'Local host'
       : connectionMode === 'paired_remote'
-        ? 'MODE B · PAIRED'
-        : 'MODE C · GATEWAY';
+        ? 'Paired remote'
+        : 'Gateway preview';
   const transportLabel =
     realtimeTransport === 'ws_connected'
-      ? 'WS LIVE'
+      ? 'Live websocket'
       : realtimeTransport === 'reconnecting'
-        ? 'WS RECONNECTING'
-        : 'SSE LIVE';
+        ? 'Reconnecting'
+        : 'Event stream';
 
   const authProtected = Boolean(authStatus?.protectionActive);
   const authUnlocked = !authProtected || Boolean(authStatus?.authenticated);
 
   return (
-    <header className="sticky top-0 z-30 shrink-0 bg-[#101518]/95 backdrop-blur-md border-b border-[#F7F2E7]/[0.08]">
+    <header className="sticky top-0 z-30 shrink-0 bg-[#101618]/92 backdrop-blur-md border-b border-[#F7F2E7]/[0.08]">
       <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileNav}
             aria-label="Open navigation menu"
-            className="lg:hidden p-1.5 rounded-md text-[#F7F2E7]/80 hover:bg-[#F7F2E7]/[0.06] cursor-pointer shrink-0"
+            className="lg:hidden p-2 rounded-md text-[#F7F2E7]/80 hover:bg-[#F7F2E7]/[0.06] cursor-pointer shrink-0"
           >
             <Menu className="h-5 w-5" />
           </button>
 
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-editorial font-semibold text-[#F7F2E7] truncate leading-tight">
+            <h1 className="text-[1.15rem] sm:text-[1.3rem] font-editorial font-semibold text-[#F7F2E7] truncate leading-tight">
               {current?.label ?? 'AYAT Console'}
             </h1>
-            <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#7E8B97] font-mono">
+            <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#7E8B97]">
               <span>{modeLabel}</span>
-              <span>·</span>
+              <span className="text-[#C5A46D]">/</span>
               <span
                 className={
                   realtimeTransport === 'ws_connected' ? 'text-emerald-300' : 'text-[#C5A46D]'
@@ -97,39 +97,35 @@ export function TopBar({
               >
                 {transportLabel}
               </span>
-              <span>·</span>
-              <span className="tabular-nums">
-                Sync:{' '}
+              <span className="text-[#C5A46D]">/</span>
+              <span className="tabular-nums font-mono">
                 {lastSyncAt
-                  ? new Date(lastSyncAt).toLocaleTimeString([], {
+                  ? `Synced ${new Date(lastSyncAt).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit',
-                      second: '2-digit',
-                    })
-                  : 'pending'}
+                    })}`
+                  : 'Sync pending'}
               </span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* UI Direction Toggle */}
           <button
             type="button"
             onClick={onCycleUiDirection}
-            title="Cycle UI Layout Direction (LTR / RTL / Auto)"
-            aria-label={`UI Direction: ${uiDirection.toUpperCase()}`}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-mono text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
+            title="Cycle layout direction"
+            aria-label={`Layout direction: ${uiDirection}`}
+            className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
           >
             <Languages className="h-3.5 w-3.5 text-[#C5A46D]" />
-            <span className="uppercase">{uiDirection}</span>
+            <span className="uppercase font-mono">{uiDirection}</span>
           </button>
 
-          {/* Host Connection Button */}
           <button
             type="button"
             onClick={onOpenConnectionModal}
-            className={`hidden sm:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-mono font-medium transition-colors cursor-pointer whitespace-nowrap border ${
+            className={`hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border ${
               isConnected
                 ? 'bg-[#103B36]/60 text-emerald-300 border-emerald-400/35'
                 : 'bg-[#1B2326] text-[#F7F2E7]/85 border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
@@ -140,16 +136,15 @@ export function TopBar({
             ) : (
               <WifiOff className="h-3.5 w-3.5 text-[#C5A46D]" />
             )}
-            <span>{isConnected ? 'HOST LIVE' : 'HOST MODE'}</span>
+            <span>{isConnected ? 'Host live' : 'Connect host'}</span>
           </button>
 
-          {/* Owner Security Session */}
           <button
             type="button"
             onClick={onOpenAuthModal}
-            title="Owner Security Session (scrypt vault)"
-            aria-label="Owner Security Session"
-            className={`hidden md:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-mono font-medium cursor-pointer whitespace-nowrap border ${
+            title="Owner security session"
+            aria-label="Owner security session"
+            className={`hidden md:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap border ${
               authProtected && !authUnlocked
                 ? 'bg-amber-500/15 text-amber-200 border-amber-400/35'
                 : 'bg-[#1B2326] text-[#F7F2E7]/85 border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
@@ -160,40 +155,37 @@ export function TopBar({
             ) : (
               <Lock className="h-3.5 w-3.5 text-amber-300" />
             )}
-            <span>{authProtected ? (authUnlocked ? 'OWNER' : 'LOCKED') : 'VAULT'}</span>
+            <span>{authProtected ? (authUnlocked ? 'Owner' : 'Locked') : 'Vault'}</span>
           </button>
 
-          {/* Pending Approvals Quick Jump */}
           {pendingApprovalCount > 0 && (
             <button
               type="button"
               onClick={() => onNavigate('permissions-security')}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium bg-amber-500/12 text-amber-200 border border-amber-400/35 hover:bg-amber-500/20 cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-amber-500/12 text-amber-200 border border-amber-400/35 hover:bg-amber-500/20 cursor-pointer whitespace-nowrap"
             >
               <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
-              <span className="tabular-nums">{pendingApprovalCount} Approvals</span>
+              <span className="tabular-nums">{pendingApprovalCount} waiting</span>
             </button>
           )}
 
-          {/* Command Palette */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open command palette"
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
           >
             <Search className="h-3.5 w-3.5 text-[#9AA5B1]" />
             <span className="hidden lg:inline">Search</span>
             <kbd className="hidden lg:inline text-[10px] font-mono text-[#7E8B97]">Ctrl K</kbd>
           </button>
 
-          {/* Live Copilot Drawer Toggle */}
           <button
             type="button"
             onClick={onToggleCopilot}
             aria-pressed={copilotOpen}
             aria-label="Toggle AYAT Copilot Inspector"
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap border ${
+            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap border ${
               copilotOpen
                 ? 'bg-[#103B36] text-[#F7F2E7] border-[#C5A46D]/60'
                 : 'bg-[#1B2326] text-[#F7F2E7] border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
@@ -203,12 +195,11 @@ export function TopBar({
             <span className="hidden sm:inline">Copilot</span>
           </button>
 
-          {/* Emergency Stop */}
           <button
             type="button"
             onClick={onTriggerEmergencyLock}
-            title="Emergency Lock & Stop Active Operations"
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
+            title="Emergency lock and stop active operations"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap"
           >
             <AlertOctagon className="h-3.5 w-3.5 text-rose-400" />
             <span className="hidden sm:inline">Stop</span>
@@ -216,32 +207,31 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Dedicated compact status strip on narrow mobile screens (<640px) */}
-      <div className="sm:hidden px-3 pb-2 flex items-center justify-between gap-2 text-[11px] font-mono">
+      <div className="sm:hidden px-3 pb-2 flex items-center justify-between gap-2 text-[11px]">
         <button
           type="button"
           onClick={onOpenConnectionModal}
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
         >
           {isConnected ? (
             <Wifi className="h-3 w-3 text-emerald-300" />
           ) : (
             <WifiOff className="h-3 w-3 text-[#C5A46D]" />
           )}
-          <span>{isConnected ? 'HOST LIVE' : 'GATEWAY LIVE'}</span>
+          <span>{isConnected ? 'Host live' : 'Gateway'}</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenAuthModal}
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
         >
           {authUnlocked ? (
             <Unlock className="h-3 w-3 text-emerald-300" />
           ) : (
             <Lock className="h-3 w-3 text-amber-300" />
           )}
-          <span>{authProtected ? (authUnlocked ? 'OWNER' : 'LOCKED') : 'VAULT'}</span>
+          <span>{authProtected ? (authUnlocked ? 'Owner' : 'Locked') : 'Vault'}</span>
         </button>
       </div>
     </header>

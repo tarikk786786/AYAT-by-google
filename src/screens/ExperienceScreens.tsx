@@ -10,6 +10,7 @@ import {
   TextInput,
 } from '../components/ui/Primitives.tsx';
 import { VxeCore3D } from '../components/VxeCore3D.tsx';
+import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import type { CompanionProfilePreset, CompanionStateData } from '../lib/ayatClient.ts';
 import type {
@@ -85,6 +86,7 @@ export function CompanionAvatarScreen({
 }) {
   const [greetingLang, setGreetingLang] = useState<SpokenLanguage>('hinglish');
   const [greetingLoading, setGreetingLoading] = useState(false);
+  const [companionVisual, setCompanionVisual] = useState<'portrait' | 'orb' | 'core3d'>('portrait');
   const activeMood = companionMeta?.mood ?? persona.expressionState;
   const activeProfileId = companionMeta?.profileId ?? 'caring_companion';
   const moodList = emotions.length > 0 ? emotions : [...DEFAULT_20_EMOTIONS];
@@ -108,13 +110,20 @@ export function CompanionAvatarScreen({
             <StatusToneText tone="info">{activeMood}</StatusToneText>
           </div>
 
-          <VxeOrb
-            voiceState={voiceState}
-            audioLevel={audioLevel}
-            appearance={appearance}
-            companionMood={activeMood}
-            size={210}
-          />
+          <div className="flex w-full flex-wrap justify-center gap-1.5" role="group" aria-label="Companion visual mode">
+            <Button size="sm" variant={companionVisual === 'portrait' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('portrait')}>2D portrait preview</Button>
+            <Button size="sm" variant={companionVisual === 'orb' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('orb')}>VXE 2D core</Button>
+            <Button size="sm" variant={companionVisual === 'core3d' ? 'secondary' : 'outline'} onClick={() => setCompanionVisual('core3d')}>VXE 3D core</Button>
+          </div>
+          <div className="flex min-h-[285px] w-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,rgba(16,59,54,0.24),rgba(14,19,21,0.96)_68%)] px-2 py-3">
+            {companionVisual === 'portrait' ? (
+              <CompanionPortrait name={persona.assistantName} mood={activeMood} voiceState={voiceState} audioLevel={audioLevel} reducedMotion={appearance.reducedMotion} />
+            ) : companionVisual === 'core3d' ? (
+              <VxeCore3D voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={activeMood} height={270} />
+            ) : (
+              <VxeOrb voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={activeMood} size={235} />
+            )}
+          </div>
 
           <div className="w-full grid grid-cols-2 gap-2 text-[11px] font-mono">
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2">

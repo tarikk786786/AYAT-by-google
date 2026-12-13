@@ -7,7 +7,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
-ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "urdu")
+ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "hindi", "english", "urdu")
+
+
+def _resolve_assistant_name(raw: Optional[str]) -> str:
+    """Keep AYAT's companion identity. DAZY is a separate product and is not an AYAT name."""
+    name = (raw or "").strip() or "AYAT"
+    if name.lower() == "dazy":
+        return "AYAT"
+    return name
+
+
+def resolve_wake_word_phrase(raw: Optional[str]) -> str:
+    """Reject DAZY wake phrases so AYAT never answers to another product's name."""
+    phrase = (raw or "").strip() or "Hey Ayat"
+    if "dazy" in phrase.lower():
+        return "Hey Ayat"
+    return phrase
 
 
 def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
@@ -18,7 +34,7 @@ def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
     return (
         False,
         "hinglish",
-        f'Spoken language "{candidate}" is blocked by AYAT policy. Only Hinglish and Urdu are permitted.',
+        f'Spoken language "{candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.',
     )
 
 
@@ -47,7 +63,10 @@ class AyatConfig:
     whisper_compute_type: str = "int8"
     piper_executable: str = "piper"
     piper_hinglish_model_path: Optional[Path] = None
+    piper_hindi_model_path: Optional[Path] = None
+    piper_english_model_path: Optional[Path] = None
     piper_urdu_model_path: Optional[Path] = None
+    windows_indian_voice_enabled: bool = True
     ollama_required: bool = False
 
     @classmethod
@@ -61,7 +80,7 @@ class AyatConfig:
         lang = normalized_lang if ok else "hinglish"
 
         return cls(
-            assistant_name=(src.get("ASSISTANT_NAME") or "AYAT").strip() or "AYAT",
+            assistant_name=_resolve_assistant_name(src.get("ASSISTANT_NAME")),
             owner_name=(src.get("OWNER_NAME") or "Tarik").strip() or "Tarik",
             host=src.get("AYAT_HOST", "127.0.0.1").strip() or "127.0.0.1",
             port=int(src.get("AYAT_PORT", "8000")),
@@ -74,13 +93,16 @@ class AyatConfig:
             default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
             default_language_mode=lang,
             wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
-            wake_word_phrase=(src.get("WAKE_WORD_PHRASE") or "Hey Ayat").strip(),
+            wake_word_phrase=resolve_wake_word_phrase(src.get("WAKE_WORD_PHRASE")),
             whisper_model_path=Path(src["AYAT_WHISPER_MODEL_PATH"]).expanduser() if src.get("AYAT_WHISPER_MODEL_PATH", "").strip() else None,
             whisper_device=(src.get("AYAT_WHISPER_DEVICE") or "cpu").strip().lower(),
             whisper_compute_type=(src.get("AYAT_WHISPER_COMPUTE_TYPE") or "int8").strip().lower(),
             piper_executable=(src.get("AYAT_PIPER_EXECUTABLE") or "piper").strip() or "piper",
             piper_hinglish_model_path=Path(src["AYAT_PIPER_HINGLISH_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_HINGLISH_MODEL_PATH", "").strip() else None,
+            piper_hindi_model_path=Path(src["AYAT_PIPER_HINDI_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_HINDI_MODEL_PATH", "").strip() else None,
+            piper_english_model_path=Path(src["AYAT_PIPER_ENGLISH_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_ENGLISH_MODEL_PATH", "").strip() else None,
             piper_urdu_model_path=Path(src["AYAT_PIPER_URDU_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_URDU_MODEL_PATH", "").strip() else None,
+            windows_indian_voice_enabled=src.get("AYAT_WINDOWS_INDIAN_VOICE", "true").strip().lower() not in ("0", "false", "no", "off"),
         )
 
     def public_summary(self) -> Dict[str, object]:
@@ -103,7 +125,10 @@ class AyatConfig:
                 "whisperComputeType": self.whisper_compute_type,
                 "piperExecutableConfigured": bool(self.piper_executable),
                 "hinglishVoiceConfigured": bool(self.piper_hinglish_model_path),
+                "hindiVoiceConfigured": bool(self.piper_hindi_model_path),
+                "englishVoiceConfigured": bool(self.piper_english_model_path),
                 "urduVoiceConfigured": bool(self.piper_urdu_model_path),
+                "windowsIndianVoiceEnabled": self.windows_indian_voice_enabled,
             },
             "ollamaRequired": False,
         }

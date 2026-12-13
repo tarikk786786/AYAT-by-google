@@ -29,6 +29,8 @@ Storage remains SQLite `app_settings` keys (`factory.proposals.v1`, `factory.cap
 
 ## API (gateway → Python daemon)
 
+Studio and FastAPI both expose the same Python registry:
+
 - `GET /api/factory/overview`
 - `GET /api/factory/sandbox`
 - `GET|POST /api/factory/proposals`
@@ -37,6 +39,8 @@ Storage remains SQLite `app_settings` keys (`factory.proposals.v1`, `factory.cap
 - `POST /api/factory/proposals/:id/lifecycle`
 - `POST /api/factory/proposals/:id/build`
 - `POST /api/factory/proposals/:id/build/cancel`
+- `POST /api/factory/proposals/:id/isolated-build`
+- `POST /api/factory/proposals/:id/release`
 - `POST /api/factory/proposals/:id/release-approve`
 - `GET /api/factory/proposals/:id/export`
 - `GET|POST /api/factory/capabilities`
@@ -45,6 +49,29 @@ Storage remains SQLite `app_settings` keys (`factory.proposals.v1`, `factory.cap
 - `GET|POST /api/factory/action-contracts`
 - `GET /api/factory/missions`
 - `GET /api/factory/recovery`
+
+`isolated-build` writes review artifacts only. `build` is the foundry sandbox gate and stays blocked when Docker/Podman are absent. Neither path executes generated code on the host.
+
+Example proposal:
+```json
+{
+  "kind": "application",
+  "title": "Project Monitor",
+  "objective": "Create a read-only dashboard for authorised project status.",
+  "summary": "Track commits, checks and open issues.",
+  "category": "developer_tools",
+  "requirements": ["Show repository status", "Show latest CI result"],
+  "dependencies": ["react", "typescript"],
+  "requestedPermissions": ["read_only"]
+}
+```
+
+Decision payload:
+```json
+{"decision":"approve_for_isolated_build","note":"Reviewed scope"}
+```
+
+Allowed permissions: `read_only`, `workspace_read`, `workspace_write`, `network_access`, `process_execution`, `desktop_control`.
 
 ## Verification
 
@@ -61,15 +88,16 @@ py -3 -m unittest discover -s ayat_runtime/tests -v
 
 | Acceptance check | Status |
 |---|---|
-| Proposal UI reads real PR #20 / factory APIs | IMPLEMENTED — Factory Studio screens; no SAMPLE records |
+| Proposal UI reads real factory APIs | IMPLEMENTED — Factory Studio screens; no SAMPLE records |
 | Isolated build cannot read/write host by default | IMPLEMENTED policy — host execution refused; sandbox required |
 | SBOM, license/security scans and tests stored | PARTIAL — metadata SBOM/licence/secret/permission steps persist; vuln/unit/integration/runtime blocked without sandbox |
 | Separate build approval and release approval | IMPLEMENTED — `approve_for_isolated_build` vs `release-approve` / activate |
 | Execution disabled until explicit release gate | IMPLEMENTED — `executionAllowed` remains false |
+| Evidence artifact helper | IMPLEMENTED — `/isolated-build` writes `proposal.json`, `manifest.json`, `sbom.json`, `security_scan.json`, and `PREVIEW.md` without executing code |
 
 ## Known limitations (honest)
 
-1. When Docker/Podman are absent, builds are **blocked** (`blocked_sandbox_unavailable`), not faked. Host execution of generated code is refused.
+1. When Docker/Podman are absent, or the binary is present but the engine does not answer `info`, builds are **blocked** (`blocked_sandbox_unavailable` / `blocked_sandbox_daemon_unreachable`), not faked. Host execution of generated code is refused.
 2. Even with a sandbox binary present, this slice only reserves a workspace and runs metadata quality gates; a full containerized codegen runner is not yet enabled.
 3. Preview URLs / generated source file trees remain empty until the sandbox runner lands.
 4. Capability manifests are not auto-linked into `ToolRegistry` as live tools.

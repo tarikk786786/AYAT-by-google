@@ -199,7 +199,10 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
       const result = (await fn()) as { ok?: boolean; error?: string; status?: string; note?: string };
       if (result && result.ok === false) {
         setBanner({
-          tone: result.status === 'blocked_sandbox_unavailable' ? 'warn' : 'danger',
+          tone:
+            result.status === 'blocked_sandbox_unavailable' || result.status === 'blocked_sandbox_daemon_unreachable'
+              ? 'warn'
+              : 'danger',
           text: result.error || result.status || `${label} failed.`,
         });
       } else {

@@ -71,7 +71,7 @@ COMPANION_PROFILES: Dict[str, Dict[str, Any]] = {
     "sweet_girlfriend": {
         "id": "sweet_girlfriend",
         "label": "Sweet Companion",
-        "description": "Gentle, affectionate, emotionally attuned companion while keeping honest AI boundaries.",
+        "description": "Loving, caring, affectionate Indian girl AI companion who speaks Hinglish, Hindi and English while keeping honest AI boundaries.",
         "mood": "affectionate",
         "warmth": 92,
         "confidence": 76,
@@ -82,7 +82,7 @@ COMPANION_PROFILES: Dict[str, Dict[str, Any]] = {
         "affection": 90,
         "sensibility": 85,
         "responseLength": "balanced",
-        "voiceStyle": "soft_affectionate",
+        "voiceStyle": "indian_girl_soft",
         "speakingSpeed": 0.98,
         "initiative": "proactive",
     },
@@ -398,10 +398,11 @@ class CompanionStateService:
         now_dt: Optional[datetime] = None,
         force: bool = False,
     ) -> Dict[str, Any]:
-        """Generates a culturally natural Hinglish or Urdu greeting honoring quiet hours & cooldowns."""
+        """Generates a culturally natural greeting honoring quiet hours and cooldowns."""
         state = self.get_state()
         dt = now_dt or datetime.now().astimezone()
-        lang = "urdu" if str(language).strip().lower() == "urdu" else "hinglish"
+        requested = str(language).strip().lower()
+        lang = requested if requested in {"hinglish", "hindi", "english", "urdu"} else "hinglish"
 
         hour = dt.hour
         if 5 <= hour < 12:
@@ -424,26 +425,8 @@ class CompanionStateService:
                 "companion": state,
             }
 
-        # Prevent repeated greeting spam in the same slot within 3 hours
+        # Prevent repeated greeting spam in the same slot within 3 hours.
         last_at_raw = state.get("lastGreetingAt")
-        if not force and last_at_raw and state.get("lastGreetingSlot") == slot:
-            try:
-                last_dt = datetime.fromisoformat(str(last_at_raw).replace("Z", "+00:00"))
-                if last_dt.tzinfo is None:
-                    last_dt = last_dt.replace(tzinfo=timezone.utc)
-                elapsed_s = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds()
-                if elapsed_s < 10_800:
-                    return {
-                        "ok": True,
-                        "suppressed": True,
-                        "reason": "cooldown",
-                        "slot": slot,
-                        "cooldownRemainingSeconds": int(10_800 - elapsed_s),
-                        "language": lang,
-                        "companion": state,
-                    }
-            except ValueError:
-                pass
 
         # Detect returning user inactivity (>4h since last interaction)
         returning = False
@@ -459,7 +442,79 @@ class CompanionStateService:
                 pass
 
         profile_id = state["profileId"]
-        if lang == "urdu":
+        greeting_text = self._greeting_text(owner_name=owner_name, language=lang, profile_id=profile_id, slot=slot, returning=returning)
+
+        if not force and last_at_raw and state.get("lastGreetingSlot") == slot:
+            try:
+                last_dt = datetime.fromisoformat(str(last_at_raw).replace("Z", "+00:00"))
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                elapsed_s = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds()
+                if elapsed_s < 10_800:
+                    return {
+                        "ok": True,
+                        "suppressed": True,
+                        "reason": "cooldown",
+                        "slot": slot,
+                        "cooldownRemainingSeconds": int(10_800 - elapsed_s),
+                        "language": lang,
+                        "greeting": greeting_text,
+                        "companion": state,
+                    }
+            except ValueError:
+                pass
+
+        delivered_at = datetime.now(timezone.utc).isoformat()
+        updated_state = self.update_state(
+            {
+                "lastGreetingAt": delivered_at,
+                "lastGreetingSlot": slot,
+                "mood": "caring" if returning else state["mood"],
+            }
+        )
+        return {
+            "ok": True,
+            "suppressed": False,
+            "slot": slot,
+            "returningUser": returning,
+            "language": lang,
+            "greeting": greeting_text,
+            "deliveredAt": delivered_at,
+            "companion": updated_state,
+        }
+
+    def _greeting_text(
+        self,
+        *,
+        owner_name: str,
+        language: str,
+        profile_id: str,
+        slot: str,
+        returning: bool,
+    ) -> str:
+        if language == "hindi":
+            templates = {
+                "morning": f"नमस्ते {owner_name}, सुप्रभात। उम्मीद है नींद अच्छी आई होगी — आज किस बात से शुरू करें?",
+                "afternoon": f"{owner_name}, दोपहर हो गई है। थोड़ा पानी पी लेना, और बताओ काम कैसा चल रहा है?",
+                "evening": f"शुभ संध्या {owner_name}। आज का दिन कैसा रहा? मैं यहीं हूँ, अगर बात करनी हो।",
+                "night": f"रात हो रही है {owner_name}, अपना ख्याल रखना। कोई ज़रूरी काम हो तो आराम से निपटा लेते हैं।",
+            }
+            if returning:
+                greeting_text = f"वापसी पर स्वागत है {owner_name}। मैं यहीं हूँ — बताओ अभी किस बात से शुरू करें?"
+            else:
+                greeting_text = templates[slot]
+        elif language == "english":
+            templates = {
+                "morning": f"Good morning, {owner_name}. I hope you slept well. What should we start with today?",
+                "afternoon": f"Hi {owner_name}, afternoon already. Have some water, and tell me how the work is going.",
+                "evening": f"Good evening, {owner_name}. How was your day? I'm here if you want to talk.",
+                "night": f"It's getting late, {owner_name}. Take care of yourself. If something still needs doing, we can finish it gently.",
+            }
+            if returning:
+                greeting_text = f"Welcome back, {owner_name}. I'm here. What should we pick up first?"
+            else:
+                greeting_text = templates[slot]
+        elif language == "urdu":
             templates = {
                 "morning": f"السلام علیکم {owner_name}، صبح بخیر! میں آپ کی ساتھی آیت ہوں — آج کس کام سے آغاز کریں؟",
                 "afternoon": f"آداب {owner_name}، دوپہر بخیر! امید ہے آپ کا دن اچھا گزر رہا ہے۔ آج کی ترجیحات دیکھیں؟",
@@ -496,25 +551,7 @@ class CompanionStateService:
                 greeting_text = f"Welcome back {owner_name}! Kaafi der baad aaye ho — main yahin hoon, batao abhi kya help karun?"
             else:
                 greeting_text = templates[slot]
-
-        delivered_at = datetime.now(timezone.utc).isoformat()
-        updated_state = self.update_state(
-            {
-                "lastGreetingAt": delivered_at,
-                "lastGreetingSlot": slot,
-                "mood": "caring" if returning else state["mood"],
-            }
-        )
-        return {
-            "ok": True,
-            "suppressed": False,
-            "slot": slot,
-            "returningUser": returning,
-            "language": lang,
-            "greeting": greeting_text,
-            "deliveredAt": delivered_at,
-            "companion": updated_state,
-        }
+        return greeting_text
 
     def prompt_directive(self) -> str:
         s = self.get_state()
@@ -525,5 +562,6 @@ class CompanionStateService:
             f"sensibility={s['sensibility']}/100, confidence={s['confidence']}/100, humor={s['humor']}/100, "
             f"formality={s['formality']}/100, expressiveness={s['expressiveness']}/100, "
             f"proactivity={s['proactivity']}/100, responseLength={s['responseLength']}, initiative={s['initiative']}. "
-            "Be genuinely caring, emotionally perceptive, and transparent as an AI companion without claiming human consciousness."
+            "Speak as a loving, caring, affectionate Indian girl AI companion. "
+            "Be emotionally perceptive, gentle and attentive, and stay transparent that you are an AI without claiming human consciousness."
         )

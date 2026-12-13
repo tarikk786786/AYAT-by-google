@@ -16,16 +16,16 @@ export type VoiceState =
   | 'reconnecting';
 
 /**
- * AYAT mandatory spoken-language contract:
- * Only Hinglish (Hindi-English code-switching) and Urdu (Urdu script + Roman Urdu).
+ * AYAT spoken-language contract:
+ * Hinglish, Hindi, English, and Urdu (Urdu script + Roman Urdu).
  */
-export type SpokenLanguage = 'hinglish' | 'urdu';
+export type SpokenLanguage = 'hinglish' | 'hindi' | 'english' | 'urdu';
 
 /**
  * Written text display & input languages supported by AYAT Studio.
- * Adding Arabic writing support never alters the spoken Hinglish/Urdu policy.
+ * Arabic writing support does not by itself enable Arabic speech.
  */
-export type WrittenLanguage = 'hinglish' | 'urdu' | 'arabic';
+export type WrittenLanguage = 'hinglish' | 'hindi' | 'english' | 'urdu' | 'arabic';
 
 export type ScreenId =
   | 'command-center'
@@ -532,7 +532,7 @@ export interface McpServerRecord {
 export interface RuntimeCapabilityItem {
   id: string;
   label: string;
-  status: 'live_available' | 'blocked_by_external_credentials' | 'requires_windows_local_host';
+  status: 'live_available' | 'configured_unverified' | 'blocked_by_external_credentials' | 'requires_windows_local_host';
   detail: string;
 }
 
@@ -637,9 +637,25 @@ export interface VoiceDiagnosticsDetails {
   };
 }
 
+export interface LocalSpeechStatus {
+  sttReady?: boolean;
+  whisperInstalled?: boolean;
+  whisperModelExists?: boolean;
+  piperExecutableAvailable?: boolean;
+  tts?: {
+    ready?: boolean;
+    hinglishReady?: boolean;
+    hindiReady?: boolean;
+    englishReady?: boolean;
+    urduReady?: boolean;
+    configured?: boolean;
+  };
+}
+
 export interface VoiceStatusPayload {
   ok: boolean;
   voice?: VoiceDiagnosticsDetails;
+  speech?: LocalSpeechStatus;
   error?: string;
 }
 

@@ -97,7 +97,7 @@ class PhaseCapabilityEngine:
                 "ok": True,
                 "status": "executed",
                 "voice": self.voice.diagnostics(),
-                "windowsHardwareVerified": platform.system() == "Windows",
+                "windowsHardwareVerified": False,
             },
             "voice.barge_in_verify": lambda _p: {
                 "ok": True,

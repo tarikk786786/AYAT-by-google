@@ -152,18 +152,17 @@ export function CopilotDrawer({
             role="dialog"
             aria-modal="true"
             aria-label="AYAT Live Copilot & Runtime Inspector"
-            className="relative z-10 w-full max-w-md h-full bg-[#0E1315] border-s border-white/[0.1] flex flex-col shadow-2xl"
+            className="relative z-10 w-full max-w-md h-full bg-[#0B1012] border-s border-[#F7F2E7]/[0.1] flex flex-col shadow-2xl"
           >
-            {/* Header */}
-            <div className="h-14 px-4 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <div className="h-14 px-4 border-b border-[#F7F2E7]/[0.08] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="h-4 w-4 text-[#C5A46D] shrink-0" />
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-[#F7F2E7] truncate">
-                    AYAT Copilot Inspector
+                    Copilot inspector
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 truncate">
-                    Screen: {activeScreenLabel}
+                  <div className="text-[11px] text-[#7E8B97] truncate">
+                    {activeScreenLabel}
                   </div>
                 </div>
               </div>

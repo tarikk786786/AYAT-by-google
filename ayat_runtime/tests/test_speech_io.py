@@ -30,14 +30,30 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_status_reports_unconfigured_adapters_without_crashing(self) -> None:
-        with patch.object(self.service, "_module_available", return_value=False):
+        with patch.object(self.service, "_module_available", return_value=False), patch(
+            "ayat.voice.speech_io.windows_voice_status",
+            return_value={
+                "provider": "windows_local",
+                "available": False,
+                "englishReady": False,
+                "hindiReady": False,
+                "hinglishReady": False,
+                "englishVoice": None,
+                "hindiVoice": None,
+                "voices": [],
+                "hardwarePlaybackVerified": False,
+            },
+        ):
             status = self.service.status()
         self.assertFalse(status["sttReady"])
         self.assertFalse(status["piperExecutableAvailable"])
+        self.assertFalse(status["tts"]["hinglishReady"])
+        self.assertFalse(status["tts"]["hindiReady"])
+        self.assertFalse(status["tts"]["urduReady"])
         self.assertFalse(status["tts"]["ready"])
 
     def test_transcription_rejects_invalid_language_and_audio(self) -> None:
-        bad_language = self.service.transcribe_base64("YQ==", "audio/webm", "english")
+        bad_language = self.service.transcribe_base64("YQ==", "audio/webm", "odia")
         self.assertEqual(bad_language["status"], "unsupported_language")
         bad_audio = self.service.transcribe_base64("not-base64", "audio/webm", "urdu")
         self.assertEqual(bad_audio["status"], "invalid_audio")
@@ -47,6 +63,19 @@ class SpeechIOServiceTests(unittest.TestCase):
     def test_transcription_reports_missing_model_without_loading_dependency(self) -> None:
         result = self.service.transcribe_base64(base64.b64encode(b"audio").decode(), "audio/webm", "hinglish")
         self.assertEqual(result["status"], "not_configured")
+
+    def test_wav_decode_returns_mono_float_audio(self) -> None:
+        import wave
+
+        wav_path = self.root / "tone.wav"
+        with wave.open(str(wav_path), "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(16000)
+            wav_file.writeframes(b"\x00\x10" * 1600)
+        audio = SpeechIOService._decode_audio_array(wav_path)
+        self.assertEqual(str(audio.dtype), "float32")
+        self.assertGreater(audio.size, 1000)
 
     def test_local_whisper_transcription_uses_language_and_returns_text(self) -> None:
         model_dir = self.root / "whisper"
@@ -66,20 +95,24 @@ class SpeechIOServiceTests(unittest.TestCase):
                 self.device = device
                 self.compute_type = compute_type
 
-            def transcribe(self, path: str, **kwargs: object):
-                self.assert_audio_exists(path)
+            def transcribe(self, audio: object, **kwargs: object):
+                test_case.assertTrue(hasattr(audio, "size") or Path(str(audio)).is_file())
                 test_case.assertEqual(kwargs["language"], "ur")
                 return iter([SimpleNamespace(text="السلام علیکم")]), SimpleNamespace(language="ur")
 
-            @staticmethod
-            def assert_audio_exists(path: str) -> None:
-                if not Path(path).is_file():
-                    raise AssertionError("temporary audio file missing")
-
         fake_module.WhisperModel = FakeWhisperModel  # type: ignore[attr-defined]
         service = SpeechIOService(config)
+        import wave
+        from io import BytesIO
+
+        buffer = BytesIO()
+        with wave.open(buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(16000)
+            wav_file.writeframes(b"\x00\x10" * 1600)
         with patch.object(service, "_module_available", return_value=True), patch.dict(sys.modules, {"faster_whisper": fake_module}):
-            result = service.transcribe_base64(base64.b64encode(b"fake-audio").decode(), "audio/webm", "urdu")
+            result = service.transcribe_base64(base64.b64encode(buffer.getvalue()).decode(), "audio/wav", "urdu")
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["transcript"], "السلام علیکم")
         self.assertEqual(result["recognitionLanguage"], "ur")
@@ -109,6 +142,62 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(base64.b64decode(result["audioBase64"]), b"RIFFfake-wav")
         self.assertEqual(result["provider"], "piper_local")
+
+    def test_modern_piper_module_uses_short_cli_flags(self) -> None:
+        model = self.root / "voice.onnx"
+        model.write_bytes(b"model")
+        Path(str(model) + ".json").write_text("{}", encoding="utf-8")
+        config = AyatConfig(
+            data_dir=self.root,
+            db_path=self.root / "db.sqlite3",
+            backup_dir=self.root / "backups",
+            piper_executable="piper-missing-for-test",
+            piper_hinglish_model_path=model,
+        )
+        service = SpeechIOService(config)
+        observed: dict[str, object] = {}
+
+        def fake_run(args, **kwargs):
+            observed["args"] = list(args)
+            output_path = Path(args[args.index("-f") + 1])
+            output_path.write_bytes(b"RIFFmodern-wav")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch.object(service, "_module_available", side_effect=lambda name: name == "piper_tts"), patch(
+            "ayat.voice.speech_io.shutil.which", return_value=None
+        ), patch("ayat.voice.speech_io.subprocess.run", side_effect=fake_run):
+            result = service.synthesize_base64("Assalamualaikum", "hinglish")
+        self.assertTrue(result["ok"], result)
+        args = observed["args"]
+        self.assertEqual(args[1:3], ["-m", "piper_tts"])
+        self.assertIn("-f", args)
+        self.assertNotIn("--output_file", args)
+
+    def test_hindi_and_hinglish_never_use_an_english_voice(self) -> None:
+        result = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "not_configured")
+        hinglish = self.service.synthesize_base64("Assalamu alaikum, kaise ho?", "hinglish")
+        self.assertFalse(hinglish["ok"])
+        self.assertEqual(hinglish["status"], "not_configured")
+
+    def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
+        from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
+
+        status = windows_voice_status()
+        selected = select_indian_female_voice("english")
+        if not status.get("englishReady") or selected is None:
+            result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "not_configured")
+            return
+        self.assertIn("heera", str(selected.get("name", "")).lower())
+        result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["provider"], "windows_local")
+        self.assertEqual(result["voiceIdentity"], "indian_girl")
+        self.assertTrue(base64.b64decode(result["audioBase64"]).startswith(b"RIFF"))
+        self.assertFalse(result["hardwarePlaybackVerified"])
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"

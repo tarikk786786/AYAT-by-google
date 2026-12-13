@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, List, Literal, Optional, Set
 
-from ayat.config import validate_spoken_language
+from ayat.config import resolve_wake_word_phrase, validate_spoken_language
 
 VoiceState = Literal[
     "idle",
@@ -80,6 +80,7 @@ class TrueBargeInController:
 
     def __init__(self, vad_config: Optional[VadConfig] = None) -> None:
         self.vad = vad_config or VadConfig()
+        self.vad.wake_word_phrase = resolve_wake_word_phrase(self.vad.wake_word_phrase)
         ok, norm, err = validate_spoken_language(self.vad.spoken_language)
         if not ok:
             raise ValueError(err or "Invalid spoken language")
@@ -195,7 +196,7 @@ class TrueBargeInController:
         if "spokenLanguage" in payload:
             ok, norm, err = validate_spoken_language(str(payload["spokenLanguage"]))
             if not ok:
-                raise ValueError(err or "Only Hinglish and Urdu are supported for spoken audio.")
+                raise ValueError(err or "Only Hinglish, Hindi, English and Urdu are supported for spoken audio.")
             self.vad.spoken_language = norm
         if "threshold" in payload and payload["threshold"] is not None:
             self.vad.threshold = max(0.05, min(0.98, float(payload["threshold"])))  # type: ignore[arg-type]
@@ -208,7 +209,7 @@ class TrueBargeInController:
         if "wakeWordEnabled" in payload:
             self.vad.wake_word_enabled = bool(payload["wakeWordEnabled"])
         if "wakeWordPhrase" in payload and str(payload["wakeWordPhrase"]).strip():
-            self.vad.wake_word_phrase = str(payload["wakeWordPhrase"]).strip()[:60]
+            self.vad.wake_word_phrase = resolve_wake_word_phrase(str(payload["wakeWordPhrase"]))[:60]
         if "bargeInEnabled" in payload:
             self.vad.barge_in_enabled = bool(payload["bargeInEnabled"])
         return self.diagnostics()
@@ -271,7 +272,7 @@ class TrueBargeInController:
         return {
             "state": self.state,
             "spokenLanguage": self.vad.spoken_language,
-            "allowedSpokenLanguages": ["hinglish", "urdu"],
+            "allowedSpokenLanguages": ["hinglish", "hindi", "english", "urdu"],
             "vadEngine": self.vad.engine,
             "threshold": self.vad.threshold,
             "minSpeechMs": self.vad.min_speech_ms,
@@ -287,7 +288,11 @@ class TrueBargeInController:
             "audioHardware": devices,
             "windowsHardwareVerified": False,
             "note": (
-                "True barge-in state machine, echo floor gate, brain cancellation propagation, and buffer flush verified in software; "
-                "physical WASAPI microphone + speaker acceptance requires a local Windows machine with audio hardware."
+                "True barge-in state machine, echo floor gate, brain cancellation propagation, and buffer flush are verified in software. "
+                + (
+                    "This Windows host can see audio devices, but microphone capture and speaker playback have not been acceptance-tested."
+                    if platform.system() == "Windows" and devices.get("available")
+                    else "Physical microphone and speaker acceptance has not been verified on this host."
+                )
             ),
         }

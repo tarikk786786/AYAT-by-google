@@ -1,6 +1,7 @@
 """Regression tests for AYAT factory, foundry, sandbox gate and mission recorder."""
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -164,7 +165,9 @@ class FactoryProposalRegistryTests(unittest.TestCase):
     def test_archive_restore_and_cancel_build_paths(self) -> None:
         proposal = self.factory.create_proposal(self.payload())["proposal"]
         self.factory.decide(proposal["id"], "approve_for_isolated_build")
-        with mock.patch("ayat.evolve.app_factory.shutil.which", return_value="/usr/bin/docker"):
+        with mock.patch("ayat.evolve.app_factory.shutil.which", return_value="/usr/bin/docker"), mock.patch(
+            "ayat.evolve.app_factory._probe_sandbox_engine", return_value=True
+        ):
             reserved = self.factory.start_build(proposal["id"])
         self.assertTrue(reserved["ok"])
         self.assertEqual(reserved["proposal"]["status"], "building")
@@ -176,6 +179,39 @@ class FactoryProposalRegistryTests(unittest.TestCase):
         restored = self.factory.set_lifecycle(proposal["id"], "restore")
         self.assertTrue(restored["ok"])
         self.assertEqual(restored["proposal"]["status"], "proposed")
+
+    def test_docker_binary_without_daemon_blocks_build(self) -> None:
+        proposal = self.factory.create_proposal(self.payload())["proposal"]
+        self.factory.decide(proposal["id"], "approve_for_isolated_build")
+        with mock.patch("ayat.evolve.app_factory.shutil.which", return_value=r"C:\Program Files\Docker\docker.exe"), mock.patch(
+            "ayat.evolve.app_factory._probe_sandbox_engine", return_value=False
+        ):
+            result = self.factory.start_build(proposal["id"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "blocked_sandbox_daemon_unreachable")
+        self.assertEqual(result["proposal"]["status"], "blocked")
+        self.assertFalse(result["proposal"]["executionAllowed"])
+        self.assertEqual(result["sandbox"]["available"], False)
+        self.assertEqual(result["sandbox"]["status"], "blocked_sandbox_daemon_unreachable")
+
+    def test_isolated_build_and_release_keep_execution_disabled(self) -> None:
+        proposal = self.factory.create_proposal(self.payload())["proposal"]
+        blocked = self.factory.prepare_isolated_build(proposal["id"])
+        self.assertFalse(blocked["ok"])
+        self.factory.decide(proposal["id"], "approve_for_isolated_build", "Reviewed scope")
+        prepared = self.factory.prepare_isolated_build(proposal["id"])
+        self.assertTrue(prepared["ok"])
+        self.assertEqual(prepared["proposal"]["status"], "isolated_build_prepared")
+        self.assertFalse(prepared["proposal"]["executionAllowed"])
+        workspace = Path(prepared["proposal"]["isolatedBuild"]["workspace"])
+        self.assertTrue((workspace / "manifest.json").is_file())
+        self.assertTrue((workspace / "sbom.json").is_file())
+        self.assertFalse(json.loads((workspace / "manifest.json").read_text(encoding="utf-8"))["generatedCodeExecuted"])
+        released = self.factory.decide_release(proposal["id"], "approve_release", "Owner reviewed preview")
+        self.assertTrue(released["ok"])
+        self.assertEqual(released["proposal"]["status"], "release_approved")
+        self.assertFalse(released["proposal"]["executionAllowed"])
+        self.assertEqual(released["proposal"]["executionStatus"], "awaiting_release_gate")
 
 
 if __name__ == "__main__":

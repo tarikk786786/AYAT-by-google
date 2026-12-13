@@ -38,18 +38,18 @@ export function AgentVoiceDock({
   const hwStatus = v?.audioHardware?.status ?? 'probing';
 
   return (
-    <div className="rounded-xl bg-[#0E1315] border border-white/[0.08] p-3.5 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="rounded-2xl bg-[#12181B] border border-[#F7F2E7]/[0.08] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex items-center gap-2 min-w-0">
           <Radio className="h-3.5 w-3.5 text-[#C5A46D] shrink-0" />
-          <span className="font-medium text-[#F7F2E7]">Live Voice Session Dock</span>
-          <span className="text-slate-600">·</span>
-          <span className="font-mono text-[#C5A46D] uppercase">{voiceState}</span>
+          <span className="font-medium text-[#F7F2E7]">Voice session</span>
+          <span className="text-[#C5A46D]">/</span>
+          <span className="font-mono text-[#C5A46D]">{voiceState}</span>
         </div>
-        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
-          <span>Wake: {v?.wakeWordEnabled ? v.wakeWordPhrase || 'Hey Ayat' : 'OFF'}</span>
-          <span>·</span>
-          <span>Audio HW: {hwStatus.replace(/_/g, ' ')}</span>
+        <div className="flex items-center gap-2 text-[12px] text-[#9AA5B1]">
+          <span>Wake {v?.wakeWordEnabled ? v.wakeWordPhrase || 'Hey Ayat' : 'off'}</span>
+          <span className="text-[#C5A46D]">/</span>
+          <span>Audio {hwStatus.replace(/_/g, ' ')}</span>
         </div>
       </div>
 
@@ -70,13 +70,13 @@ export function AgentVoiceDock({
               <span
                 key={st}
                 aria-current={active ? 'step' : undefined}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-mono uppercase whitespace-nowrap ${
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] whitespace-nowrap ${
                   active
                     ? 'bg-[#103B36]/70 text-[#F7F2E7] border border-[#C5A46D]/60'
-                    : 'bg-[#141A1D] text-slate-500 border border-white/[0.06]'
+                    : 'bg-[#101618] text-[#7E8B97] border border-[#F7F2E7]/[0.06]'
                 }`}
               >
-                {st === 'interrupting' ? 'Barge-In' : st}
+                {st === 'interrupting' ? 'Barge-in' : st}
               </span>
             );
           })}

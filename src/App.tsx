@@ -147,7 +147,7 @@ const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: 'cyan',
-  orbLayout: 'core_3d',
+  orbLayout: 'avatar_core',
   glowIntensity: 'balanced',
   particlesEnabled: true,
   audioReactive: true,
@@ -357,8 +357,13 @@ export default function App() {
         setSystemMetrics(metRes.value);
       if (intRes.status === 'fulfilled' && intRes.value.ok)
         setLiveIntegrations(intRes.value.connectors ?? []);
-      if (healthRes.status === 'fulfilled' && healthRes.value.ok)
+      if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
         setSystemHealth(healthRes.value);
+        if (healthRes.value.runtimeEnvironment === 'local_host' && healthRes.value.pythonRuntimeOk) {
+          setConnectionMode('local');
+          setConnectionStatus('connected');
+        }
+      }
       if (workerRes.status === 'fulfilled' && workerRes.value.ok)
         setWorkerStatus(workerRes.value);
       if (voiceRes.status === 'fulfilled' && voiceRes.value.ok)
@@ -403,6 +408,17 @@ export default function App() {
     document.documentElement.dataset.uiDirection = appearance.uiDirection;
   }, [appearance]);
 
+  useEffect(() => {
+    if (greetingResult) return;
+    void triggerCompanionGreeting({ language: 'hinglish' })
+      .then((res) => {
+        if (res.ok && res.greeting) setGreetingResult(res);
+      })
+      .catch(() => {
+        // Greeting stays unavailable until the companion runtime answers.
+      });
+  }, [greetingResult]);
+
   // Keyboard shortcuts: Ctrl+K / Cmd+K for Command Palette, Escape closes modals/drawers
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -435,6 +451,10 @@ export default function App() {
         setRuntimeNotice(h.notice);
         setLocalUrl(h.localAyatUrl);
         setLastSyncAt(h.lastCheckedAt);
+        if (h.runtimeEnvironment === 'local_host' && (h.embeddedPythonDaemonHealthy || h.localAyatReachable)) {
+          setConnectionMode('local');
+          setConnectionStatus('connected');
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -482,7 +502,14 @@ export default function App() {
     const pollInterval = setInterval(() => {
       if (!active) return;
       void Promise.allSettled([
-        fetchSystemHealth().then((h) => h.ok && setSystemHealth(h)),
+        fetchSystemHealth().then((h) => {
+          if (!h.ok) return;
+          setSystemHealth(h);
+          if (h.runtimeEnvironment === 'local_host' && h.pythonRuntimeOk) {
+            setConnectionMode('local');
+            setConnectionStatus('connected');
+          }
+        }),
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
         fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
         fetchControlPlaneStatus().then((cp) => cp.ok && setControlPlane(cp)),
@@ -824,6 +851,17 @@ export default function App() {
                   : m,
               ),
             );
+            if (done.languagePolicy?.ok === false) {
+              setStatusBanner({
+                tone: 'warning',
+                text: `AYAT kept the model reply, but it still sits outside the Hinglish/Urdu language rule (${done.languagePolicy.reason ?? 'language policy'}).`,
+              });
+            } else if (done.languagePolicy?.corrected) {
+              setStatusBanner({
+                tone: 'info',
+                text: 'AYAT rewrote the reply so it stays in the selected Hinglish or Urdu language.',
+              });
+            }
             setVoiceState('idle');
             void fetchAuditEvents(80).then((a) => {
               if (a.ok) setEvents((prev) => mergeCanonicalEvents(prev, a.events ?? []));
@@ -1057,7 +1095,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#090B10] text-[#E6ECF5]">
+    <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
+      <a className="ayat-skip" href="#main-content">Skip to content</a>
       <Sidebar
         activeScreen={activeScreen}
         onSelect={(id) => navigate(id)}
@@ -1089,7 +1128,7 @@ export default function App() {
           lastSyncAt={lastSyncAt}
         />
 
-        <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto overflow-x-hidden">
+        <main id="main-content" className="ayat-main flex-1 min-w-0 p-4 sm:p-5 lg:p-7 max-w-[1520px] w-full mx-auto overflow-x-hidden">
           {statusBanner && (
             <div
               role="status"
@@ -1130,6 +1169,7 @@ export default function App() {
                   audioLevel={audioLevel}
                   appearance={appearance}
                   companionMood={companionMeta?.mood}
+                  welcomeGreeting={greetingResult?.greeting ?? null}
                   onToggle3dCore={() =>
                     setAppearance((prev) => ({
                       ...prev,

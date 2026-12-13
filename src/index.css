@@ -11,30 +11,40 @@
   --color-gold-champagne: #c5a46d;
   --color-ivory-warm: #f7f2e7;
   --color-charcoal-base: #171a1e;
-  --color-obsidian: #0e1315;
-  --color-surface: #141a1d;
-  --color-elevated: #1c2428;
+  --color-obsidian: #0b1012;
+  --color-surface: #12181b;
+  --color-elevated: #1a2226;
+  --color-line: rgb(247 242 231 / 0.08);
+  --color-mist: #9aa5b1;
 }
 
 @layer base {
   html {
     color-scheme: dark;
     font-family: var(--font-sans);
-    background-color: #0e1315;
+    background-color: #0b1012;
     color: #f7f2e7;
+  }
+
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(1200px 520px at 12% -8%, rgb(16 59 54 / 0.28), transparent 58%),
+      radial-gradient(900px 420px at 92% 0%, rgb(197 164 109 / 0.08), transparent 52%),
+      #0b1012;
   }
 
   h1,
   .font-editorial {
     font-family: var(--font-display);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
   }
 
   h2,
   h3,
   h4 {
     font-family: var(--font-sans);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.012em;
   }
 
   code,
@@ -44,9 +54,13 @@
     font-family: var(--font-mono);
     unicode-bidi: isolate;
   }
+
+  :focus-visible {
+    outline: 2px solid rgb(197 164 109 / 0.72);
+    outline-offset: 2px;
+  }
 }
 
-/* Dedicated Arabic (Naskh) & Urdu (Nastaliq) typographic classes */
 .font-arabic {
   font-family: var(--font-arabic);
   line-height: 1.95;
@@ -67,7 +81,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Keep technical tokens and code LTR even when UI direction is RTL */
 [dir="rtl"] code,
 [dir="rtl"] pre,
 [dir="rtl"] kbd {
@@ -75,7 +88,6 @@
   unicode-bidi: isolate;
 }
 
-/* Restrained luxury scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -86,15 +98,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(197, 164, 109, 0.22);
+  background: rgb(197 164 109 / 0.22);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(197, 164, 109, 0.42);
+  background: rgb(197 164 109 / 0.42);
 }
 
-/* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -114,110 +125,294 @@
   transition-duration: 0.01ms !important;
 }
 
+.ayat-skip {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: -48px;
+  z-index: 80;
+  border-radius: 8px;
+  background: #c5a46d;
+  color: #101415;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
 
-/* AYAT companion-first home surface */
+.ayat-skip:focus {
+  top: 12px;
+}
+
+.ayat-shell {
+  min-height: 100vh;
+}
+
+.ayat-main {
+  background: transparent;
+}
+
 .ayat-home {
   isolation: isolate;
 }
-.ayat-home-hero {
+
+.ayat-stage {
+  overflow: hidden;
+  border-radius: 22px;
+  border: 1px solid rgb(247 242 231 / 0.09);
   background:
-    radial-gradient(ellipse at 27% 28%, rgba(16, 59, 54, 0.30), transparent 42%),
-    linear-gradient(130deg, rgba(19, 29, 30, 0.98), rgba(12, 18, 20, 0.98) 58%, rgba(19, 25, 27, 0.96));
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.18), inset 0 1px rgba(255, 255, 255, 0.025);
+    linear-gradient(180deg, rgb(18 28 29 / 0.96), rgb(12 18 20 / 0.98) 62%),
+    #101618;
+  box-shadow: inset 0 1px rgb(255 255 255 / 0.03);
 }
-.ayat-home-grid {
-  opacity: 0.28;
-  background-image:
-    linear-gradient(rgba(247, 242, 231, 0.028) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(247, 242, 231, 0.028) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: linear-gradient(110deg, black, transparent 82%);
+
+.ayat-stage-rule {
+  height: 1px;
+  background: linear-gradient(90deg, rgb(197 164 109 / 0.42), rgb(247 242 231 / 0.06) 42%, transparent);
 }
-.ayat-home-glow {
-  width: 340px;
-  height: 340px;
-  border-radius: 999px;
-  filter: blur(84px);
-  opacity: 0.14;
-  pointer-events: none;
-}
-.ayat-home-glow-a {
-  top: 8%;
-  left: 12%;
-  background: #1b8d72;
-}
-.ayat-home-glow-b {
-  right: 4%;
-  bottom: 0;
-  background: #b58d4f;
-  opacity: 0.09;
-}
+
 .ayat-core-stage {
   perspective: 900px;
 }
-.ayat-core-halo {
-  background: radial-gradient(circle, rgba(23, 109, 89, 0.20), rgba(16, 59, 54, 0.08) 45%, transparent 72%);
-  box-shadow: 0 0 70px rgba(20, 112, 86, 0.12);
-  animation: ayat-halo-breathe 5.5s ease-in-out infinite;
+
+.ayat-core-well {
+  background: radial-gradient(circle at 50% 42%, rgb(16 59 54 / 0.34), transparent 68%);
 }
-.ayat-metric-card {
+
+.ayat-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgb(247 242 231 / 0.08);
+  background: #12181b;
+}
+
+.ayat-metric-item {
   min-width: 0;
-  padding: 16px;
-  border-radius: 17px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  background: linear-gradient(145deg, rgba(23, 32, 35, 0.96), rgba(17, 24, 26, 0.96));
-  transition: border-color 180ms ease, transform 180ms ease, background 180ms ease;
+  padding: 16px 18px;
+  text-align: start;
+  border-inline-end: 1px solid rgb(247 242 231 / 0.07);
+  border-block-end: 1px solid rgb(247 242 231 / 0.07);
+  transition: background 160ms ease-out;
 }
-.ayat-metric-card:hover {
-  border-color: rgba(197, 164, 109, 0.35);
-  background: linear-gradient(145deg, rgba(27, 43, 42, 0.98), rgba(17, 24, 26, 0.98));
-  transform: translateY(-2px);
+
+.ayat-metric-item:hover,
+.ayat-metric-item:focus-visible {
+  background: rgb(16 59 54 / 0.28);
 }
-.ayat-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #5ee0a0;
-  box-shadow: 0 0 12px rgba(94, 224, 160, 0.65);
-  animation: ayat-live-pulse 1.6s ease-in-out infinite;
+
+.ayat-metric-item:nth-child(2n) {
+  border-inline-end: 0;
 }
+
+.ayat-metric-item:nth-last-child(-n + 2) {
+  border-block-end: 0;
+}
+
+@media (min-width: 1280px) {
+  .ayat-metric-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .ayat-metric-item {
+    border-block-end: 0;
+  }
+
+  .ayat-metric-item:nth-child(2n) {
+    border-inline-end: 1px solid rgb(247 242 231 / 0.07);
+  }
+
+  .ayat-metric-item:last-child {
+    border-inline-end: 0;
+  }
+}
+
 .ayat-thinking-dots {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
+
 .ayat-thinking-dots i {
   width: 4px;
   height: 4px;
   display: block;
-  border-radius: 999px;
+  border-radius: 2px;
   background: #c5a46d;
-  animation: ayat-thinking 1s ease-in-out infinite;
 }
-.ayat-thinking-dots i:nth-child(2) { animation-delay: 140ms; }
-.ayat-thinking-dots i:nth-child(3) { animation-delay: 280ms; }
-@keyframes ayat-halo-breathe {
-  0%, 100% { transform: scale(0.92); opacity: 0.65; }
-  50% { transform: scale(1.08); opacity: 1; }
+
+.ayat-composer {
+  border-radius: 16px;
+  border: 1px solid rgb(247 242 231 / 0.1);
+  background: #0d1416;
 }
-@keyframes ayat-live-pulse {
-  0%, 100% { opacity: 0.45; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
+
+.ayat-portrait-stage {
+  position: relative;
+  display: flex;
+  width: min(100%, 290px);
+  min-height: 280px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  isolation: isolate;
+  padding: 4px 12px 10px;
+  color: #f7f2e7;
 }
-@keyframes ayat-thinking {
-  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
-  40% { opacity: 1; transform: translateY(-3px); }
+
+.ayat-portrait-aura {
+  position: absolute;
+  z-index: -1;
+  top: 12%;
+  width: 76%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgb(39 137 112 / 0.28), rgb(16 59 54 / 0.12) 50%, transparent 72%);
+  filter: blur(10px);
+  animation: ayat-portrait-aura 6s ease-in-out infinite;
 }
+
+.ayat-portrait-svg {
+  display: block;
+  width: min(100%, 264px);
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 16px 26px rgb(0 0 0 / 0.25));
+}
+
+.ayat-portrait-head {
+  transform-box: fill-box;
+  transform-origin: 50% 65%;
+  animation: ayat-portrait-breathe 5.4s ease-in-out infinite;
+}
+
+.ayat-portrait-brow {
+  transition: transform 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ayat-portrait-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ayat-portrait-blink {
+  opacity: 0;
+  transform: scaleY(0.1);
+  transform-origin: center;
+  animation: ayat-portrait-blink 5.6s ease-in-out infinite;
+}
+
+.ayat-portrait-mouth {
+  transition: opacity 180ms ease;
+}
+
+.ayat-portrait-speaking-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ayat-portrait-jaw 150ms ease-in-out infinite alternate;
+}
+
+.ayat-portrait-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: -2px;
+  color: #c3cbd0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.ayat-portrait-name {
+  color: #e7d2a6;
+  font-weight: 700;
+}
+
+.ayat-portrait-divider { color: #c5a46d; }
+
+.ayat-portrait-note {
+  margin-top: 5px;
+  color: #65747b;
+  font-size: 9px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.mood-attentive .ayat-portrait-brow,
+.mood-warm .ayat-portrait-brow,
+.mood-happy .ayat-portrait-brow,
+.mood-affectionate .ayat-portrait-brow,
+.mood-caring .ayat-portrait-brow,
+.mood-comforting .ayat-portrait-brow,
+.mood-reassuring .ayat-portrait-brow { transform: translateY(1px); }
+
+.mood-curious .ayat-portrait-brow,
+.mood-surprised .ayat-portrait-brow { transform: translateY(-3px) scaleY(1.12); }
+
+.mood-concerned .ayat-portrait-brow,
+.mood-apologetic .ayat-portrait-brow,
+.mood-empathetic .ayat-portrait-brow { transform: translateY(2px) rotate(-4deg); }
+
+.mood-focused .ayat-portrait-eyes,
+.mood-thinking .ayat-portrait-eyes,
+.mood-thoughtful .ayat-portrait-eyes { transform: translateY(2px) scaleY(0.88); }
+
+.voice-listening .ayat-portrait-head { animation-duration: 3.8s; }
+.voice-listening .ayat-portrait-eyes { transform: translateY(-1px) scaleY(1.04); }
+.voice-speaking .ayat-portrait-brow { transform: translateY(-1px); }
+.voice-thinking .ayat-portrait-head { animation-name: ayat-portrait-thoughtful; }
+.voice-speaking .ayat-portrait-head { animation-duration: 4.4s; }
+.voice-offline .ayat-portrait-aura { opacity: 0.25; animation: none; }
+
+.ayat-portrait-compact { width: min(100%, 220px); min-height: 238px; }
+.ayat-portrait-compact .ayat-portrait-svg { max-width: 210px; }
+
+.ayat-portrait-stage[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] .ayat-portrait-stage * {
+  animation: none !important;
+  transition: none !important;
+}
+
+@keyframes ayat-portrait-breathe {
+  0%, 100% { transform: translateY(1px) rotate(-0.4deg); }
+  50% { transform: translateY(-3px) rotate(0.4deg); }
+}
+
+@keyframes ayat-portrait-thoughtful {
+  0%, 100% { transform: translateY(1px) rotate(-1deg); }
+  50% { transform: translateY(-1px) rotate(1deg); }
+}
+
+@keyframes ayat-portrait-blink {
+  0%, 43%, 46%, 78%, 81%, 100% { opacity: 0; transform: scaleY(0.1); }
+  44.5%, 79.5% { opacity: 0.9; transform: scaleY(1); }
+}
+
+@keyframes ayat-portrait-jaw {
+  from { transform: scaleY(0.82); }
+  to { transform: scaleY(1.14); }
+}
+
+@keyframes ayat-portrait-aura {
+  0%, 100% { transform: scale(0.92); opacity: 0.62; }
+  50% { transform: scale(1.07); opacity: 0.95; }
+}
+
 @media (max-width: 639px) {
-  .ayat-home-hero { border-radius: 20px; }
+  .ayat-stage { border-radius: 16px; }
   .ayat-core-stage { min-height: 225px; }
-  .ayat-core-halo { width: 210px; height: 210px; }
+  .ayat-portrait-stage { min-height: 248px; }
+  .ayat-portrait-svg { max-width: 230px; }
 }
+
 @media (prefers-reduced-motion: reduce) {
-  .ayat-core-halo,
-  .ayat-live-dot,
-  .ayat-thinking-dots i,
-  .ayat-metric-card {
+  .ayat-portrait-stage *,
+  .ayat-portrait-aura,
+  .ayat-portrait-head,
+  .ayat-portrait-blink,
+  .ayat-portrait-speaking-mouth,
+  .ayat-thinking-dots i {
     animation: none !important;
     transition: none !important;
   }

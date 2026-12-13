@@ -815,6 +815,29 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
             raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid proposal decision."))
         return result
 
+    @app.post("/api/factory/proposals/{proposal_id}/isolated-build")
+    async def prepare_factory_isolated_build(proposal_id: str) -> Dict[str, Any]:
+        result = rt.factory.prepare_isolated_build(proposal_id)
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Isolated build could not be prepared."))
+        return result
+
+    @app.post("/api/factory/proposals/{proposal_id}/release")
+    async def decide_factory_release(proposal_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            result = rt.factory.decide_release(
+                proposal_id,
+                str(payload.get("decision", "")),
+                str(payload.get("note", "")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not result.get("ok"):
+            status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
+            raise HTTPException(status_code=status_code, detail=result.get("error", "Invalid release decision."))
+        return result
+
     @app.post("/api/factory/proposals/{proposal_id}/lifecycle")
     async def factory_proposal_lifecycle(proposal_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         result = rt.factory.set_lifecycle(proposal_id, str(payload.get("action", "")), str(payload.get("note", "")))
@@ -827,7 +850,10 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
     async def factory_start_build(proposal_id: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         body = payload or {}
         result = rt.factory.start_build(proposal_id, allow_network=bool(body.get("allowNetwork", False)))
-        if not result.get("ok") and result.get("status") == "blocked_sandbox_unavailable":
+        if not result.get("ok") and result.get("status") in {
+            "blocked_sandbox_unavailable",
+            "blocked_sandbox_daemon_unreachable",
+        }:
             raise HTTPException(status_code=503, detail=result)
         if not result.get("ok"):
             status_code = 404 if result.get("status") == "not_found" else 409 if result.get("status") == "conflict" else 400
@@ -957,7 +983,17 @@ def build_fastapi_app(container: Optional[AyatRuntimeContainer] = None) -> Any:
 
     # Serve prebuilt Studio frontend in standalone Mode A desktop executable when available
     workspace_root = Path(__file__).resolve().parents[3]
-    for candidate in (workspace_root / "studio_dist", workspace_root / "dist"):
+    studio_candidates = [workspace_root / "studio_dist", workspace_root / "dist"]
+    if getattr(__import__("sys"), "frozen", False):
+        import sys
+
+        meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        studio_candidates = [
+            meipass / "studio_dist",
+            Path(sys.executable).resolve().parent / "studio_dist",
+            *studio_candidates,
+        ]
+    for candidate in studio_candidates:
         if (candidate / "index.html").is_file():
             app.mount("/", StaticFiles(directory=str(candidate), html=True), name="studio_spa")
             break

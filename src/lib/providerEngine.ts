@@ -130,6 +130,16 @@ export function resolveSafeProviderBaseUrl(
  * Loads all 8 dynamic application identity/default settings + connectivity & base URLs
  * from server env (with safe defaults and strict Hinglish/Urdu spoken language guard).
  */
+export function resolveAssistantIdentity(raw?: string): string {
+  const name = raw?.trim() || 'AYAT';
+  return name.toLowerCase() === 'dazy' ? 'AYAT' : name;
+}
+
+export function resolveWakeWordPhrase(raw?: string): string {
+  const phrase = raw?.trim() || 'Hey Ayat';
+  return phrase.toLowerCase().includes('dazy') ? 'Hey Ayat' : phrase;
+}
+
 export function loadDynamicAppConfig(env: Record<string, string | undefined>): DynamicAppConfig {
   const rawLang = env.DEFAULT_LANGUAGE_MODE?.trim() || 'hinglish';
   const langCheck = validateSpokenLanguage(rawLang);
@@ -146,17 +156,17 @@ export function loadDynamicAppConfig(env: Record<string, string | undefined>): D
   const sarvam = resolveSafeProviderBaseUrl('sarvam', env.SARVAM_BASE_URL);
 
   return {
-    assistantName: env.ASSISTANT_NAME?.trim() || 'AYAT',
+    assistantName: resolveAssistantIdentity(env.ASSISTANT_NAME),
     ownerName: env.OWNER_NAME?.trim() || 'Tarik',
     defaultLlmProvider: env.DEFAULT_LLM_PROVIDER?.trim().toLowerCase() || 'openrouter',
     defaultLlmModel: env.DEFAULT_LLM_MODEL?.trim() || 'openai/gpt-4o-mini',
-    defaultTtsProvider: env.DEFAULT_TTS_PROVIDER?.trim().toLowerCase() || 'edge_tts',
+    defaultTtsProvider: env.DEFAULT_TTS_PROVIDER?.trim().toLowerCase() || 'piper_urdu',
     defaultLanguageMode,
     languageModeSourceNote: langCheck.valid
       ? `Active spoken language mode: ${defaultLanguageMode}`
       : `Env value "${rawLang}" rejected by Hinglish/Urdu contract; defaulted to hinglish.`,
     wakeWordEnabled: env.WAKE_WORD_ENABLED?.trim().toLowerCase() === 'true',
-    wakeWordPhrase: env.WAKE_WORD_PHRASE?.trim() || 'Hey Ayat',
+    wakeWordPhrase: resolveWakeWordPhrase(env.WAKE_WORD_PHRASE),
     ayatLocalUrl: env.AYAT_LOCAL_URL?.trim() || 'http://127.0.0.1:8000',
     ayatPairedRelayUrl: env.AYAT_PAIRED_RELAY_URL?.trim() || '',
     providerBaseUrls: {
