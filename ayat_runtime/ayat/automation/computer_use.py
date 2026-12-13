@@ -4,14 +4,30 @@ from __future__ import annotations
 
 import importlib.util
 import platform
+import re
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from ayat.security.permissions import PermissionEngine
+from ayat.security.permissions import PermissionEngine, redact_secrets
 
 if TYPE_CHECKING:
     from ayat.security.control_plane import AyatControlPlane
+
+# Slice 5 browser capability (clean-room). These operations run a visible,
+# short-lived Playwright Chromium and close it after each action; nothing
+# stays resident. URL policy is enforced by the control plane's existing
+# allowlist BEFORE launch (authorize_execution) and re-checked here so the
+# no-control-plane path cannot navigate anywhere unapproved either.
+BROWSER_READ_OPERATIONS = {"browser_navigate", "browser_extract_text", "browser_screenshot_path"}
+BROWSER_NAV_TIMEOUT_MS = 30000
+BROWSER_MAX_TEXT_CHARS = 20000
+_SCREENSHOT_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _browser_tier(operation: str) -> str:
+    return "read_only" if operation in BROWSER_READ_OPERATIONS else "external"
 
 
 @dataclass
@@ -40,6 +56,10 @@ class ComputerControlService:
         self.control_plane = control_plane
         self.emergency_stopped = bool(control_plane.is_emergency_locked()) if control_plane else False
         self.action_history: List[Dict[str, Any]] = []
+        # Playwright sync API is thread-affine (greenlet): a session opened
+        # on the API thread must be driven and closed there. Browser
+        # actions are serialized through this lock for that reason.
+        self._browser_lock = threading.Lock()
 
     def is_stopped(self) -> bool:
         return bool(self.emergency_stopped or (self.control_plane and self.control_plane.is_emergency_locked()))
@@ -107,7 +127,7 @@ class ComputerControlService:
         if self.control_plane is not None:
             auth = self.control_plane.authorize_execution(
                 f"computer_use.{action.operation}",
-                "external",
+                _browser_tier(action.operation) if action.target_surface == "browser_playwright" else "external",
                 target_url=str(action.parameters.get("url") or "") or None,
                 target_path=str(action.parameters.get("filePath") or "") or None,
                 approval_token=approval_token,
@@ -120,7 +140,8 @@ class ComputerControlService:
                     "error": auth.get("error", f'Computer-use action "{action.operation}" requires an explicit owner approval token.'),
                 }
         else:
-            decision = self.permissions.evaluate(f"computer_use.{action.operation}", "external")
+            tier = _browser_tier(action.operation) if action.target_surface == "browser_playwright" else "external"
+            decision = self.permissions.evaluate(f"computer_use.{action.operation}", tier)
             if decision == "ask_every_time":
                 if not approval_token or not self.permissions.verify_approval_token(action.action_id, approval_token):
                     return {
@@ -155,9 +176,66 @@ class ComputerControlService:
                     "status": "dependency_missing",
                     "error": "Python playwright package is not installed. Run `pip install playwright && playwright install chromium` on local host.",
                 }
+            if action.operation in BROWSER_READ_OPERATIONS:
+                res = self._run_browser_read(action)
+                self.action_history.append(
+                    {"actionId": action.action_id, "operation": action.operation, "ok": bool(res.get("ok")), "status": res.get("status")}
+                )
+                return res
 
         return {
             "ok": False,
             "status": "blocked_unverified_operation",
             "error": f'Operation "{action.operation}" on "{action.target_surface}" requires an active Mode A Windows session.',
         }
+
+    # -- slice 5: Playwright browser reads (approval-gated above) ----------
+    def _run_browser_read(self, action: AutomationAction) -> Dict[str, Any]:
+        """Launch a short-lived visible Chromium, navigate, read, close.
+
+        Runs on the caller thread: Playwright's sync API is thread-affine,
+        so the whole session lives and dies inside this lock. Read-only
+        operations only — no clicks, no form fills in this slice.
+        """
+        url = str(action.parameters.get("url") or "").strip()
+        if not url:
+            return {"ok": False, "status": "missing_url", "error": "Browser read requires parameters.url."}
+        if self.control_plane is not None:
+            url_ok, url_msg = self.control_plane.check_outbound_url(url)
+            if not url_ok:
+                return {"ok": False, "status": "url_blocked", "error": url_msg}
+        with self._browser_lock:
+            try:
+                from playwright.sync_api import sync_playwright
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "status": "dependency_error", "error": f"playwright import failed: {exc}"}
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=False)
+                    try:
+                        page = browser.new_page()
+                        resp = page.goto(url, timeout=BROWSER_NAV_TIMEOUT_MS, wait_until="domcontentloaded")
+                        status = resp.status if resp is not None else None
+                        title = page.title()
+                        result: Dict[str, Any] = {
+                            "ok": True,
+                            "status": "executed",
+                            "operation": action.operation,
+                            "url": page.url,
+                            "title": redact_secrets(title),
+                            "httpStatus": status,
+                        }
+                        if action.operation == "browser_extract_text":
+                            text = page.inner_text("body")[:BROWSER_MAX_TEXT_CHARS]
+                            result["text"] = redact_secrets(text)
+                            result["textTruncated"] = len(text) >= BROWSER_MAX_TEXT_CHARS
+                        elif action.operation == "browser_screenshot_path":
+                            shot_name = _SCREENSHOT_RE.sub("_", f"{action.action_id}.png")[:120]
+                            shot_path = page.screenshot(path=None, full_page=False)
+                            result["screenshotBytes"] = len(shot_path)
+                            result["screenshotName"] = shot_name
+                        return result
+                    finally:
+                        browser.close()
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "status": "browser_error", "error": redact_secrets(str(exc))}
