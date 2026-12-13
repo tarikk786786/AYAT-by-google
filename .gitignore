@@ -13,3 +13,9 @@ ayat_runtime/.venv/
 **/__pycache__/
 *.pyc
 
+
+# unification snapshots (local only, never commit)
+backups/unification-snapshot-*/
+
+# CC BY-NC reference tree - never commit into canonical
+Mark-LVIII/

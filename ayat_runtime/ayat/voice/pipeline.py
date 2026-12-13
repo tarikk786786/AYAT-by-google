@@ -95,6 +95,15 @@ class TrueBargeInController:
         except Exception:  # noqa: BLE001 — voice must never crash on import
             self._silero = None
 
+        # Real openWakeWord engine (lazy ONNX). Privacy gate lives in
+        # detect_wake_word_frame: disabled -> no model load, no capture.
+        try:
+            from ayat.voice.wake_word import WakeWordEngine
+
+            self._wake_engine = WakeWordEngine(phrase=self.vad.wake_word_phrase)
+        except Exception:  # noqa: BLE001 — voice must never crash on import
+            self._wake_engine = None
+
         self.state: VoiceState = "idle"
         self.active_session_id: str = "primary"
         self.active_tts_id: Optional[str] = None
@@ -116,11 +125,22 @@ class TrueBargeInController:
         return execution_id in self._cancelled_brain_executions
 
     def detect_wake_word(self, transcript: str) -> bool:
+        """Transcript-path wake check (post-STT). Kept as the fallback when
+        the audio engine is unavailable for the configured phrase."""
         if not self.vad.wake_word_enabled:
             return True
         clean = " ".join((transcript or "").lower().split())
         phrase = " ".join(self.vad.wake_word_phrase.lower().split())
         return bool(phrase and phrase in clean)
+
+    def detect_wake_word_frame(self, pcm_samples: List[float]) -> bool:
+        """Audio-path wake check (pre-STT, openWakeWord). Privacy gate:
+        wake_word_enabled=False returns False WITHOUT touching the engine
+        (no load, no capture). Engine unavailable likewise False — the
+        transcript path remains the honest fallback, never a fake hit."""
+        if not self.vad.wake_word_enabled or self._wake_engine is None:
+            return False
+        return self._wake_engine.detected(pcm_samples)
 
     def transition(self, target: VoiceState) -> bool:
         if target == self.state:
@@ -293,6 +313,18 @@ class TrueBargeInController:
             "echoRejectionFloor": self.vad.echo_rejection_floor,
             "wakeWordEnabled": self.vad.wake_word_enabled,
             "wakeWordPhrase": self.vad.wake_word_phrase,
+            "wakeWord": (
+                self._wake_engine.status()
+                if self._wake_engine is not None and self.vad.wake_word_enabled
+                else {
+                    "engine": "openwakeword",
+                    "available": False,
+                    "enabled": self.vad.wake_word_enabled,
+                    "phrase": self.vad.wake_word_phrase,
+                    "error": "module unavailable" if self._wake_engine is None else "wake word disabled (privacy gate: engine idle)",
+                    "privacy": "100% local; no audio leaves the PC for wake detection.",
+                }
+            ),
             "bargeInEnabled": self.vad.barge_in_enabled,
             "bargeInCount": self.barge_in_count,
             "queuedAudioChunks": len(self._tts_audio_queue),
