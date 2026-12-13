@@ -86,6 +86,15 @@ class TrueBargeInController:
             raise ValueError(err or "Invalid spoken language")
         self.vad.spoken_language = norm
 
+        # Real Silero VAD (lazy ONNX). Only consulted when the caller does not
+        # supply vad_probability and the engine is silero_vad; honest fallback.
+        try:
+            from ayat.voice.vad_silero import SileroVad
+
+            self._silero = SileroVad()
+        except Exception:  # noqa: BLE001 — voice must never crash on import
+            self._silero = None
+
         self.state: VoiceState = "idle"
         self.active_session_id: str = "primary"
         self.active_tts_id: Optional[str] = None
@@ -156,6 +165,8 @@ class TrueBargeInController:
             self._speech_frames_ms = 0
             return None
 
+        if vad_probability is None and self.vad.engine == "silero_vad" and self._silero is not None:
+            vad_probability = self._silero.probability(pcm_samples)
         score = vad_probability if vad_probability is not None else raw_rms
         if score >= self.vad.threshold:
             self._speech_frames_ms += frame_ms
@@ -274,6 +285,7 @@ class TrueBargeInController:
             "spokenLanguage": self.vad.spoken_language,
             "allowedSpokenLanguages": ["hinglish", "hindi", "english", "urdu"],
             "vadEngine": self.vad.engine,
+            "sileroVad": (self._silero.status() if self._silero is not None else {"available": False, "engine": "silero_vad", "error": "module unavailable"}),
             "threshold": self.vad.threshold,
             "minSpeechMs": self.vad.min_speech_ms,
             "minSilenceMs": self.vad.min_silence_ms,

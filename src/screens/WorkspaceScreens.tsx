@@ -171,7 +171,7 @@ export function ToolsMcpScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-[#C5A46D]" />
+              <Terminal className="h-4 w-4 text-gold-champagne" />
               <span>Python Runtime Tool Registry</span>
             </span>
           }
@@ -206,17 +206,17 @@ export function ToolsMcpScreen({
                     key={rt.name}
                     className={`rounded-lg p-3 flex flex-col justify-between gap-2.5 border transition-colors ${
                       isSelected
-                        ? 'bg-[#103B36]/55 border-[#C5A46D]/50'
+                        ? 'bg-emerald-deep/55 border-gold-champagne/50'
                         : 'bg-[#0E1315] border-white/[0.08] hover:border-white/[0.18]'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => selectToolPreset(rt.name)}
-                      className="text-start cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#C5A46D]/60 rounded"
+                      className="text-start cursor-pointer focus:outline-none focus:ring-1 focus:ring-gold-champagne/60 rounded"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-semibold text-[#C5A46D]">{rt.name}</span>
+                        <span className="text-xs font-mono font-semibold text-gold-champagne">{rt.name}</span>
                         <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 uppercase">
                           {rt.riskTier}
                         </span>
@@ -234,7 +234,7 @@ export function ToolsMcpScreen({
                         void handleRunLiveTool(rt.name);
                       }}
                     >
-                      <Play className="h-3 w-3 text-[#C5A46D]" />
+                      <Play className="h-3 w-3 text-gold-champagne" />
                       <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
                     </Button>
                   </div>
@@ -323,7 +323,7 @@ export function ToolsMcpScreen({
               <tbody className="divide-y divide-white/[0.05]">
                 {toolHistory.slice(0, 20).map((row) => (
                   <tr key={row.executionId} className="hover:bg-white/[0.02]">
-                    <td className="px-4 py-2 font-mono text-[#C5A46D]">{row.toolName}</td>
+                    <td className="px-4 py-2 font-mono text-gold-champagne">{row.toolName}</td>
                     <td className="px-4 py-2">
                       <StatusToneText
                         tone={row.status === 'completed' || row.status === 'ok' ? 'healthy' : 'warning'}
@@ -418,7 +418,7 @@ export function ToolsMcpScreen({
                   <div className="min-w-0">
                     <span className="font-semibold text-slate-100">{srv.name}</span>
                     <span className="mx-2 text-slate-600">·</span>
-                    <span className="font-mono text-[#C5A46D]">{srv.transport}</span>
+                    <span className="font-mono text-gold-champagne">{srv.transport}</span>
                     <span className="mx-2 text-slate-600">·</span>
                     <span className="font-mono text-slate-400">{srv.endpoint}</span>
                     <div className="text-[11px] text-slate-500 mt-0.5">{srv.lastMessage}</div>
@@ -803,7 +803,7 @@ export function TaskCenterScreen({
                     </div>
                     <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-[#103B36] via-emerald-400 to-[#C5A46D]"
+                        className="h-full bg-gradient-to-r from-emerald-deep via-emerald-400 to-gold-champagne"
                         style={{ width: `${task.progress}%` }}
                       />
                     </div>
@@ -925,7 +925,7 @@ export function ResearchCenterScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#C5A46D]" />
+              <Sparkles className="h-4 w-4 text-gold-champagne" />
               <span>Live Research Synthesis Workbench</span>
             </span>
           }
@@ -973,7 +973,7 @@ export function ResearchCenterScreen({
                   <h3 className="text-base font-semibold text-slate-100">{b.objective}</h3>
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => exportMarkdown(b)}>
-                  <Download className="h-3.5 w-3.5 text-[#C5A46D]" />
+                  <Download className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Export Markdown</span>
                 </Button>
               </div>
@@ -1029,7 +1029,7 @@ export function DesktopControlScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-[#C5A46D]" />
+              <Monitor className="h-4 w-4 text-gold-champagne" />
               <span>Guarded Desktop &amp; OS Automation Diagnostics</span>
             </span>
           }

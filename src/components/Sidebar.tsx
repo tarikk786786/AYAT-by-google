@@ -150,12 +150,12 @@ export function Sidebar({
                     aria-current={active ? 'page' : undefined}
                     className={`w-full min-h-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-[background-color,color,box-shadow] duration-150 ease-out cursor-pointer ${
                       active
-                        ? 'bg-[#103B36]/62 text-[#F7F2E7] shadow-[inset_2px_0_0_#C5A46D]'
-                        : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.045] hover:text-[#F7F2E7]'
+                        ? 'bg-emerald-deep/62 text-ivory-warm shadow-[inset_2px_0_0_#C5A46D]'
+                        : 'text-[#9AA5B1] hover:bg-ivory-warm/[0.045] hover:text-ivory-warm'
                     }`}
                   >
                     <Icon
-                      className={`h-4 w-4 shrink-0 ${active ? 'text-[#C5A46D]' : 'text-[#7E8B97]'}`}
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-gold-champagne' : 'text-[#7E8B97]'}`}
                     />
                     {!isCollapsed && (
                       <span className="truncate flex-1 text-start">{item.label}</span>
@@ -163,7 +163,7 @@ export function Sidebar({
                     {!isCollapsed &&
                       item.id === 'permissions-security' &&
                       pendingApprovalCount > 0 && (
-                        <span className="font-mono text-[11px] text-[#C5A46D] tabular-nums">
+                        <span className="font-mono text-[11px] text-gold-champagne tabular-nums">
                           {pendingApprovalCount}
                         </span>
                       )}
@@ -189,7 +189,7 @@ export function Sidebar({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Find a screen"
-        className="w-full rounded-lg border border-[#F7F2E7]/[0.08] bg-[#0B1012] py-2 ps-8 pe-2.5 text-xs text-[#F7F2E7] placeholder:text-[#7E8B97] outline-none focus:border-[#C5A46D]/55"
+        className="w-full rounded-lg border border-ivory-warm/[0.08] bg-obsidian py-2 ps-8 pe-2.5 text-xs text-ivory-warm placeholder:text-[#7E8B97] outline-none focus:border-gold-champagne/55"
       />
     </label>
   );
@@ -197,21 +197,21 @@ export function Sidebar({
   return (
     <>
       <aside
-        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#101618]/92 border-e border-[#F7F2E7]/[0.08] transition-[width] duration-200 ease-out ${
+        className={`hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-[#101618]/92 border-e border-ivory-warm/[0.08] transition-[width] duration-200 ease-out ${
           collapsed ? 'w-[4.25rem]' : 'w-[15.5rem]'
         }`}
       >
-        <div className="h-14 flex items-center justify-between px-3 border-b border-[#F7F2E7]/[0.08]">
+        <div className="h-14 flex items-center justify-between px-3 border-b border-ivory-warm/[0.08]">
           {!collapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-8 w-8 rounded-lg bg-[#103B36] border border-[#C5A46D]/45 flex items-center justify-center text-[#F7F2E7] font-editorial font-semibold text-[15px] shrink-0">
+              <div className="h-8 w-8 rounded-lg bg-emerald-deep border border-gold-champagne/45 flex items-center justify-center text-ivory-warm font-editorial font-semibold text-[15px] shrink-0">
                 A
               </div>
               <div className="min-w-0">
-                <div className="text-[17px] font-editorial font-semibold text-[#F7F2E7] leading-none truncate">
+                <div className="text-[17px] font-editorial font-semibold text-ivory-warm leading-none truncate">
                   AYAT
                 </div>
-                <div className="mt-1 text-[11px] text-[#C5A46D] leading-none truncate">
+                <div className="mt-1 text-[11px] text-gold-champagne leading-none truncate">
                   Companion console
                 </div>
               </div>
@@ -221,7 +221,7 @@ export function Sidebar({
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-2 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7] hover:bg-[#F7F2E7]/[0.06] cursor-pointer mx-auto lg:mx-0"
+            className="p-2 rounded-md text-[#9AA5B1] hover:text-ivory-warm hover:bg-ivory-warm/[0.06] cursor-pointer mx-auto lg:mx-0"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -231,9 +231,9 @@ export function Sidebar({
         {renderNavList(collapsed)}
 
         {!collapsed && (
-          <div className="p-3 border-t border-[#F7F2E7]/[0.08] text-[11px] text-[#9AA5B1] flex items-center justify-between">
+          <div className="p-3 border-t border-ivory-warm/[0.08] text-[11px] text-[#9AA5B1] flex items-center justify-between">
             <span className="truncate">Python runtime</span>
-            <kbd className="rounded bg-[#1B2326] border border-[#F7F2E7]/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-[#C5A46D]">
+            <kbd className="rounded bg-[#1B2326] border border-ivory-warm/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-gold-champagne">
               Ctrl K
             </kbd>
           </div>
@@ -247,13 +247,13 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[86vw] flex flex-col bg-[#101618] border-e border-[#C5A46D]/25 h-full">
-            <div className="h-14 flex items-center justify-between px-4 border-b border-[#F7F2E7]/[0.08]">
+          <aside className="relative z-10 w-72 max-w-[86vw] flex flex-col bg-[#101618] border-e border-gold-champagne/25 h-full">
+            <div className="h-14 flex items-center justify-between px-4 border-b border-ivory-warm/[0.08]">
               <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-lg bg-[#103B36] border border-[#C5A46D]/45 flex items-center justify-center text-[#F7F2E7] font-editorial font-semibold text-[15px]">
+                <div className="h-8 w-8 rounded-lg bg-emerald-deep border border-gold-champagne/45 flex items-center justify-center text-ivory-warm font-editorial font-semibold text-[15px]">
                   A
                 </div>
-                <span className="text-[17px] font-editorial font-semibold text-[#F7F2E7]">
+                <span className="text-[17px] font-editorial font-semibold text-ivory-warm">
                   AYAT
                 </span>
               </div>
@@ -261,7 +261,7 @@ export function Sidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close navigation menu"
-                className="p-2 rounded-md text-[#9AA5B1] hover:text-[#F7F2E7]"
+                className="p-2 rounded-md text-[#9AA5B1] hover:text-ivory-warm"
               >
                 <X className="h-4 w-4" />
               </button>

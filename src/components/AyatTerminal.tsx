@@ -249,7 +249,7 @@ export function AyatTerminal({ events, height = 340 }: AyatTerminalProps) {
       <PanelHeader
         title={
           <span className="inline-flex items-center gap-2">
-            <TerminalSquare className="h-4 w-4 text-[#C5A46D]" />
+            <TerminalSquare className="h-4 w-4 text-gold-champagne" />
             <span>AYAT Runtime Terminal (xterm.js)</span>
           </span>
         }

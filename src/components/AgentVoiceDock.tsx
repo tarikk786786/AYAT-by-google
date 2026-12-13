@@ -38,17 +38,17 @@ export function AgentVoiceDock({
   const hwStatus = v?.audioHardware?.status ?? 'probing';
 
   return (
-    <div className="rounded-2xl bg-[#12181B] border border-[#F7F2E7]/[0.08] p-4 space-y-3">
+    <div className="rounded-2xl bg-surface border border-ivory-warm/[0.08] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex items-center gap-2 min-w-0">
-          <Radio className="h-3.5 w-3.5 text-[#C5A46D] shrink-0" />
-          <span className="font-medium text-[#F7F2E7]">Voice session</span>
-          <span className="text-[#C5A46D]">/</span>
-          <span className="font-mono text-[#C5A46D]">{voiceState}</span>
+          <Radio className="h-3.5 w-3.5 text-gold-champagne shrink-0" />
+          <span className="font-medium text-ivory-warm">Voice session</span>
+          <span className="text-gold-champagne">/</span>
+          <span className="font-mono text-gold-champagne">{voiceState}</span>
         </div>
         <div className="flex items-center gap-2 text-[12px] text-[#9AA5B1]">
           <span>Wake {v?.wakeWordEnabled ? v.wakeWordPhrase || 'Hey Ayat' : 'off'}</span>
-          <span className="text-[#C5A46D]">/</span>
+          <span className="text-gold-champagne">/</span>
           <span>Audio {hwStatus.replace(/_/g, ' ')}</span>
         </div>
       </div>
@@ -72,8 +72,8 @@ export function AgentVoiceDock({
                 aria-current={active ? 'step' : undefined}
                 className={`rounded-lg px-2.5 py-1.5 text-[11px] whitespace-nowrap ${
                   active
-                    ? 'bg-[#103B36]/70 text-[#F7F2E7] border border-[#C5A46D]/60'
-                    : 'bg-[#101618] text-[#7E8B97] border border-[#F7F2E7]/[0.06]'
+                    ? 'bg-emerald-deep/70 text-ivory-warm border border-gold-champagne/60'
+                    : 'bg-[#101618] text-[#7E8B97] border border-ivory-warm/[0.06]'
                 }`}
               >
                 {st === 'interrupting' ? 'Barge-in' : st}

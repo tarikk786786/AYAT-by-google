@@ -19,6 +19,7 @@ import { BidiText } from '../components/BidiText.tsx';
 import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
 import { Button, EmptyState, MetricItem, MetricStrip, Panel, PanelHeader, StatusToneText } from '../components/ui/Primitives.tsx';
 import { VxeCore3D } from '../components/VxeCore3D.tsx';
+import { WireframeAvatar } from '../components/WireframeAvatar.tsx';
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import { PHASES_92 } from '../data/phases92.ts';
@@ -136,7 +137,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [livePhases, setLivePhases] = useState(PHASES_92);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
-  const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'compact'>(
+  const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact'>(
     appearance.orbLayout === 'compact_orb' ? 'compact' : appearance.orbLayout === 'core_3d' ? 'vxe3d' : 'portrait',
   );
 
@@ -196,10 +197,10 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
 
         <div className="flex flex-wrap items-end justify-between gap-3 px-5 pt-5 sm:px-7">
           <div className="min-w-0">
-            <p className="text-[12px] text-[#C5A46D]">Companion home</p>
+            <p className="text-[12px] text-gold-champagne">Companion home</p>
             <p className="mt-1 text-sm text-[#9AA5B1]">
               {companionMood ? `Mood ${companionMood}` : 'Presence ready'}
-              <span className="mx-2 text-[#C5A46D]">/</span>
+              <span className="mx-2 text-gold-champagne">/</span>
               Hinglish and Urdu
             </p>
           </div>
@@ -217,7 +218,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
         <div className="grid min-w-0 grid-cols-1 xl:grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)]">
           <div className="relative flex min-w-0 flex-col justify-between px-5 pb-5 pt-5 sm:px-7 sm:pb-6">
             <div className="max-w-xl">
-              <h2 className="font-editorial text-[2.6rem] font-medium leading-[1.02] tracking-tight text-[#F7F2E7] sm:text-5xl">
+              <h2 className="font-editorial text-[2.6rem] font-medium leading-[1.02] tracking-tight text-ivory-warm sm:text-5xl">
                 {stateCopy.title}
               </h2>
               <p className="mt-3 max-w-md text-sm leading-6 text-[#9AA5B1]">
@@ -235,6 +236,15 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     audioLevel={audioLevel}
                     reducedMotion={appearance.reducedMotion || visualMode === 'compact'}
                     compact={visualMode === 'compact'}
+                  />
+                ) : visualMode === 'wireframe' ? (
+                  <WireframeAvatar
+                    voiceState={voiceState}
+                    audioLevel={audioLevel}
+                    appearance={appearance}
+                    height={300}
+                    companionMood={companionMood}
+                    telemetry={coreTelemetry}
                   />
                 ) : visualMode === 'vxe3d' ? (
                   <VxeCore3D
@@ -260,10 +270,10 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F7F2E7]/[0.07] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ivory-warm/[0.07] pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => onNavigate('conversation')}>
-                  <MessageSquare className="h-3.5 w-3.5 text-[#C5A46D]" />
+                  <MessageSquare className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Open conversation</span>
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => onNavigate('voice-lab')}>
@@ -275,6 +285,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 {(
                   [
                     ['portrait', '2D portrait'],
+                    ['wireframe', 'Wireframe'],
                     ['vxe2d', 'VXE 2D'],
                     ['vxe3d', 'VXE 3D'],
                     ['compact', 'Compact'],
@@ -296,11 +307,11 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
             </div>
           </div>
 
-          <div className="min-w-0 border-t border-[#F7F2E7]/[0.07] bg-black/10 px-4 py-5 sm:px-6 xl:border-s xl:border-t-0">
+          <div className="min-w-0 border-t border-ivory-warm/[0.07] bg-black/10 px-4 py-5 sm:px-6 xl:border-s xl:border-t-0">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-[12px] text-[#C5A46D]">Live session</p>
-                <h2 className="mt-1 text-base font-semibold text-[#F7F2E7]">Talk to AYAT</h2>
+                <p className="text-[12px] text-gold-champagne">Live session</p>
+                <h2 className="mt-1 text-base font-semibold text-ivory-warm">Talk to AYAT</h2>
               </div>
               <StatusToneText tone={isStreaming ? 'info' : 'muted'}>
                 {isStreaming ? 'Responding' : 'Ready'}
@@ -314,8 +325,8 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     key={message.id}
                     className={
                       message.role === 'user'
-                        ? 'ms-5 rounded-xl border border-[#C5A46D]/18 bg-[#C5A46D]/[0.08] px-3.5 py-3'
-                        : 'me-3 rounded-xl border border-[#F7F2E7]/[0.07] bg-[#182124]/85 px-3.5 py-3'
+                        ? 'ms-5 rounded-xl border border-gold-champagne/18 bg-gold-champagne/[0.08] px-3.5 py-3'
+                        : 'me-3 rounded-xl border border-ivory-warm/[0.07] bg-[#182124]/85 px-3.5 py-3'
                     }
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[#7E8B97]">
@@ -364,15 +375,15 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 dir="auto"
                 aria-label="Message AYAT"
                 placeholder="Write in Hinglish, Hindi, or English…"
-                className="max-h-32 min-h-[54px] w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-[#F7F2E7] outline-none placeholder:text-[#65747B]"
+                className="max-h-32 min-h-[54px] w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-ivory-warm outline-none placeholder:text-[#65747B]"
               />
-              <div className="flex items-center justify-between gap-2 border-t border-[#F7F2E7]/[0.07] px-1 pt-2">
+              <div className="flex items-center justify-between gap-2 border-t border-ivory-warm/[0.07] px-1 pt-2">
                 <label className="flex items-center gap-2 text-[11px] text-[#7E8B97]">
                   <span className="sr-only">Message language</span>
                   <select
                     value={language}
                     onChange={(event) => setLanguage(event.target.value as WrittenLanguage)}
-                    className="rounded-lg border border-[#F7F2E7]/[0.08] bg-[#141D20] px-2 py-1.5 text-[11px] text-[#C9D2D8] outline-none"
+                    className="rounded-lg border border-ivory-warm/[0.08] bg-[#141D20] px-2 py-1.5 text-[11px] text-[#C9D2D8] outline-none"
                     aria-label="Message language"
                   >
                     <option value="hinglish">Hinglish</option>
@@ -418,7 +429,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           label="Providers configured"
           value={<>{configuredCloud}<span className="ms-1 text-base text-[#65747B]">/ {selectedProviders}</span></>}
           hint="Server-side provider credentials"
-          icon={<Cpu className="h-4 w-4 text-[#C5A46D]" />}
+          icon={<Cpu className="h-4 w-4 text-gold-champagne" />}
           onClick={() => onNavigate('provider-hub')}
         />
         <MetricItem
@@ -439,7 +450,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           label="Specification progress"
           value={<>{completedPhases + implementedPhases}<span className="ms-1 text-base text-[#65747B]">/ 92</span></>}
           hint={`${completedPhases} verified, ${implementedPhases} in progress`}
-          icon={<Zap className="h-4 w-4 text-[#C5A46D]" />}
+          icon={<Zap className="h-4 w-4 text-gold-champagne" />}
           onClick={() => onNavigate('phase-tracker')}
         />
       </MetricStrip>
@@ -447,7 +458,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       {capabilities.length > 0 && (
         <Panel className="px-4 py-3.5">
           <div className="mb-2.5 flex items-center justify-between gap-3">
-            <div className="text-sm font-medium text-[#F7F2E7]">Runtime capabilities</div>
+            <div className="text-sm font-medium text-ivory-warm">Runtime capabilities</div>
             <span className="text-[11px] text-[#65747B]">Live capability registry</span>
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -490,10 +501,10 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           />
           <div className="space-y-2 p-4">
             {tasks.length > 0 ? tasks.slice(0, 4).map((task) => (
-              <div key={task.id} className="rounded-xl border border-[#F7F2E7]/[0.07] bg-[#0D1416]/80 p-3">
+              <div key={task.id} className="rounded-xl border border-ivory-warm/[0.07] bg-[#0D1416]/80 p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-[#F7F2E7]">{task.title}</div>
+                    <div className="truncate text-sm font-medium text-ivory-warm">{task.title}</div>
                     <div className="mt-1 truncate text-[11px] text-[#7E8B97]">{task.checkpoint}</div>
                   </div>
                   <StatusToneText tone={task.state === 'running' ? 'healthy' : task.state === 'failed' ? 'danger' : 'info'}>
@@ -501,7 +512,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                   </StatusToneText>
                 </div>
                 <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.07]">
-                  <div className="h-full rounded-full bg-[#C5A46D]" style={{ width: Math.max(0, Math.min(100, task.progress)) + '%' }} />
+                  <div className="h-full rounded-full bg-gold-champagne" style={{ width: Math.max(0, Math.min(100, task.progress)) + '%' }} />
                 </div>
               </div>
             )) : (
@@ -528,7 +539,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           <div className="space-y-2 p-4">
             {pendingApprovals.length > 0 ? pendingApprovals.slice(0, 3).map((approval) => (
               <div key={approval.id} className="rounded-xl border border-amber-300/15 bg-amber-300/[0.035] p-3">
-                <div className="flex items-center gap-2 text-sm font-medium text-[#F7F2E7]">
+                <div className="flex items-center gap-2 text-sm font-medium text-ivory-warm">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   <span className="truncate">{approval.title}</span>
                 </div>
@@ -549,14 +560,14 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
 
         <Panel className="min-w-0 overflow-hidden">
           <PanelHeader
-            title={<span className="inline-flex items-center gap-2"><Terminal className="h-4 w-4 text-[#C5A46D]" />Live activity</span>}
+            title={<span className="inline-flex items-center gap-2"><Terminal className="h-4 w-4 text-gold-champagne" />Live activity</span>}
             subtitle="Canonical gateway events"
             action={<span className="text-[11px] font-mono text-[#65747B]">{events.length} events</span>}
           />
           <div className="space-y-2 p-4">
             {recentEvents.length > 0 ? recentEvents.map((event) => (
-              <div key={event.eventId} className="flex min-w-0 items-start gap-2.5 border-b border-[#F7F2E7]/[0.055] pb-2 last:border-0 last:pb-0">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-[2px] bg-[#C5A46D]" />
+              <div key={event.eventId} className="flex min-w-0 items-start gap-2.5 border-b border-ivory-warm/[0.055] pb-2 last:border-0 last:pb-0">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-[2px] bg-gold-champagne" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[12px] font-medium text-[#C9D2D8]">{event.type}</div>
                   <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-mono text-[#65747B]">
@@ -581,9 +592,9 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
         <PhaseSpecDistributionChart phases={livePhases} />
       </section>
 
-      <section className="grid grid-cols-1 gap-4 rounded-2xl border border-[#F7F2E7]/[0.07] bg-[#12181B] p-4 sm:grid-cols-3 sm:items-center">
+      <section className="grid grid-cols-1 gap-4 rounded-2xl border border-ivory-warm/[0.07] bg-surface p-4 sm:grid-cols-3 sm:items-center">
         <div className="flex items-center gap-2.5">
-          <HardDrive className="h-4 w-4 text-[#C5A46D]" />
+          <HardDrive className="h-4 w-4 text-gold-champagne" />
           <div>
             <div className="text-[11px] text-[#7E8B97]">Host runtime</div>
             <div className="mt-0.5 text-sm text-[#E7E1D4] tabular-nums">
@@ -592,7 +603,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           </div>
         </div>
         <div className="flex items-center gap-2.5">
-          <Radio className="h-4 w-4 text-[#C5A46D]" />
+          <Radio className="h-4 w-4 text-gold-champagne" />
           <div>
             <div className="text-[11px] text-[#7E8B97]">Python authority</div>
             <div className="mt-0.5 text-sm text-[#E7E1D4] font-mono tabular-nums">

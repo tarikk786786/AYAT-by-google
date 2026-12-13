@@ -84,11 +84,11 @@ export function OwnerAuthModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-lg bg-[#103B36] text-[#C5A46D] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-lg bg-emerald-deep text-gold-champagne flex items-center justify-center shrink-0">
               <KeyRound className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-[#F7F2E7]">
+              <h2 className="text-base font-semibold text-ivory-warm">
                 Owner Session &amp; Scrypt Vault
               </h2>
               <div className="flex items-center gap-2 mt-0.5">
@@ -108,15 +108,15 @@ export function OwnerAuthModal({
         </div>
 
         <div className="rounded-lg bg-[#0E1315] border border-white/[0.08] p-3 text-xs text-slate-300 space-y-1 leading-relaxed">
-          <div className="flex items-center gap-1.5 text-[#F7F2E7] font-medium">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#C5A46D]" />
+          <div className="flex items-center gap-1.5 text-ivory-warm font-medium">
+            <ShieldCheck className="h-3.5 w-3.5 text-gold-champagne" />
             <span>Protected Endpoints</span>
           </div>
           <p className="text-slate-400">
             Owner auth guards sensitive controls including{' '}
-            <code className="text-[#C5A46D]">PATCH /api/companion</code>,{' '}
-            <code className="text-[#C5A46D]">POST /api/mcp/servers/:id/probe</code>, and{' '}
-            <code className="text-[#C5A46D]">POST /api/evolve/run</code>. Passcodes are hashed
+            <code className="text-gold-champagne">PATCH /api/companion</code>,{' '}
+            <code className="text-gold-champagne">POST /api/mcp/servers/:id/probe</code>, and{' '}
+            <code className="text-gold-champagne">POST /api/evolve/run</code>. Passcodes are hashed
             with scrypt on the Node/Python backend.
           </p>
         </div>

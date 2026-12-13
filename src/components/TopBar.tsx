@@ -71,33 +71,33 @@ export function TopBar({
   const authUnlocked = !authProtected || Boolean(authStatus?.authenticated);
 
   return (
-    <header className="sticky top-0 z-30 shrink-0 bg-[#101618]/92 backdrop-blur-md border-b border-[#F7F2E7]/[0.08]">
+    <header className="sticky top-0 z-30 shrink-0 bg-[#101618]/92 backdrop-blur-md border-b border-ivory-warm/[0.08]">
       <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileNav}
             aria-label="Open navigation menu"
-            className="lg:hidden p-2 rounded-md text-[#F7F2E7]/80 hover:bg-[#F7F2E7]/[0.06] cursor-pointer shrink-0"
+            className="lg:hidden p-2 rounded-md text-ivory-warm/80 hover:bg-ivory-warm/[0.06] cursor-pointer shrink-0"
           >
             <Menu className="h-5 w-5" />
           </button>
 
           <div className="min-w-0">
-            <h1 className="text-[1.15rem] sm:text-[1.3rem] font-editorial font-semibold text-[#F7F2E7] truncate leading-tight">
+            <h1 className="text-[1.15rem] sm:text-[1.3rem] font-editorial font-semibold text-ivory-warm truncate leading-tight">
               {current?.label ?? 'AYAT Console'}
             </h1>
             <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#7E8B97]">
               <span>{modeLabel}</span>
-              <span className="text-[#C5A46D]">/</span>
+              <span className="text-gold-champagne">/</span>
               <span
                 className={
-                  realtimeTransport === 'ws_connected' ? 'text-emerald-300' : 'text-[#C5A46D]'
+                  realtimeTransport === 'ws_connected' ? 'text-emerald-300' : 'text-gold-champagne'
                 }
               >
                 {transportLabel}
               </span>
-              <span className="text-[#C5A46D]">/</span>
+              <span className="text-gold-champagne">/</span>
               <span className="tabular-nums font-mono">
                 {lastSyncAt
                   ? `Synced ${new Date(lastSyncAt).toLocaleTimeString([], {
@@ -116,9 +116,9 @@ export function TopBar({
             onClick={onCycleUiDirection}
             title="Cycle layout direction"
             aria-label={`Layout direction: ${uiDirection}`}
-            className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] text-ivory-warm/85 bg-[#1B2326] border border-ivory-warm/[0.09] hover:border-gold-champagne/40 cursor-pointer whitespace-nowrap"
           >
-            <Languages className="h-3.5 w-3.5 text-[#C5A46D]" />
+            <Languages className="h-3.5 w-3.5 text-gold-champagne" />
             <span className="uppercase font-mono">{uiDirection}</span>
           </button>
 
@@ -127,14 +127,14 @@ export function TopBar({
             onClick={onOpenConnectionModal}
             className={`hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border ${
               isConnected
-                ? 'bg-[#103B36]/60 text-emerald-300 border-emerald-400/35'
-                : 'bg-[#1B2326] text-[#F7F2E7]/85 border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
+                ? 'bg-emerald-deep/60 text-emerald-300 border-emerald-400/35'
+                : 'bg-[#1B2326] text-ivory-warm/85 border-ivory-warm/[0.09] hover:border-gold-champagne/40'
             }`}
           >
             {isConnected ? (
               <Wifi className="h-3.5 w-3.5" />
             ) : (
-              <WifiOff className="h-3.5 w-3.5 text-[#C5A46D]" />
+              <WifiOff className="h-3.5 w-3.5 text-gold-champagne" />
             )}
             <span>{isConnected ? 'Host live' : 'Connect host'}</span>
           </button>
@@ -147,7 +147,7 @@ export function TopBar({
             className={`hidden md:inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap border ${
               authProtected && !authUnlocked
                 ? 'bg-amber-500/15 text-amber-200 border-amber-400/35'
-                : 'bg-[#1B2326] text-[#F7F2E7]/85 border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
+                : 'bg-[#1B2326] text-ivory-warm/85 border-ivory-warm/[0.09] hover:border-gold-champagne/40'
             }`}
           >
             {authUnlocked ? (
@@ -173,7 +173,7 @@ export function TopBar({
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open command palette"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#F7F2E7]/85 bg-[#1B2326] border border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40 cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-ivory-warm/85 bg-[#1B2326] border border-ivory-warm/[0.09] hover:border-gold-champagne/40 cursor-pointer whitespace-nowrap"
           >
             <Search className="h-3.5 w-3.5 text-[#9AA5B1]" />
             <span className="hidden lg:inline">Search</span>
@@ -187,11 +187,11 @@ export function TopBar({
             aria-label="Toggle AYAT Copilot Inspector"
             className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap border ${
               copilotOpen
-                ? 'bg-[#103B36] text-[#F7F2E7] border-[#C5A46D]/60'
-                : 'bg-[#1B2326] text-[#F7F2E7] border-[#F7F2E7]/[0.09] hover:border-[#C5A46D]/40'
+                ? 'bg-emerald-deep text-ivory-warm border-gold-champagne/60'
+                : 'bg-[#1B2326] text-ivory-warm border-ivory-warm/[0.09] hover:border-gold-champagne/40'
             }`}
           >
-            <PanelRightOpen className="h-3.5 w-3.5 text-[#C5A46D]" />
+            <PanelRightOpen className="h-3.5 w-3.5 text-gold-champagne" />
             <span className="hidden sm:inline">Copilot</span>
           </button>
 
@@ -211,12 +211,12 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenConnectionModal}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-ivory-warm/85 border border-ivory-warm/[0.09] cursor-pointer"
         >
           {isConnected ? (
             <Wifi className="h-3 w-3 text-emerald-300" />
           ) : (
-            <WifiOff className="h-3 w-3 text-[#C5A46D]" />
+            <WifiOff className="h-3 w-3 text-gold-champagne" />
           )}
           <span>{isConnected ? 'Host live' : 'Gateway'}</span>
         </button>
@@ -224,7 +224,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenAuthModal}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-[#F7F2E7]/85 border border-[#F7F2E7]/[0.09] cursor-pointer"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 bg-[#1B2326] text-ivory-warm/85 border border-ivory-warm/[0.09] cursor-pointer"
         >
           {authUnlocked ? (
             <Unlock className="h-3 w-3 text-emerald-300" />

@@ -185,9 +185,9 @@ export function ConversationScreen({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-8.5rem)] min-h-[560px]">
       <Panel className="lg:col-span-3 flex flex-col overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-[#F7F2E7]/[0.08] bg-[#101618] flex items-center justify-between gap-2">
+        <div className="px-4 py-3.5 border-b border-ivory-warm/[0.08] bg-[#101618] flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#F7F2E7]">Sessions</div>
+            <div className="text-sm font-semibold text-ivory-warm">Sessions</div>
             <div className="text-[11px] text-[#7E8B97]">Local conversation threads</div>
           </div>
           <Button
@@ -195,7 +195,7 @@ export function ConversationScreen({
             variant="outline"
             onClick={() => setShowNewThreadInput((v) => !v)}
           >
-            <MessageSquarePlus className="h-3.5 w-3.5 text-[#C5A46D]" />
+            <MessageSquarePlus className="h-3.5 w-3.5 text-gold-champagne" />
             <span>New</span>
           </Button>
         </div>
@@ -217,7 +217,7 @@ export function ConversationScreen({
               value={newThreadDraft}
               onChange={(e) => setNewThreadDraft(e.target.value)}
               placeholder="thread-name"
-              className="flex-1 min-w-0 rounded bg-[#141A1D] border border-white/[0.1] px-2 py-1 text-xs font-mono text-[#F7F2E7] focus:outline-none focus:border-[#C5A46D]"
+              className="flex-1 min-w-0 rounded bg-[#141A1D] border border-white/[0.1] px-2 py-1 text-xs font-mono text-ivory-warm focus:outline-none focus:border-gold-champagne"
             />
             <Button size="sm" variant="primary" type="submit">
               Add
@@ -235,13 +235,13 @@ export function ConversationScreen({
                 onClick={() => onSelectSession(sid)}
                 className={`w-full min-h-10 rounded-lg px-3 py-2 text-start text-sm flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#103B36]/62 text-[#F7F2E7] shadow-[inset_2px_0_0_#C5A46D] font-medium'
-                    : 'text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.04] hover:text-[#F7F2E7]'
+                    ? 'bg-emerald-deep/62 text-ivory-warm shadow-[inset_2px_0_0_#C5A46D] font-medium'
+                    : 'text-[#9AA5B1] hover:bg-ivory-warm/[0.04] hover:text-ivory-warm'
                 }`}
               >
                 <span className="truncate font-mono">{sid}</span>
                 {active && (
-                  <span className="text-[10px] font-mono text-[#C5A46D] tabular-nums">
+                  <span className="text-[10px] font-mono text-gold-champagne tabular-nums">
                     {messages.length}
                   </span>
                 )}
@@ -254,10 +254,10 @@ export function ConversationScreen({
         <div className="p-3 border-t border-white/[0.08] bg-[#0E1315] space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span className="flex items-center gap-1">
-              <Cpu className="h-3 w-3 text-[#C5A46D]" />
+              <Cpu className="h-3 w-3 text-gold-champagne" />
               <span>Primary Brain Provider</span>
             </span>
-            {switchingProvider && <span className="font-mono text-[#C5A46D]">Saving...</span>}
+            {switchingProvider && <span className="font-mono text-gold-champagne">Saving...</span>}
           </div>
           <select
             aria-label="Primary Brain Provider"
@@ -268,7 +268,7 @@ export function ConversationScreen({
               setSwitchingProvider(true);
               void onSelectProvider(nextId).finally(() => setSwitchingProvider(false));
             }}
-            className="w-full rounded-md bg-[#141A1D] border border-white/[0.1] px-2.5 py-1.5 text-xs text-[#F7F2E7] focus:outline-none focus:border-[#C5A46D]"
+            className="w-full rounded-md bg-[#141A1D] border border-white/[0.1] px-2.5 py-1.5 text-xs text-ivory-warm focus:outline-none focus:border-gold-champagne"
           >
             {llmProviders.map((p) => (
               <option key={p.id} value={p.id}>
@@ -282,12 +282,12 @@ export function ConversationScreen({
       {/* Main Assistant-UI Thread Workspace */}
       <Panel className="lg:col-span-9 flex flex-col overflow-hidden">
         {/* Header Bar */}
-        <div className="px-4 py-3.5 border-b border-[#F7F2E7]/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#101618]">
+        <div className="px-4 py-3.5 border-b border-ivory-warm/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#101618]">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-medium text-[#F7F2E7]">{activeSessionId}</span>
-            <span className="text-[#C5A46D]">/</span>
+            <span className="font-medium text-ivory-warm">{activeSessionId}</span>
+            <span className="text-gold-champagne">/</span>
             <StatusToneText tone="healthy">Persisted thread</StatusToneText>
-            <span className="text-[#C5A46D]">/</span>
+            <span className="text-gold-champagne">/</span>
             <StatusToneText tone="info">Voice {voiceState}</StatusToneText>
           </div>
 
@@ -302,7 +302,7 @@ export function ConversationScreen({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search / تلاش / بحث"
                 aria-label="Search conversation transcript"
-                className="w-full sm:w-48 rounded-md bg-[#141A1D] border border-white/[0.08] ps-8 pe-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-[#C5A46D]"
+                className="w-full sm:w-48 rounded-md bg-[#141A1D] border border-white/[0.08] ps-8 pe-2.5 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-gold-champagne"
               />
             </div>
 
@@ -323,7 +323,7 @@ export function ConversationScreen({
                   onClick={() => setLanguage(langId)}
                   className={`px-2.5 py-1 rounded text-xs cursor-pointer ${
                     language === langId
-                      ? 'bg-[#103B36] text-[#F7F2E7] font-medium'
+                      ? 'bg-emerald-deep text-ivory-warm font-medium'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -337,7 +337,7 @@ export function ConversationScreen({
               variant={showRtlDeck ? 'secondary' : 'outline'}
               onClick={() => setShowRtlDeck((v) => !v)}
             >
-              <FlaskConical className="h-3.5 w-3.5 text-[#C5A46D]" />
+              <FlaskConical className="h-3.5 w-3.5 text-gold-champagne" />
               <span>RTL Deck</span>
             </Button>
 
@@ -349,7 +349,7 @@ export function ConversationScreen({
         </div>
 
         {/* Spoken vs Written Policy Note */}
-        <div className="px-4 py-2 bg-[#101618]/80 border-b border-[#F7F2E7]/[0.06] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#9AA5B1]">
+        <div className="px-4 py-2 bg-[#101618]/80 border-b border-ivory-warm/[0.06] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#9AA5B1]">
           <span>
             Written display supports Arabic Naskh and Urdu Nastaliq. Spoken output stays Hinglish and Urdu.
           </span>
@@ -365,7 +365,7 @@ export function ConversationScreen({
         {showRtlDeck && (
           <div className="px-4 py-3 bg-[#10181B] border-b border-white/[0.08] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-[#F7F2E7]">
+              <div className="text-xs font-semibold text-ivory-warm">
                 Arabic, Urdu &amp; Mixed-Direction Verification Phrases
               </div>
               <div className="flex items-center gap-2">
@@ -399,7 +399,7 @@ export function ConversationScreen({
                   onClick={() => onSendMessage(sample.text, sample.writtenLanguage)}
                   className="rounded-lg bg-[#0E1315] hover:bg-white/[0.05] border border-white/[0.08] p-2.5 text-start space-y-1 cursor-pointer transition-colors"
                 >
-                  <div className="text-[10px] font-mono uppercase text-[#C5A46D] flex items-center justify-between">
+                  <div className="text-[10px] font-mono uppercase text-gold-champagne flex items-center justify-between">
                     <span>{sample.label}</span>
                     <span className="text-slate-500">dir=&quot;{sample.expectedDir}&quot;</span>
                   </div>
@@ -407,7 +407,7 @@ export function ConversationScreen({
                     text={sample.text}
                     languageHint={sample.writtenLanguage}
                     as="div"
-                    className="text-xs text-[#F7F2E7]"
+                    className="text-xs text-ivory-warm"
                   />
                 </button>
               ))}
@@ -451,18 +451,18 @@ export function ConversationScreen({
                   <div
                     className={`max-w-[42rem] rounded-2xl px-4 py-3 text-sm border ${
                       msg.role === 'user'
-                        ? 'bg-[#103B36]/50 border-[#C5A46D]/30 text-[#F7F2E7]'
+                        ? 'bg-emerald-deep/50 border-gold-champagne/30 text-ivory-warm'
                         : msg.role === 'system'
                           ? 'bg-amber-500/10 border-amber-400/25 text-amber-200 text-xs'
-                          : 'bg-[#101618] border-[#F7F2E7]/[0.08] text-[#E7E1D4]'
+                          : 'bg-[#101618] border-ivory-warm/[0.08] text-[#E7E1D4]'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-4 text-[11px] text-[#7E8B97] mb-1.5">
                       <span>
                         {msg.role === 'user' ? 'You' : msg.role === 'assistant' ? 'AYAT' : 'System'}
-                        <span className="mx-1.5 text-[#C5A46D]">/</span>
+                        <span className="mx-1.5 text-gold-champagne">/</span>
                         <span className="font-mono">{msg.providerUsed ?? 'Python brain'}</span>
-                        <span className="mx-1.5 text-[#C5A46D]">/</span>
+                        <span className="mx-1.5 text-gold-champagne">/</span>
                         {scriptLabel.toLowerCase()}
                       </span>
                       <span className="shrink-0 tabular-nums">
@@ -486,7 +486,7 @@ export function ConversationScreen({
                             key={tool.name}
                             className="flex items-center gap-2 text-[11px] font-mono text-slate-400"
                           >
-                            <Wrench className="h-3 w-3 text-[#C5A46D] shrink-0" />
+                            <Wrench className="h-3 w-3 text-gold-champagne shrink-0" />
                             <span className="text-slate-300">{tool.name}</span>
                             <span>· {tool.summary}</span>
                           </div>
@@ -553,7 +553,7 @@ export function ConversationScreen({
         {/* Rich Multi-line Composer */}
         <form
           onSubmit={handleSubmit}
-          className="p-3.5 border-t border-[#F7F2E7]/[0.08] bg-[#101618] flex items-end gap-2"
+          className="p-3.5 border-t border-ivory-warm/[0.08] bg-[#101618] flex items-end gap-2"
         >
           <textarea
             rows={2}
@@ -569,7 +569,7 @@ export function ConversationScreen({
                   ? 'اردو یا رومن اردو میں پیغام لکھیں... (Enter سے بھیجیں)'
                   : 'Message AYAT in Hinglish or Urdu. Enter sends, Shift+Enter adds a line.'
             }
-            className={`flex-1 min-h-[72px] resize-none rounded-xl bg-[#0B1012] border border-[#F7F2E7]/[0.1] px-3.5 py-2.5 text-sm text-[#F7F2E7] placeholder:text-[#65747B] focus:outline-none focus:border-[#C5A46D] ${composerProfile.fontClass}`}
+            className={`flex-1 min-h-[72px] resize-none rounded-xl bg-obsidian border border-ivory-warm/[0.1] px-3.5 py-2.5 text-sm text-ivory-warm placeholder:text-[#65747B] focus:outline-none focus:border-gold-champagne ${composerProfile.fontClass}`}
           />
           <div className="flex items-center gap-2 shrink-0">
             {isStreaming && onCancelStream && (

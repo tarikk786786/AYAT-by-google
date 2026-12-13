@@ -3457,6 +3457,9 @@ async function startServer() {
     const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true' || isRunningInCloudContainer();
     const vite = await createViteServer({
+      // Anchor Vite to this file's directory so the gateway works regardless
+      // of the cwd it was launched from (IDE preview runners, shortcuts, PM2).
+      root: __dirname,
       server: { middlewareMode: true, hmr: disableHmr ? false : undefined },
       appType: 'spa',
     });

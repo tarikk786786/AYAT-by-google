@@ -146,7 +146,7 @@ import type {
 const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: 'cyan',
+  accent: 'gold', // Champagne Gold — AYAT brand default (was mislabeled 'cyan')
   orbLayout: 'avatar_core',
   glowIntensity: 'balanced',
   particlesEnabled: true,
@@ -203,7 +203,16 @@ export default function App() {
     try {
       const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
       if (!raw) return DEFAULT_APPEARANCE;
-      return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+      const parsed = { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) } as AppearanceConfig;
+      // Migrate legacy mislabeled accents to honest brand equivalents:
+      // old 'cyan' rendered gold, old 'violet' rendered emerald, old 'blue' rendered mint.
+      const legacyAccentMap: Record<string, AppearanceConfig['accent']> = {
+        cyan: 'gold',
+        violet: 'emerald',
+        blue: 'cyan',
+      };
+      if (legacyAccentMap[parsed.accent]) parsed.accent = legacyAccentMap[parsed.accent];
+      return parsed;
     } catch {
       return DEFAULT_APPEARANCE;
     }

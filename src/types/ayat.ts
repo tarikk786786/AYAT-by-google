@@ -484,7 +484,10 @@ export interface SupervisorDiagnosticsPayload {
 }
 
 export interface AppearanceConfig {
-  accent: 'cyan' | 'violet' | 'blue';
+  // Brand-first accents. 'gold' is the AYAT default (Champagne Gold #C5A46D);
+  // the rest are Appearance presets. NOTE: legacy values 'cyan'|'violet'|'blue'
+  // existed with mismatched colors (cyan rendered gold) — migrated in App.tsx.
+  accent: 'gold' | 'emerald' | 'ivory' | 'cyan' | 'violet' | 'blue';
   orbLayout: 'core_3d' | 'command_hud' | 'compact_orb' | 'avatar_core' | 'minimal';
   glowIntensity: 'low' | 'balanced' | 'high';
   particlesEnabled: boolean;

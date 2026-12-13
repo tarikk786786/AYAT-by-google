@@ -18,13 +18,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#C5A46D] text-[#101415] hover:bg-[#D4B680] font-semibold shadow-none border border-[#D9BD8B]/40',
+    'bg-gold-champagne text-[#101415] hover:bg-[#D4B680] font-semibold shadow-none border border-[#D9BD8B]/40',
   secondary:
-    'bg-[#1B2326] text-[#F7F2E7] hover:bg-[#222D31] border border-[#C5A46D]/25 font-medium',
+    'bg-[#1B2326] text-ivory-warm hover:bg-[#222D31] border border-gold-champagne/25 font-medium',
   outline:
-    'bg-transparent text-[#F7F2E7]/90 border border-[#F7F2E7]/14 hover:bg-[#103B36]/45 hover:border-[#C5A46D]/45 font-medium',
+    'bg-transparent text-ivory-warm/90 border border-ivory-warm/14 hover:bg-emerald-deep/45 hover:border-gold-champagne/45 font-medium',
   ghost:
-    'bg-transparent text-[#9AA5B1] hover:bg-[#F7F2E7]/[0.06] hover:text-[#F7F2E7] font-medium',
+    'bg-transparent text-[#9AA5B1] hover:bg-ivory-warm/[0.06] hover:text-ivory-warm font-medium',
   danger:
     'bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 font-medium',
 };
@@ -47,7 +47,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-[background-color,border-color,color,transform] duration-150 ease-out cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0B1012]',
+        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-[background-color,border-color,color,transform] duration-150 ease-out cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-champagne/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0B1012]',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,
@@ -61,7 +61,7 @@ export function Panel({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <section
       className={cn(
-        'min-w-0 rounded-2xl bg-[#12181B] border border-[#F7F2E7]/[0.08] text-[#F7F2E7]',
+        'min-w-0 rounded-2xl bg-surface border border-ivory-warm/[0.08] text-ivory-warm',
         className,
       )}
       {...props}
@@ -83,12 +83,12 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        'px-4 py-3.5 border-b border-[#F7F2E7]/[0.07] bg-[#101618]/80 flex flex-wrap items-center justify-between gap-2',
+        'px-4 py-3.5 border-b border-ivory-warm/[0.07] bg-[#101618]/80 flex flex-wrap items-center justify-between gap-2',
         className,
       )}
     >
       <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-[#F7F2E7] truncate">{title}</h2>
+        <h2 className="text-sm font-semibold text-ivory-warm truncate">{title}</h2>
         {subtitle && <p className="text-xs text-[#9AA5B1] mt-0.5 leading-5">{subtitle}</p>}
       </div>
       {action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
@@ -100,7 +100,7 @@ export function TextInput({ className, ...props }: InputHTMLAttributes<HTMLInput
   return (
     <input
       className={cn(
-        'w-full rounded-lg bg-[#0B1012] border border-[#F7F2E7]/[0.11] px-3 py-2 text-sm text-[#F7F2E7] placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-[#C5A46D] focus-visible:ring-1 focus-visible:ring-[#C5A46D]/45',
+        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-3 py-2 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
         className,
       )}
       {...props}
@@ -112,7 +112,7 @@ export function TextArea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   return (
     <textarea
       className={cn(
-        'w-full rounded-lg bg-[#0B1012] border border-[#F7F2E7]/[0.11] px-3 py-2 text-sm text-[#F7F2E7] placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-[#C5A46D] focus-visible:ring-1 focus-visible:ring-[#C5A46D]/45',
+        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-3 py-2 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
         className,
       )}
       {...props}
@@ -124,7 +124,7 @@ export function SelectInput({ className, ...props }: SelectHTMLAttributes<HTMLSe
   return (
     <select
       className={cn(
-        'w-full rounded-lg bg-[#0B1012] border border-[#F7F2E7]/[0.11] px-2.5 py-2 text-sm text-[#F7F2E7] transition-colors focus:outline-none focus:border-[#C5A46D] focus-visible:ring-1 focus-visible:ring-[#C5A46D]/45',
+        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-2.5 py-2 text-sm text-ivory-warm transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
         className,
       )}
       {...props}
@@ -147,7 +147,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="tablist"
       className={cn(
-        'inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B1012] border border-[#F7F2E7]/[0.08]',
+        'inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-obsidian border border-ivory-warm/[0.08]',
         className,
       )}
     >
@@ -163,8 +163,8 @@ export function SegmentedTabs<T extends string>({
             className={cn(
               'inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 text-xs rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.97]',
               active
-                ? 'bg-[#103B36]/65 text-[#F7F2E7] border border-[#C5A46D]/45 font-medium'
-                : 'text-[#9AA5B1] hover:text-[#F7F2E7]',
+                ? 'bg-emerald-deep/65 text-ivory-warm border border-gold-champagne/45 font-medium'
+                : 'text-[#9AA5B1] hover:text-ivory-warm',
             )}
           >
             {opt.icon}
@@ -193,7 +193,7 @@ export function StatusToneText({
         : tone === 'danger'
           ? 'text-rose-300'
           : tone === 'info'
-            ? 'text-[#C5A46D]'
+            ? 'text-gold-champagne'
             : 'text-[#9AA5B1]';
 
   return (
@@ -219,12 +219,12 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'rounded-xl bg-[#12181B] border border-[#F7F2E7]/[0.08] px-6 py-10 text-center flex flex-col items-center justify-center gap-2.5',
+        'rounded-xl bg-surface border border-ivory-warm/[0.08] px-6 py-10 text-center flex flex-col items-center justify-center gap-2.5',
         className,
       )}
     >
-      {icon && <div className="text-[#C5A46D]/70">{icon}</div>}
-      <div className="text-sm font-medium text-[#F7F2E7]">{title}</div>
+      {icon && <div className="text-gold-champagne/70">{icon}</div>}
+      <div className="text-sm font-medium text-ivory-warm">{title}</div>
       <p className="text-xs text-[#9AA5B1] max-w-md leading-relaxed">{description}</p>
       {action && <div className="pt-1">{action}</div>}
     </div>
@@ -260,7 +260,7 @@ export function MetricItem({
         <span>{label}</span>
         {icon}
       </div>
-      <div className="mt-2 font-display text-[1.85rem] leading-none font-medium tabular-nums text-[#F7F2E7]">
+      <div className="mt-2 font-display text-[1.85rem] leading-none font-medium tabular-nums text-ivory-warm">
         {value}
       </div>
       <div className="mt-2 text-[11px] leading-4 text-[#7E8B97]">{hint}</div>
