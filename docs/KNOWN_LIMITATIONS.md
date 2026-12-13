@@ -7,10 +7,12 @@ Per AYAT's zero-fake-success policy, every item below is documented from the cur
    - `qwen2.5:3b` is now loaded. `/api/chat` and `/api/chat/stream` returned live Ollama replies on this host.
    - The small local model can still produce awkward Hinglish. AYAT now rejects Devanagari and unsolicited Namaskar/Namaste replies and retries once. If the retry still breaks the language rule, the model text is kept and the UI reports the policy miss.
    - Closing the browser mid-stream cancels the turn. The user message stays in history and no assistant reply is stored.
-2. **Local speech output (`BLOCKED_BY_VOICE_LICENSE_AND_ASSETS`):**
+2. **Local speech output (`PARTIAL`):**
    - Faster-Whisper can transcribe a local WAV fixture on this host.
-   - Piper is not ready. No Hinglish or Urdu voice with a fully reviewed license chain was configured, and AYAT does not substitute another language's voice.
-   - `/api/voice/synthesize` returns `not_configured` until a reviewed local voice and Piper runtime are present.
+   - English Indian female speech can use the installed Windows voice Microsoft Heera when synthesis is requested. That produces a local WAV. Speaker playback and hardware listening remain unverified.
+   - Hindi and Hinglish still have no local Indian female voice. Heera is English-only and is not used as a Hindi or Hinglish substitute.
+   - Piper is not ready. Priyamvada and other Hindi Piper voices were not installed because their dataset license chain is not fully cleared.
+   - `/api/voice/synthesize` returns `not_configured` for Hindi, Hinglish, and Urdu until a reviewed local voice is present.
 3. **Microphone and speaker acceptance (`NOT_HARDWARE_VERIFIED`):**
    - Windows audio devices were detected and the default microphone stream opened.
    - Captured microphone levels stayed near silence, and local STT returned `no_speech_detected` for those captures.

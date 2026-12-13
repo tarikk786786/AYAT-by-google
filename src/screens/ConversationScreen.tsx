@@ -311,6 +311,8 @@ export function ConversationScreen({
               {(
                 [
                   ['hinglish', 'Hinglish'],
+                  ['hindi', 'Hindi'],
+                  ['english', 'English'],
                   ['urdu', 'Urdu (اردو)'],
                   ['arabic', 'Arabic (العربية)'],
                 ] as const

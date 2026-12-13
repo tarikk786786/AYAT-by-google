@@ -12,7 +12,7 @@ import type {
   VoiceState,
 } from '../types/ayat.ts';
 
-export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'urdu'] as const;
+export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'hindi', 'english', 'urdu'] as const;
 
 export const DEFAULT_VAD_SETTINGS: VadSettings = {
   engine: 'silero_vad',
@@ -30,7 +30,7 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
 
 /**
  * Enforces the mandatory AYAT spoken-language contract:
- * Only Hinglish and Urdu are permitted for spoken output/input.
+ * Hinglish, Hindi, English and Urdu are permitted for spoken output/input.
  */
 export function validateSpokenLanguage(candidate: string): {
   valid: boolean;
@@ -38,12 +38,12 @@ export function validateSpokenLanguage(candidate: string): {
   error?: string;
 } {
   const clean = candidate.trim().toLowerCase();
-  if (clean === 'hinglish' || clean === 'urdu') {
+  if (clean === 'hinglish' || clean === 'hindi' || clean === 'english' || clean === 'urdu') {
     return { valid: true, normalized: clean };
   }
   return {
     valid: false,
-    error: `Spoken language "${candidate}" is blocked by AYAT policy. Only Hinglish and Urdu are permitted.`,
+    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.`,
   };
 }
 

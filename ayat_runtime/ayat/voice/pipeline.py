@@ -196,7 +196,7 @@ class TrueBargeInController:
         if "spokenLanguage" in payload:
             ok, norm, err = validate_spoken_language(str(payload["spokenLanguage"]))
             if not ok:
-                raise ValueError(err or "Only Hinglish and Urdu are supported for spoken audio.")
+                raise ValueError(err or "Only Hinglish, Hindi, English and Urdu are supported for spoken audio.")
             self.vad.spoken_language = norm
         if "threshold" in payload and payload["threshold"] is not None:
             self.vad.threshold = max(0.05, min(0.98, float(payload["threshold"])))  # type: ignore[arg-type]
@@ -272,7 +272,7 @@ class TrueBargeInController:
         return {
             "state": self.state,
             "spokenLanguage": self.vad.spoken_language,
-            "allowedSpokenLanguages": ["hinglish", "urdu"],
+            "allowedSpokenLanguages": ["hinglish", "hindi", "english", "urdu"],
             "vadEngine": self.vad.engine,
             "threshold": self.vad.threshold,
             "minSpeechMs": self.vad.min_speech_ms,

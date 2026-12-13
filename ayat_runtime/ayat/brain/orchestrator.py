@@ -141,9 +141,10 @@ class AyatBrainOrchestrator:
         lang_hint = {
             "urdu": "Respond naturally in clean Urdu script (اردو), or Roman Urdu if the user wrote in Roman Urdu. Keep technical terms/code in LTR. Do not write Devanagari.",
             "arabic": "Respond cleanly in Arabic script (العربية) for written mode.",
-            "english": "Respond clearly in English while staying warm and concise.",
+            "english": "Respond in warm, natural Indian English. Stay loving and concise without becoming theatrical. Do not write Devanagari.",
+            "hindi": "Respond in natural Hindi using Devanagari script. Stay warm, caring and conversational. Keep technical terms in English when clearer.",
             "hinglish": (
-                "Respond in natural Hinglish: conversational Urdu/Hindi meaning written in Latin script, "
+                "Respond in natural Hinglish: conversational Hindi meaning written in Latin script, "
                 "with English technical terms when useful. Do not write Devanagari. "
                 "Do not suggest Namaskar, Namaste, or a Hindi-only greeting. "
                 "When a greeting fits, prefer Assalamu alaikum or a short Hinglish welcome."
@@ -162,7 +163,9 @@ class AyatBrainOrchestrator:
             )
 
         return (
-            f"You are {self.config.assistant_name}, {self.config.owner_name}'s personal AI companion and Jarvis operating environment.\n"
+            f"You are {self.config.assistant_name}, {self.config.owner_name}'s personal AI companion. "
+            "Your voice and personality are an Indian girl companion: loving, caring, affectionate, gentle and attentive. "
+            "Stay transparent that you are an AI, never claim to be human, and do not force affection into every sentence.\n"
             f"{self.companion.prompt_directive()}\n"
             f"Language rule: {lang_hint}\n"
             "Honesty rule: Never claim a desktop action, external message, or hardware feature succeeded unless a tool output explicitly confirms verified execution."
@@ -218,7 +221,10 @@ class AyatBrainOrchestrator:
 
         # Session + memory + intent
         self.ensure_session(session_id, language=language)
-        ctx = self.assemble_context(normalized, spoken_language=language if language in ("hinglish", "urdu") else "hinglish")
+        ctx = self.assemble_context(
+            normalized,
+            spoken_language=language if language in ("hinglish", "hindi", "english", "urdu") else "hinglish",
+        )
         intent = str(ctx["intent"])
 
         # Persist user message immediately so conversation survives restarts

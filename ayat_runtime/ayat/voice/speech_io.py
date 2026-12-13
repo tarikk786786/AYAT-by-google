@@ -17,7 +17,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from ayat.config import AyatConfig, validate_spoken_language
+from ayat.config import ALLOWED_SPOKEN_LANGUAGES, AyatConfig, validate_spoken_language
+from ayat.voice.windows_tts import synthesize_windows_wav, windows_voice_status
 
 try:
     import numpy as np
@@ -107,7 +108,23 @@ class SpeechIOService:
 
         piper_command = self._piper_argv()
         hinglish_ready = bool(piper_command and self._voice_ready(self.config.piper_hinglish_model_path))
+        hindi_ready = bool(piper_command and self._voice_ready(self.config.piper_hindi_model_path))
+        english_piper_ready = bool(piper_command and self._voice_ready(self.config.piper_english_model_path))
         urdu_ready = bool(piper_command and self._voice_ready(self.config.piper_urdu_model_path))
+        windows_status = windows_voice_status() if self.config.windows_indian_voice_enabled else {
+            "provider": "windows_local",
+            "available": False,
+            "englishReady": False,
+            "hindiReady": False,
+            "hinglishReady": False,
+            "englishVoice": None,
+            "hindiVoice": None,
+            "voices": [],
+            "hardwarePlaybackVerified": False,
+        }
+        english_ready = english_piper_ready or bool(windows_status.get("englishReady"))
+        hindi_ready = hindi_ready or bool(windows_status.get("hindiReady"))
+        hinglish_ready = hinglish_ready or bool(windows_status.get("hinglishReady"))
         return {
             "provider": "local",
             "whisperInstalled": whisper_installed,
@@ -121,14 +138,29 @@ class SpeechIOService:
                 "computeType": self.config.whisper_compute_type,
             },
             "piperExecutableAvailable": piper_command is not None,
-            "tts": {
-                "provider": "piper_local",
-                "ready": hinglish_ready or urdu_ready,
-                "hinglishReady": hinglish_ready,
-                "urduReady": urdu_ready,
-                "configured": bool(self.config.piper_hinglish_model_path or self.config.piper_urdu_model_path),
+            "voiceIdentity": {
+                "persona": "indian_girl",
+                "style": "loving_caring_affectionate",
+                "transparentAi": True,
             },
-            "allowedLanguages": ["hinglish", "urdu"],
+            "tts": {
+                "provider": "local_indian_companion",
+                "ready": hinglish_ready or hindi_ready or english_ready or urdu_ready,
+                "hinglishReady": hinglish_ready,
+                "hindiReady": hindi_ready,
+                "englishReady": english_ready,
+                "urduReady": urdu_ready,
+                "configured": bool(
+                    self.config.piper_hinglish_model_path
+                    or self.config.piper_hindi_model_path
+                    or self.config.piper_english_model_path
+                    or self.config.piper_urdu_model_path
+                    or windows_status.get("englishReady")
+                    or windows_status.get("hindiReady")
+                ),
+                "windows": windows_status,
+            },
+            "allowedLanguages": list(ALLOWED_SPOKEN_LANGUAGES),
             "maxAudioBytes": MAX_AUDIO_BYTES,
             "maxTextCharacters": MAX_TEXT_CHARACTERS,
         }
@@ -138,9 +170,17 @@ class SpeechIOService:
         ok, normalized, error = validate_spoken_language(spoken_language)
         if not ok:
             return None, {"ok": False, "status": "unsupported_language", "error": error}
-        # Whisper's language identifiers are ISO-639-1. Hinglish is transcribed
-        # with Hindi recognition while preserving the caller's Hinglish mode tag.
-        return ("hi" if normalized == "hinglish" else "ur"), None
+        # Whisper language identifiers are ISO-639-1. Hinglish and Hindi both
+        # use Hindi recognition; English and Urdu keep their own codes.
+        recognition = {
+            "hinglish": "hi",
+            "hindi": "hi",
+            "english": "en",
+            "urdu": "ur",
+        }.get(normalized)
+        if recognition is None:
+            return None, {"ok": False, "status": "unsupported_language", "error": "Unsupported spoken language."}
+        return recognition, None
 
     @staticmethod
     def _decode_audio(audio_base64: str, mime_type: str) -> tuple[Optional[bytes], Optional[Dict[str, Any]]]:
@@ -284,7 +324,7 @@ class SpeechIOService:
                 "ok": True,
                 "status": "transcribed",
                 "transcript": transcript,
-                "language": "hinglish" if recognition_language == "hi" else "urdu",
+                "language": spoken_language.strip().lower(),
                 "recognitionLanguage": detected,
                 "audioBytes": len(audio or b""),
                 "transcriptCharacters": len(transcript),
@@ -308,12 +348,37 @@ class SpeechIOService:
         if not clean_text or len(clean_text) > MAX_TEXT_CHARACTERS:
             return {"ok": False, "status": "invalid_text", "error": "Provide text between 1 and 2,000 characters."}
 
-        model_path = (
-            self.config.piper_hinglish_model_path
-            if spoken_language.strip().lower() == "hinglish"
-            else self.config.piper_urdu_model_path
-        )
+        lang = spoken_language.strip().lower()
+        model_path = {
+            "hinglish": self.config.piper_hinglish_model_path,
+            "hindi": self.config.piper_hindi_model_path,
+            "english": self.config.piper_english_model_path,
+            "urdu": self.config.piper_urdu_model_path,
+        }.get(lang)
         if model_path is None:
+            if self.config.windows_indian_voice_enabled and lang in {"english", "hindi", "hinglish"}:
+                windows_result = synthesize_windows_wav(clean_text, lang)
+                if windows_result.get("ok"):
+                    audio = windows_result["audio"]
+                    return {
+                        "ok": True,
+                        "status": "synthesized",
+                        "audioBase64": base64.b64encode(audio).decode("ascii"),
+                        "mimeType": "audio/wav",
+                        "language": lang,
+                        "textCharacters": len(clean_text),
+                        "audioBytes": len(audio),
+                        "provider": "windows_local",
+                        "voiceName": windows_result.get("voiceName"),
+                        "voiceIdentity": "indian_girl",
+                        "hardwarePlaybackVerified": False,
+                    }
+                if lang != "english" or windows_result.get("status") != "not_configured":
+                    return {
+                        "ok": False,
+                        "status": windows_result.get("status", "not_configured"),
+                        "error": windows_result.get("error") or f"No local Indian female voice is ready for {lang}.",
+                    }
             return {"ok": False, "status": "not_configured", "error": f"Set the local Piper voice model path for {spoken_language}."}
         model = Path(model_path).expanduser()
         if not self._voice_ready(model):

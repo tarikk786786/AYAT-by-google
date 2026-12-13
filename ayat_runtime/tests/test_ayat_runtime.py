@@ -102,7 +102,9 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertTrue(validate_spoken_language("hinglish")[0])
         self.assertTrue(validate_spoken_language("Urdu")[0])
         self.assertFalse(validate_spoken_language("arabic")[0])
-        self.assertFalse(validate_spoken_language("hindi")[0])
+        self.assertTrue(validate_spoken_language("hindi")[0])
+        self.assertTrue(validate_spoken_language("english")[0])
+        self.assertFalse(validate_spoken_language("odia")[0])
         self.assertFalse(validate_spoken_language("odia")[0])
 
         self.rt.voice.vad.wake_word_enabled = True
@@ -764,7 +766,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         )
         self.assertEqual(
             companion_reply_policy_violation("नमस्कार, कैसे हो?", "hinglish"),
-            "devanagari_outside_hinglish_urdu_contract",
+            "devanagari_outside_selected_language_contract",
         )
         self.assertEqual(
             companion_reply_policy_violation(

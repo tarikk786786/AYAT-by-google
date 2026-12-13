@@ -30,14 +30,30 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_status_reports_unconfigured_adapters_without_crashing(self) -> None:
-        with patch.object(self.service, "_module_available", return_value=False):
+        with patch.object(self.service, "_module_available", return_value=False), patch(
+            "ayat.voice.speech_io.windows_voice_status",
+            return_value={
+                "provider": "windows_local",
+                "available": False,
+                "englishReady": False,
+                "hindiReady": False,
+                "hinglishReady": False,
+                "englishVoice": None,
+                "hindiVoice": None,
+                "voices": [],
+                "hardwarePlaybackVerified": False,
+            },
+        ):
             status = self.service.status()
         self.assertFalse(status["sttReady"])
         self.assertFalse(status["piperExecutableAvailable"])
+        self.assertFalse(status["tts"]["hinglishReady"])
+        self.assertFalse(status["tts"]["hindiReady"])
+        self.assertFalse(status["tts"]["urduReady"])
         self.assertFalse(status["tts"]["ready"])
 
     def test_transcription_rejects_invalid_language_and_audio(self) -> None:
-        bad_language = self.service.transcribe_base64("YQ==", "audio/webm", "english")
+        bad_language = self.service.transcribe_base64("YQ==", "audio/webm", "odia")
         self.assertEqual(bad_language["status"], "unsupported_language")
         bad_audio = self.service.transcribe_base64("not-base64", "audio/webm", "urdu")
         self.assertEqual(bad_audio["status"], "invalid_audio")
@@ -156,6 +172,32 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.assertEqual(args[1:3], ["-m", "piper_tts"])
         self.assertIn("-f", args)
         self.assertNotIn("--output_file", args)
+
+    def test_hindi_and_hinglish_never_use_an_english_voice(self) -> None:
+        result = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "not_configured")
+        hinglish = self.service.synthesize_base64("Assalamu alaikum, kaise ho?", "hinglish")
+        self.assertFalse(hinglish["ok"])
+        self.assertEqual(hinglish["status"], "not_configured")
+
+    def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
+        from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
+
+        status = windows_voice_status()
+        selected = select_indian_female_voice("english")
+        if not status.get("englishReady") or selected is None:
+            result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "not_configured")
+            return
+        self.assertIn("heera", str(selected.get("name", "")).lower())
+        result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["provider"], "windows_local")
+        self.assertEqual(result["voiceIdentity"], "indian_girl")
+        self.assertTrue(base64.b64decode(result["audioBase64"]).startswith(b"RIFF"))
+        self.assertFalse(result["hardwarePlaybackVerified"])
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"

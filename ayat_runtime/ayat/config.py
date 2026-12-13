@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
-ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "urdu")
+ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "hindi", "english", "urdu")
 
 
 def _resolve_assistant_name(raw: Optional[str]) -> str:
@@ -34,7 +34,7 @@ def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
     return (
         False,
         "hinglish",
-        f'Spoken language "{candidate}" is blocked by AYAT policy. Only Hinglish and Urdu are permitted.',
+        f'Spoken language "{candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.',
     )
 
 
@@ -63,7 +63,10 @@ class AyatConfig:
     whisper_compute_type: str = "int8"
     piper_executable: str = "piper"
     piper_hinglish_model_path: Optional[Path] = None
+    piper_hindi_model_path: Optional[Path] = None
+    piper_english_model_path: Optional[Path] = None
     piper_urdu_model_path: Optional[Path] = None
+    windows_indian_voice_enabled: bool = True
     ollama_required: bool = False
 
     @classmethod
@@ -96,7 +99,10 @@ class AyatConfig:
             whisper_compute_type=(src.get("AYAT_WHISPER_COMPUTE_TYPE") or "int8").strip().lower(),
             piper_executable=(src.get("AYAT_PIPER_EXECUTABLE") or "piper").strip() or "piper",
             piper_hinglish_model_path=Path(src["AYAT_PIPER_HINGLISH_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_HINGLISH_MODEL_PATH", "").strip() else None,
+            piper_hindi_model_path=Path(src["AYAT_PIPER_HINDI_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_HINDI_MODEL_PATH", "").strip() else None,
+            piper_english_model_path=Path(src["AYAT_PIPER_ENGLISH_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_ENGLISH_MODEL_PATH", "").strip() else None,
             piper_urdu_model_path=Path(src["AYAT_PIPER_URDU_MODEL_PATH"]).expanduser() if src.get("AYAT_PIPER_URDU_MODEL_PATH", "").strip() else None,
+            windows_indian_voice_enabled=src.get("AYAT_WINDOWS_INDIAN_VOICE", "true").strip().lower() not in ("0", "false", "no", "off"),
         )
 
     def public_summary(self) -> Dict[str, object]:
@@ -119,7 +125,10 @@ class AyatConfig:
                 "whisperComputeType": self.whisper_compute_type,
                 "piperExecutableConfigured": bool(self.piper_executable),
                 "hinglishVoiceConfigured": bool(self.piper_hinglish_model_path),
+                "hindiVoiceConfigured": bool(self.piper_hindi_model_path),
+                "englishVoiceConfigured": bool(self.piper_english_model_path),
                 "urduVoiceConfigured": bool(self.piper_urdu_model_path),
+                "windowsIndianVoiceEnabled": self.windows_indian_voice_enabled,
             },
             "ollamaRequired": False,
         }

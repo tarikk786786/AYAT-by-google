@@ -363,7 +363,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 rows={2}
                 dir="auto"
                 aria-label="Message AYAT"
-                placeholder="Write in Hinglish or Urdu…"
+                placeholder="Write in Hinglish, Hindi, or English…"
                 className="max-h-32 min-h-[54px] w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-[#F7F2E7] outline-none placeholder:text-[#65747B]"
               />
               <div className="flex items-center justify-between gap-2 border-t border-[#F7F2E7]/[0.07] px-1 pt-2">
@@ -376,6 +376,8 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     aria-label="Message language"
                   >
                     <option value="hinglish">Hinglish</option>
+                    <option value="hindi">Hindi</option>
+                    <option value="english">English</option>
                     <option value="urdu">Urdu</option>
                   </select>
                   <span className="hidden sm:inline">Enter sends, Shift+Enter adds a line</span>

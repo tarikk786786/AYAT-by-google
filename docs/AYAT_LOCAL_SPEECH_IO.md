@@ -7,7 +7,7 @@ AYAT's local speech adapter is optional and never downloads model weights or fal
 - Install the optional packages from `ayat_runtime/requirements.txt` in the local Python environment.
 - Set `AYAT_WHISPER_MODEL_PATH` to an existing CTranslate2 Faster-Whisper model directory.
 - Set `AYAT_WHISPER_DEVICE` to `cpu`, `cuda`, or `auto`; the default is CPU with INT8 compute.
-- Hinglish mode uses Whisper's Hindi recognition code (`hi`); Urdu uses `ur`.
+- Hinglish and Hindi use Whisper's Hindi recognition code (`hi`); English uses `en`; Urdu uses `ur`.
 
 ## Configure Piper (TTS)
 
@@ -15,6 +15,7 @@ AYAT's local speech adapter is optional and never downloads model weights or fal
 - Set `AYAT_PIPER_HINGLISH_MODEL_PATH` and `AYAT_PIPER_URDU_MODEL_PATH` to the corresponding local ONNX voice files.
 - Each voice requires its adjacent `.onnx.json` sidecar.
 - AYAT never substitutes an Urdu voice for Hinglish or vice versa.
+- On Windows, English companion speech may use the installed local Indian female voice Microsoft Heera. Hindi and Hinglish are not spoken with that English voice.
 
 ## Readiness and verification
 

@@ -1649,7 +1649,7 @@ async function startServer() {
       return;
     }
 
-    const cleanLang = ['hinglish', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
+    const cleanLang = ['hinglish', 'hindi', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
       ? String(language).toLowerCase()
       : 'hinglish';
 
@@ -1744,7 +1744,7 @@ async function startServer() {
       return;
     }
 
-    const cleanLang = ['hinglish', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
+    const cleanLang = ['hinglish', 'hindi', 'urdu', 'arabic', 'english'].includes(String(language).toLowerCase())
       ? String(language).toLowerCase()
       : 'hinglish';
 
