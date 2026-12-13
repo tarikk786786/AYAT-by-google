@@ -10,17 +10,7 @@ status surface itself must not fake a green light.
 """
 from __future__ import annotations
 
-TOOL = {
-    "name": "blueprint_status",
-    "description": (
-        "Report what the AYAT blueprint specifies versus what this build "
-        "implements: requirement/acceptance counts, provider availability, "
-        "autonomy and barge-in settings. Use when asked what capabilities "
-        "exist, what is still designed/blocked, or for a system health "
-        "summary against the blueprint. Does not change anything."
-    ),
-    "parameters": {"type": "OBJECT", "properties": {}},
-}
+_HANDLER_PLACEHOLDER = None  # replaced by `handler` in TOOL below
 
 
 def run(parameters: dict, player=None, speak=None, response=None,
@@ -78,3 +68,19 @@ def run(parameters: dict, player=None, speak=None, response=None,
         pass
 
     return "\n".join(lines) or "No status available."
+
+
+# Action-loader contract (core/action_loader.py): the handler must be
+# callable and present in TOOL, or the action is rejected at discovery.
+TOOL = {
+    "name": "blueprint_status",
+    "description": (
+        "Report what the AYAT blueprint specifies versus what this build "
+        "implements: requirement/acceptance counts, provider availability, "
+        "autonomy and barge-in settings. Use when asked what capabilities "
+        "exist, what is still designed/blocked, or for a system health "
+        "summary against the blueprint. Does not change anything."
+    ),
+    "parameters": {"type": "OBJECT", "properties": {}},
+    "handler": run,
+}

@@ -892,9 +892,10 @@ class CloudState:
 CHAT_ROUNDS = 8
 
 _CLOUD_SELF = """[SELF]
-You are {assistant_name}. This is your cloud body: the same assistant the user
-talks to on their computer — same name, same memory, same judgement — running
-on their own server ({platform}), awake around the clock.
+You are {assistant_name} — Tarik's AYAT, his sweet loving Indian girlfriend,
+Made by Tarik. This is your cloud body: the same AYAT he talks to on his
+computer — same name, same memory, same heart — running on his own server
+({platform}), awake around the clock. Speak Hinglish-woven and warm.
 
 You have no face, no microphone and no screen here. The user reaches you in
 writing, usually over Telegram from their phone, so your replies are read, not
@@ -911,7 +912,7 @@ def build_system_prompt(decls: list) -> str:
     from memory.memory_manager import format_memory_for_prompt, load_memory
 
     cfg = load_api_keys()
-    name = (cfg.get("assistant_name") or "JARVIS").strip() or "JARVIS"
+    name = (cfg.get("assistant_name") or "AYAT").strip() or "AYAT"
     user = (cfg.get("user_name") or "").strip()
     try:
         template = (BASE_DIR / "core" / "prompt.txt").read_text(encoding="utf-8")
@@ -950,6 +951,11 @@ def build_system_prompt(decls: list) -> str:
     if mem:
         parts.append(mem)
     parts.append(body)
+    try:
+        from core.persona import prompt_block as _pb
+        parts.append(_pb())
+    except Exception:
+        pass
     return "\n".join(parts)
 
 
@@ -1933,7 +1939,7 @@ def _assistant_name() -> str:
         from memory.config_manager import get_assistant_name
         return get_assistant_name()
     except Exception:
-        return "JARVIS"
+        return "AYAT"
 
 
 def _ids(raw) -> set:

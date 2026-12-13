@@ -58,8 +58,8 @@ MAX_UPLOAD_MB = 500
 def _make_uploads_dir() -> Path:
     """Return (and create) the cross-platform uploads folder."""
     for candidate in [
-        Path.home() / "Downloads" / "JARVIS Uploads",
-        Path.home() / "Documents" / "JARVIS Uploads",
+        Path.home() / "Downloads" / "AYAT Uploads",
+        Path.home() / "Documents" / "AYAT Uploads",
         BASE_DIR / "uploads",
     ]:
         try:
@@ -740,6 +740,7 @@ class DashboardServer:
         self._bind_error: str = ""
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        self._command_html                = _read("command.html")
         self.app                          = self._build_app()
 
     # ── one-time key management ───────────────────────────────────────────
@@ -878,10 +879,47 @@ class DashboardServer:
             # Auth is handled client-side via sessionStorage bearer token.
             # Server-side header auth can't work here because browser navigations
             # don't send custom headers (location.href doesn't carry Authorization).
+            html = (self._command_html
+                    .replace("__IP__", self._ip)
+                    .replace("__PORT__", str(PORT)))
+            return HTMLResponse(html)
+
+        @app.get("/classic", response_class=HTMLResponse)
+        async def classic(req: Request):
+            # The previous chat-only dashboard, kept one click away.
             html = (self._app_html
                     .replace("__IP__", self._ip)
                     .replace("__PORT__", str(PORT)))
             return HTMLResponse(html)
+
+        @app.get("/api/tasks")
+        async def list_tasks(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                # The desktop engine if main.py has one; otherwise read the
+                # same on-disk store it checkpoints to. Either way: real
+                # tasks only, never fabricated rows.
+                items = None
+                try:
+                    from core.tasks import desktop as _td
+                    eng = _td.engine()
+                    if eng is not None:
+                        items = eng.list(20)
+                except Exception:
+                    items = None
+                if items is None:
+                    from core.tasks.store import TaskStore
+                    from core.tasks.desktop import tasks_dir
+                    items = sorted(TaskStore(tasks_dir()).all(),
+                                   key=lambda x: x.get("created", 0), reverse=True)[:20]
+                return JSONResponse({"tasks": [{k: v for k, v in t.items()
+                                                  if k in ("id", "title", "task", "agent",
+                                                           "status", "result", "error")}
+                                                 for t in items]})
+            except Exception as e:
+                return JSONResponse({"tasks": [], "available": False,
+                                     "reason": type(e).__name__})
 
         @app.post("/login")
         async def login(req: Request):
@@ -1376,5 +1414,5 @@ class DashboardServer:
         _probe.close()
 
         print(f"[Dashboard] {self.get_url()}")
-        print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
+        print("[Dashboard] Press 'Remote Control' in AYAT to get the QR code.")
         await uvicorn.Server(cfg).serve()

@@ -239,5 +239,62 @@ class OpsScriptsTest(unittest.TestCase):
             self.assertFalse((dest / "config" / "api_keys.json").exists())
 
 
+class AyatBrandingTest(unittest.TestCase):
+    """Owner directive: name AYAT (not JARVIS), Made by Tarik, feminine
+    voice, loving Indian girlfriend persona — as defaults, wired in."""
+
+    def test_branding_constants(self):
+        from core.branding import APP_NAME, BRAND_LINE, CREATOR, LOG_TAG
+        self.assertEqual(APP_NAME, "AYAT")
+        self.assertEqual(CREATOR, "Tarik")
+        self.assertEqual(BRAND_LINE, "Made by Tarik")
+        self.assertEqual(LOG_TAG, "[AYAT]")
+
+    def test_default_name_and_voice(self):
+        from memory.config_manager import get_assistant_name, get_voice
+        self.assertEqual(get_assistant_name(), "AYAT")
+        # Feminine Live voice by default (Kore/Aoede are the feminine pair).
+        self.assertIn(get_voice(), ("Kore", "Aoede"))
+
+    def test_persona_is_ayat_girlfriend(self):
+        from core.persona import prompt_block, enabled_from_config
+        block = prompt_block()
+        self.assertTrue(enabled_from_config({}))
+        self.assertTrue(enabled_from_config(None))
+        self.assertFalse(enabled_from_config({"persona": "off"}))
+        self.assertIn("AYAT", block)
+        self.assertIn("Hinglish", block)
+        self.assertIn("jaan", block)
+        self.assertIn("girlfriend", block.lower())
+        # Safety still outranks sweetness: confirm/orin gates stay named.
+        self.assertIn("core/confirm.py", block.replace("\n", " ")[:4000]
+                      if "core/confirm" in block else block)
+
+    def test_action_handler_loads(self):
+        # Regression guard: the action loader rejected blueprint_status
+        # when TOOL had no callable handler; keep it loadable forever.
+        import importlib.util
+        path = ROOT / "actions" / "blueprint_status.py"
+        spec = importlib.util.spec_from_file_location("bp_status", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertTrue(callable(mod.TOOL["handler"]))
+        out = mod.run({})
+        self.assertIn("Blueprint", out)
+        self.assertIn("autonomy", out.lower())
+        self.assertIn("Barge-in", out)
+
+    def test_command_centre_page_exists_and_branded(self):
+        html = (ROOT / "dashboard" / "static" / "command.html") \
+            .read_text(encoding="utf-8")
+        self.assertIn("AYAT", html)
+        self.assertIn("MADE BY TARIK", html)
+        self.assertIn("/api/health", html)
+        self.assertIn("/api/tasks", html)
+        self.assertIn("/ws/phone-audio", html)
+        # The old JARVIS wordmark must not be the headline any more.
+        self.assertNotIn("<em>J</em>ARVIS", html)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

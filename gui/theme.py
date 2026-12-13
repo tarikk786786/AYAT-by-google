@@ -85,8 +85,10 @@ def _read_full_config() -> dict:
 
 # Single source of truth for the release name — the window title, the header
 # badge and the readme must never disagree again.
-APP_VERSION  = "MARK LVIII"
+APP_VERSION  = "AYAT"
 APP_PROTOCOL = APP_VERSION.split()[-1]
+APP_BRAND    = "MADE BY TARIK"
+APP_TAGLINE  = "Made by Tarik — with love, for Tarik"
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
@@ -97,17 +99,17 @@ _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 class C:
-    BG        = "#00060a"
-    PANEL     = "#010d14"
-    PANEL2    = "#010f18"
-    BORDER    = "#0d3347"
-    BORDER_B  = "#1a5c7a"
-    BORDER_A  = "#0f4060"
-    PRI       = "#00d4ff"
-    PRI_DIM   = "#007a99"
-    PRI_GHO   = "#001f2e"
-    ACC       = "#ff6b00"
-    ACC2      = "#ffcc00"
+    BG        = "#0d0510"
+    PANEL     = "#140a1c"
+    PANEL2    = "#1a0f24"
+    BORDER    = "#3d2040"
+    BORDER_B  = "#6b2d5c"
+    BORDER_A  = "#4a2450"
+    PRI       = "#ff5c8a"
+    PRI_DIM   = "#c23a64"
+    PRI_GHO   = "#2a0f22"
+    ACC       = "#ff9e5c"
+    ACC2      = "#ffd166"
     # Mark 58 Deck: what needs attention (a value running high, the voice while
     # it speaks). Not linked to the accent the user picks, on purpose: amber
     # has to stay amber against any cyan, green or violet.
@@ -116,12 +118,12 @@ class C:
     GREEN_D   = "#00aa55"
     RED       = "#ff3355"
     MUTED_C   = "#ff3366"
-    TEXT      = "#8ffcff"
-    TEXT_DIM  = "#3a8a9a"
-    TEXT_MED  = "#5ab8cc"
-    WHITE     = "#d8f8ff"
-    DARK      = "#000d14"
-    BAR_BG    = "#011520"
+    TEXT      = "#ffc2d4"
+    TEXT_DIM  = "#9a5a78"
+    TEXT_MED  = "#d97a9c"
+    WHITE     = "#ffe8f0"
+    DARK      = "#120614"
+    BAR_BG    = "#1c0f28"
 
 
 # Keys tied to the accent colour — status colours (ACC, GREEN, RED…) stay fixed
