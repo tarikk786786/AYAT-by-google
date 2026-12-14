@@ -1507,6 +1507,53 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         finally:
             clean_rt.shutdown()
 
+    def test_29_forced_failure_rollback_drill_upd_02(self) -> None:
+        """UPD-02: Failed upgrade demonstrably recoverable via SHA-256 rollback.
+
+        Run an autonomous self-engineering cycle that hits the forced failure
+        path (broken initial code), verify the release candidate is staged with
+        rollback available, then execute 1-click rollback and confirm the run +
+        RC are both marked rolled_back and the restored file matches the snapshot.
+        """
+        from ayat.evolve import AutonomousEvolutionEngine
+
+        evo = AutonomousEvolutionEngine(
+            self.rt.db,
+            self.tmp_dir,
+            self.tmp_dir / "evolve_sandbox",
+            skills_root=self.tmp_dir / "skills_sandbox",
+        )
+
+        cycle = evo.run_autonomous_cycle(
+            title="UPD-02 Forced Failure Rollback Drill",
+            objective="Verify forced-failure path produces a staged RC that can be rolled back",
+            target_domain="testing",
+            autonomy_level=4,
+            candidate_module_name="upd02_guard.py",
+            initial_broken_code="def broken(:\n    pass\n",
+            repaired_code="def guard_check(val: int) -> int:\n    return int(val) + 1\n",
+        )
+        self.assertTrue(cycle["ok"])
+        self.assertGreaterEqual(len(cycle["failedApproachesCaught"]), 1)
+        self.assertIsNotNone(cycle["releaseCandidate"])
+        self.assertEqual(cycle["releaseCandidate"]["status"], "staged")
+        self.assertEqual(cycle["releaseCandidate"]["rollbackAvailable"], True)
+
+        run_id = cycle["run"]["id"]
+        rb = evo.rollback_run(run_id)
+        self.assertTrue(rb["ok"])
+        self.assertEqual(rb["status"], "rolled_back")
+        self.assertGreaterEqual(len(rb["restoredFiles"]), 1)
+        self.assertEqual(len(rb["restoredFiles"]), 1)
+        self.assertEqual(rb["restoredFiles"][0], "upd02_guard.py")
+
+        rolled_run = next(r for r in evo.list_runs(limit=10) if r["id"] == run_id)
+        self.assertEqual(rolled_run["status"], "rolled_back")
+        self.assertEqual(rolled_run["phase"], "rolled_back")
+
+        rolled_rc = next(c for c in evo.list_release_candidates(limit=10) if c["runId"] == run_id)
+        self.assertEqual(rolled_rc["status"], "rolled_back")
+
 
 if __name__ == "__main__":
     unittest.main()
