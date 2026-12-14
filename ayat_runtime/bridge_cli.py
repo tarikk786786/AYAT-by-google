@@ -579,6 +579,12 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             _write_audit(rt, "research_discovery", "research.decided", {"discoveryId": disc_id, "decision": decision})
         return res
 
+    if op == "research.search_web":
+        result = rt.research.search_web(str(payload.get("query", "")))
+        if result.get("ok"):
+            _write_audit(rt, "research", "research.web_search", {"query": payload.get("query"), "resultCount": len(result.get("results", []))})
+        return result
+
     # --- WORKER ---
     if op == "worker.status":
         return {"ok": True, "worker": rt.worker.status()}

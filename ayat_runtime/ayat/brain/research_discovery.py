@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ayat.db.database import AyatDatabase
 from ayat.security.permissions import redact_secrets
 
-ALLOWED_RESEARCH_HOSTS = ("api.github.com", "hn.algolia.com")
+ALLOWED_RESEARCH_HOSTS = ("api.github.com", "hn.algolia.com", "duckduckgo.com")
 ALLOWED_OSS_LICENSES = {
     "MIT",
     "Apache-2.0",
@@ -29,6 +29,15 @@ ALLOWED_OSS_LICENSES = {
 }
 PAID_OR_PROPRIETARY_MARKERS = ("paid only", "enterprise license", "commercial subscription", "saas pricing")
 VALID_DECISIONS = ("pending", "approved_for_review", "deferred", "rejected")
+
+# Free, no-API-key web search endpoints for general research (RESEARCH-01/02).
+# DuckDuckGo HTML is used because it requires no key and returns source URLs for citations.
+WEB_SEARCH_ENDPOINTS = (
+    "https://duckduckgo.com/html/?q={query}",
+)
+
+_MAX_SEARCH_RESULTS = 8
+_MAX_SNIPPET_CHARS = 300
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -362,4 +371,96 @@ class ResearchDiscoveryService:
             "warnings": source_errors,
             "newDiscoveries": items,
             "discoveries": persisted,
+        }
+
+    # --- RESEARCH-01/02: general web search + citations --------------------
+
+    def _fetch_text(self, url: str, timeout_s: float = 10.0) -> Optional[str]:
+        """Fetch raw text from a URL with SSRF allowlist + no-redirect policy."""
+        ok, clean = validate_research_url(url)
+        if not ok:
+            return None
+        try:
+            req = urllib.request.Request(clean, headers={"User-Agent": "AYAT-Research/1.0"})
+            with self._opener.open(req, timeout=timeout_s) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _strip_html(html: str) -> str:
+        """Crude HTML-to-text stripper (no bs4 dependency — keeps AYAT dependency-light)."""
+        text = re.sub(r"<script.*?</script>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+        text = re.sub(r"<style.*?</style>", " ", text, flags=re.DOTALL | re.IGNORECASE)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"&[a-z]+;", " ", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text
+
+    def search_web(self, query: str) -> Dict[str, Any]:
+        """Free general web search via DuckDuckGo HTML (no API key).
+
+        Returns result entries with title, url, and snippet — suitable for
+        grounding answers with citations. All hosts pass validate_research_url
+        (SSRF allowlist). Honestly reports unavailable when offline/blocked.
+        """
+        clean_query = query.strip()[:200] or "AYAT"
+        encoded = urllib.parse.quote(clean_query)
+        results: List[Dict[str, Any]] = []
+        errors: List[str] = []
+
+        url = WEB_SEARCH_ENDPOINTS[0].format(query=encoded)
+        html = self._fetch_text(url)
+        if html is None:
+            return {
+                "ok": False,
+                "status": "unavailable",
+                "error": "Web search unreachable (network blocked or DDG HTML changed).",
+                "results": [],
+                "citations": [],
+            }
+
+        # DuckDuckGo HTML result blocks: <a class="result__a" href="...">title</a>
+        # followed by <a class="result__snippet">...</a>
+        for m in re.finditer(
+            r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        ):
+            if len(results) >= _MAX_SEARCH_RESULTS:
+                break
+            raw_url = m.group(1)
+            title = self._strip_html(m.group(2))
+            snippet = self._strip_html(m.group(3))[:_MAX_SNIPPET_CHARS]
+            if not title or not raw_url:
+                continue
+            ok_url, clean_url = validate_research_url(raw_url)
+            if not ok_url:
+                continue
+            results.append(
+                {
+                    "title": redact_secrets(title),
+                    "url": clean_url,
+                    "snippet": redact_secrets(snippet),
+                }
+            )
+
+        citations = [f"[{i+1}] {r['title']} — {r['url']}" for i, r in enumerate(results)]
+        if not results:
+            return {
+                "ok": False,
+                "status": "unavailable",
+                "error": "Web search returned no usable results (search provider challenged or no results).",
+                "results": [],
+                "citations": [],
+                "warnings": errors,
+            }
+        return {
+            "ok": True,
+            "status": "completed",
+            "query": clean_query,
+            "results": results,
+            "citations": citations,
+            "warnings": errors,
+            "note": "Free DuckDuckGo HTML search; no API key; results may vary.",
         }
