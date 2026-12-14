@@ -1,6 +1,6 @@
 import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
@@ -8,8 +8,11 @@ import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
-import { HUDStage } from './components/hud/HUDStage.tsx';
 import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
+
+const HUDStage = lazy(() =>
+  import('./components/hud/HUDStage.tsx').then((m) => ({ default: m.HUDStage })),
+);
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
 import { NAV_ITEMS } from './components/Sidebar.tsx';
 import {
@@ -102,16 +105,30 @@ import {
   MultiDisplayScreen,
   NotificationsSchedulerScreen,
 } from './screens/NewFeatureScreens.tsx';
-import {
-  BackupRecoveryScreen,
-  DailyIntelligenceScreen,
-  DeveloperWorkforceScreen,
-  UpdatesReliabilityScreen,
-} from './screens/OperationsScreens.tsx';
-import { FactoryScreens } from './screens/FactoryScreens.tsx';
-import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
-import { AgentsObservabilityScreen } from './screens/AgentsObservabilityScreen.tsx';
-import { AutomationWorkflowScreen } from './screens/AutomationWorkflowScreen.tsx';
+const BackupRecoveryScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.BackupRecoveryScreen })),
+);
+const DailyIntelligenceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DailyIntelligenceScreen })),
+);
+const DeveloperWorkforceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DeveloperWorkforceScreen })),
+);
+const UpdatesReliabilityScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.UpdatesReliabilityScreen })),
+);
+const FactoryScreens = lazy(() =>
+  import('./screens/FactoryScreens.tsx').then((m) => ({ default: m.FactoryScreens })),
+);
+const PhaseTrackerScreen = lazy(() =>
+  import('./screens/PhaseTrackerScreen.tsx').then((m) => ({ default: m.PhaseTrackerScreen })),
+);
+const AgentsObservabilityScreen = lazy(() =>
+  import('./screens/AgentsObservabilityScreen.tsx').then((m) => ({ default: m.AgentsObservabilityScreen })),
+);
+const AutomationWorkflowScreen = lazy(() =>
+  import('./screens/AutomationWorkflowScreen.tsx').then((m) => ({ default: m.AutomationWorkflowScreen })),
+);
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
   IntegrationsScreen,
@@ -882,6 +899,7 @@ export default function App() {
     chatAbortRef.current = controller;
 
     const targetSession = activeSessionId;
+    const isCurrentRequest = () => chatAbortRef.current === controller;
     const tempUserId = `msg-u-${Date.now()}`;
     const tempAsstId = `msg-a-${Date.now() + 1}`;
     const now = new Date().toISOString();
@@ -927,6 +945,7 @@ export default function App() {
             }
           },
           onDelta: (delta) => {
+            if (!isCurrentRequest()) return;
             setVoiceState('speaking');
             accumulated += delta.text;
             const providerLabel = delta.providerId
@@ -951,6 +970,7 @@ export default function App() {
                   : m,
               ),
             );
+            if (!isCurrentRequest()) return;
             if (done.languagePolicy?.ok === false) {
               setStatusBanner({
                 tone: 'warning',
@@ -983,7 +1003,7 @@ export default function App() {
                   : m,
               ),
             );
-            setVoiceState('error');
+            if (isCurrentRequest()) setVoiceState('error');
           },
           onCancelled: () => {
             setLiveMessages((prev) =>
@@ -999,7 +1019,7 @@ export default function App() {
                   : m,
               ),
             );
-            setVoiceState('idle');
+            if (isCurrentRequest()) setVoiceState('idle');
           },
           onInterrupted: (reason) => {
             setLiveMessages((prev) =>
@@ -1015,11 +1035,13 @@ export default function App() {
                   : m,
               ),
             );
-            setStatusBanner({
-              tone: 'warning',
-              text: `Chat stream interrupted before completion (${reason}). Partial text preserved.`,
-            });
-            setVoiceState('idle');
+            if (isCurrentRequest()) {
+              setStatusBanner({
+                tone: 'warning',
+                text: `Chat stream interrupted before completion (${reason}). Partial text preserved.`,
+              });
+              setVoiceState('idle');
+            }
           },
         },
         controller.signal,
@@ -1027,8 +1049,8 @@ export default function App() {
     } finally {
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
+        setIsStreamingChat(false);
       }
-      setIsStreamingChat(false);
     }
   };
 
@@ -1224,11 +1246,13 @@ export default function App() {
       )}
 
       <div className="relative flex-1 min-w-0 flex flex-col">
-        <HUDStage
-          voiceState={voiceState}
-          audioLevel={audioLevel}
-          companionMood={companionMeta?.mood}
-        />
+        <Suspense fallback={null}>
+          <HUDStage
+            voiceState={voiceState}
+            audioLevel={audioLevel}
+            companionMood={companionMeta?.mood}
+          />
+        </Suspense>
         <HUDNav
           activeScreen={activeScreen}
           onSelect={(id) => navigate(id)}
@@ -1240,6 +1264,7 @@ export default function App() {
         />
 
         <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+          <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div
               role="status"
@@ -1336,6 +1361,7 @@ export default function App() {
                   onAudioLevelChange={setAudioLevel}
                   appearance={appearance}
                   voiceStatus={voiceStatus}
+                  activeSessionId={activeSessionId}
                   runtimeConfig={runtimeConfig}
                   onTriggerBargeIn={handleTriggerBargeIn}
                   onRefreshVoiceStatus={async () => {
@@ -1875,6 +1901,7 @@ export default function App() {
 
               {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
+          </Suspense>
         </main>
 
         <HUDTelemetry

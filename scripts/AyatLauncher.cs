@@ -17,14 +17,21 @@ namespace AyatDesktop {
 
             foreach (var baseUrl in new[] { "https://localhost:" + Port, "https://127.0.0.1:" + Port, "http://localhost:" + Port, "http://127.0.0.1:" + Port }) {
                 try {
-                    var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/health/live");
+                    var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/health/ready");
                     req.Proxy = null;
-                    req.Timeout = 1000;
+                    req.Timeout = 1500;
                     using (var resp = (HttpWebResponse)req.GetResponse()) {
-                        if ((int)resp.StatusCode == 200) return baseUrl;
+                        if ((int)resp.StatusCode == 200) {
+                            using (var reader = new StreamReader(resp.GetResponseStream())) {
+                                string body = reader.ReadToEnd();
+                                if (body.Contains("\"ok\":true") || body.Contains("\"ready\":true") || body.Contains("\"status\":\"ready\"")) {
+                                    return baseUrl;
+                                }
+                            }
+                        }
                     }
                 } catch {
-                    // Try next protocol
+                    // Try next protocol or wait for Python/SQLite readiness
                 }
             }
             return null;

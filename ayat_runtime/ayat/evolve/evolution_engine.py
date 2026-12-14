@@ -921,34 +921,124 @@ class AutonomousEvolutionEngine:
         try:
             row = conn.execute("SELECT * FROM engineering_runs WHERE id = ?", (run_id,)).fetchone()
             if not row:
-                return {"ok": False, "error": f"Engineering run '{run_id}' not found."}
-            snap_raw = str(row["rollback_snapshot_path"] or "")
+                return {"ok": False, "status": "rollback_failed", "error": f"Engineering run '{run_id}' not found."}
+            snap_raw = str(row["rollback_snapshot_path"] or "").strip()
         finally:
             conn.close()
 
-        restored_files: List[str] = []
-        if snap_raw:
+        if not snap_raw:
+            return {
+                "ok": False,
+                "status": "rollback_failed",
+                "runId": run_id,
+                "error": "Rollback snapshot path is missing; refusing false rollback.",
+            }
+
+        try:
             snap_path = Path(snap_raw).resolve()
             snap_path.relative_to(self.snapshots_dir)
-            if snap_path.exists():
-                manifest = json.loads(snap_path.read_text(encoding="utf-8"))
-                wt_dir = Path(manifest["worktreeDir"]).resolve()
-                wt_dir.relative_to(self.worktrees_dir)
-                wt_dir.mkdir(parents=True, exist_ok=True)
-                for rel_name, meta in (manifest.get("files") or {}).items():
-                    ws_target_raw = meta.get("workspaceTarget")
-                    if ws_target_raw:
-                        target = Path(str(ws_target_raw)).resolve()
-                        target.relative_to(self.workspace_root)
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                    else:
-                        target = (wt_dir / Path(rel_name).name).resolve()
-                        target.relative_to(wt_dir)
-                    content = str(meta["content"])
-                    target.write_text(content, encoding="utf-8")
-                    if _sha256_text(target.read_text(encoding="utf-8")) != meta["sha256"]:
-                        return {"ok": False, "error": f"Rollback checksum verification failed for {rel_name}."}
-                    restored_files.append(rel_name)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "status": "rollback_failed",
+                "runId": run_id,
+                "error": f"Invalid rollback snapshot path: {exc}",
+            }
+
+        if not snap_path.exists() or not snap_path.is_file():
+            return {
+                "ok": False,
+                "status": "rollback_failed",
+                "runId": run_id,
+                "error": f"Rollback snapshot file does not exist: {snap_path.name}",
+            }
+
+        try:
+            manifest = json.loads(snap_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {
+                "ok": False,
+                "status": "rollback_failed",
+                "runId": run_id,
+                "error": f"Corrupt rollback manifest JSON: {exc}",
+            }
+
+        if not isinstance(manifest, dict):
+            return {"ok": False, "status": "rollback_failed", "runId": run_id, "error": "Rollback manifest must be a JSON object."}
+
+        files_map = manifest.get("files")
+        if not isinstance(files_map, dict) or len(files_map) == 0:
+            return {
+                "ok": False,
+                "status": "rollback_failed",
+                "runId": run_id,
+                "error": "Rollback manifest contains no files to restore.",
+            }
+
+        wt_raw = str(manifest.get("worktreeDir") or "").strip()
+        if not wt_raw:
+            return {"ok": False, "status": "rollback_failed", "runId": run_id, "error": "Rollback manifest missing worktreeDir."}
+        try:
+            wt_dir = Path(wt_raw).resolve()
+            wt_dir.relative_to(self.worktrees_dir)
+        except Exception as exc:
+            return {"ok": False, "status": "rollback_failed", "runId": run_id, "error": f"Invalid worktreeDir in manifest: {exc}"}
+
+        # Pre-validate every entry (path containment + snapshot checksum) BEFORE writing any target file.
+        staged_targets: List[Tuple[str, Path, str, str]] = []
+        for rel_name, meta in files_map.items():
+            if not isinstance(meta, dict) or "content" not in meta or not str(meta.get("sha256") or "").strip():
+                return {
+                    "ok": False,
+                    "status": "rollback_failed",
+                    "runId": run_id,
+                    "error": f"Corrupt manifest entry for '{rel_name}': missing content or sha256.",
+                }
+            content = str(meta["content"])
+            expected_sha = str(meta["sha256"]).strip()
+            if _sha256_text(content) != expected_sha:
+                return {
+                    "ok": False,
+                    "status": "rollback_failed",
+                    "runId": run_id,
+                    "error": f"Snapshot checksum mismatch before restore for '{rel_name}'.",
+                }
+            ws_target_raw = meta.get("workspaceTarget")
+            try:
+                if ws_target_raw:
+                    target = Path(str(ws_target_raw)).resolve()
+                    target.relative_to(self.workspace_root)
+                else:
+                    target = (wt_dir / Path(rel_name).name).resolve()
+                    target.relative_to(wt_dir)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "status": "rollback_failed",
+                    "runId": run_id,
+                    "error": f"Target path outside allowed root for '{rel_name}': {exc}",
+                }
+            staged_targets.append((rel_name, target, content, expected_sha))
+
+        # Atomically write and verify every restored file.
+        restored_files: List[str] = []
+        for rel_name, target, content, expected_sha in staged_targets:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_target = target.with_name(f".{target.name}.rollback_{uuid.uuid4().hex[:6]}.tmp")
+            try:
+                tmp_target.write_text(content, encoding="utf-8")
+                os.replace(str(tmp_target), str(target))
+            finally:
+                if tmp_target.exists():
+                    tmp_target.unlink(missing_ok=True)
+            if _sha256_text(target.read_text(encoding="utf-8")) != expected_sha:
+                return {
+                    "ok": False,
+                    "status": "rollback_failed",
+                    "runId": run_id,
+                    "error": f"Post-write checksum verification failed for '{rel_name}'.",
+                }
+            restored_files.append(rel_name)
 
         now = datetime.now(timezone.utc).isoformat()
         conn = self.db.connect()
@@ -1035,6 +1125,22 @@ class AutonomousEvolutionEngine:
             }
 
         top_candidate = sorted(new_items, key=lambda x: int(x.get("score") or 0), reverse=True)[0]
+
+        # Do not synthesize dummy `evaluate_candidate` modules in live OODA runs without a real scoped patch.
+        if not target_rel_path or patch_content is None:
+            self._save_pipeline_state({"lastRunAt": now_iso, "nextRunAt": next_iso, "lastOutcome": "candidate_found_needs_patch"})
+            return {
+                "ok": True,
+                "status": "proposal_ready_needs_patch",
+                "message": (
+                    f"Discovered eligible OSS candidate '{top_candidate.get('title')}' ({top_candidate.get('license')}). "
+                    "Provide a scoped target file patch to build and stage a Release Candidate (synthetic demo code disabled)."
+                ),
+                "trigger": trigger,
+                "selectedCandidate": top_candidate,
+                "rejectedCandidates": rejected_items,
+                "deduplicatedCount": discover_res.get("deduplicatedCount", 0),
+            }
 
         # 4. ACT (Scoped patch in isolated worktree -> test -> stage Release Candidate)
         cycle_res = self.run_autonomous_cycle(

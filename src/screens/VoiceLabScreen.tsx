@@ -49,6 +49,7 @@ interface VoiceLabScreenProps {
   onAudioLevelChange: (level: number) => void;
   appearance: AppearanceConfig;
   voiceStatus: VoiceStatusPayload | null;
+  activeSessionId?: string;
   runtimeConfig?: DynamicAppConfig | null;
   onTriggerBargeIn: () => Promise<void>;
   onRefreshVoiceStatus: () => Promise<void>;
@@ -126,6 +127,7 @@ export function VoiceLabScreen({
   onAudioLevelChange,
   appearance,
   voiceStatus,
+  activeSessionId = 'primary',
   runtimeConfig,
   onTriggerBargeIn,
   onRefreshVoiceStatus,
@@ -478,69 +480,16 @@ export function VoiceLabScreen({
       return;
     }
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setVoiceConversationStatus('Speech output is not supported in this browser.');
-      setMicError('Local Piper is not ready, and this browser does not provide speech synthesis.');
-      processingVoiceRef.current = false;
-      onSetVoiceState('error');
-      scheduleRecognitionRestart();
-      return;
-    }
-
-    const synth = window.speechSynthesis;
-    synth.cancel();
-    const utterance = new SpeechSynthesisUtterance(cleanText);
     const language = spokenLanguageRef.current;
-    const targetPrefix = language === 'urdu' ? 'ur' : 'hi';
-    const voices = synth.getVoices();
-    const preferredVoice =
-      voices.find((voice) => voice.lang.toLowerCase().startsWith(targetPrefix)) ??
-      (language === 'hinglish'
-        ? voices.find((voice) => voice.lang.toLowerCase().startsWith('en-in'))
-        : undefined);
-    utterance.lang = language === 'urdu' ? 'ur-PK' : 'hi-IN';
-    if (preferredVoice) utterance.voice = preferredVoice;
-    utterance.rate = 0.96;
-    utterance.pitch = 1.04;
-
-    utterance.onstart = () => {
-      speakingRef.current = true;
-      setSpeakingPreview(true);
-      setVoiceConversationStatus(
-        preferredVoice
-          ? 'Speaking · browser fallback · ' + preferredVoice.name
-          : 'Speaking · browser fallback voice, not local Piper',
-      );
-      onSetVoiceState('speaking');
-    };
-    utterance.onend = () => {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setSpeakingPreview(false);
-      onSetVoiceState(micActiveRef.current ? 'completed' : 'idle');
-      setVoiceConversationStatus('Reply spoken · listening again');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    };
-    utterance.onerror = (event) => {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setSpeakingPreview(false);
-      setVoiceConversationStatus('Speech output failed: ' + (event.error || 'unknown error'));
-      setMicError('AYAT received a reply but the browser could not play it. Check speaker output and browser audio permissions.');
-      onSetVoiceState('error');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    };
-
-    try {
-      synth.speak(utterance);
-      setVoiceConversationStatus('Preparing speech output…');
-    } catch (err) {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setVoiceConversationStatus('Speech output failed: ' + (err instanceof Error ? err.message : String(err)));
-      onSetVoiceState('error');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    }
+    const missingLabel =
+      language === 'urdu'
+        ? 'Local Urdu feminine Piper voice (ur_PK-aegis_female-medium.onnx) is not configured/ready.'
+        : 'Local Hinglish feminine Piper voice (hi_IN-priyamvada-medium.onnx) is not configured/ready.';
+    setVoiceConversationStatus(`${missingLabel} Browser speech fallback is disabled on the normal local conversation path.`);
+    setMicError(`${missingLabel} Install/enable the approved local Piper voice model in Voice Lab instead of browser speech.`);
+    processingVoiceRef.current = false;
+    onSetVoiceState('error');
+    if (micActiveRef.current) resumeListeningAfterReply();
   };
 
   const sendTranscriptToBrain = async (transcript: string) => {
@@ -572,7 +521,7 @@ export function VoiceLabScreen({
         {
           message: cleanTranscript,
           language: spokenLanguageRef.current,
-          sessionId: 'primary',
+          sessionId: activeSessionId,
         },
         {
           onDelta: (delta) => {
