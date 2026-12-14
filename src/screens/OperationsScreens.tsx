@@ -102,7 +102,7 @@ export function BackupRecoveryScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <HardDriveDownload className="h-4 w-4 text-[#C5A46D]" />
+              <HardDriveDownload className="h-4 w-4 text-gold-champagne" />
               <span>Live SQLite Hot Backups &amp; Staging Restore Drills (Phase 80)</span>
             </span>
           }
@@ -138,7 +138,7 @@ export function BackupRecoveryScreen({
             <Panel key={b.id} className="p-4 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-semibold text-[#F7F2E7]">{b.id}</span>
+                  <span className="font-mono font-semibold text-ivory-warm">{b.id}</span>
                   <StatusToneText tone="healthy">LIVE SQLITE</StatusToneText>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px]">
@@ -150,7 +150,7 @@ export function BackupRecoveryScreen({
                         : 'Pending Drill'}
                   </span>
                   <span className="text-slate-500">·</span>
-                  <span className="text-[#C5A46D] tabular-nums">{b.sizeMb} MB</span>
+                  <span className="text-gold-champagne tabular-nums">{b.sizeMb} MB</span>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -282,7 +282,7 @@ export function UpdatesReliabilityScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#C5A46D]" />
+              <ShieldCheck className="h-4 w-4 text-gold-champagne" />
               <span>Supervisor Reliability &amp; Bounded Self-Repair (Phase 81)</span>
             </span>
           }
@@ -304,7 +304,7 @@ export function UpdatesReliabilityScreen({
             <div
               className={`rounded-lg px-3.5 py-2.5 text-xs font-mono border ${
                 repairBanner.ok
-                  ? 'bg-[#103B36]/45 border-emerald-400/35 text-emerald-200'
+                  ? 'bg-emerald-deep/45 border-emerald-400/35 text-emerald-200'
                   : 'bg-rose-500/10 border-rose-400/30 text-rose-200'
               }`}
             >
@@ -315,12 +315,12 @@ export function UpdatesReliabilityScreen({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
               <div className="text-slate-500">Python Runtime PID</div>
-              <div className="text-sm font-mono text-[#F7F2E7] mt-1">{py?.pid ?? '--'}</div>
+              <div className="text-sm font-mono text-ivory-warm mt-1">{py?.pid ?? '--'}</div>
               <div className="text-[11px] font-mono text-slate-500">{py?.version ?? 'probing'}</div>
             </div>
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
               <div className="text-slate-500">Supervisor Restarts</div>
-              <div className="text-sm font-mono text-[#C5A46D] tabular-nums mt-1">
+              <div className="text-sm font-mono text-gold-champagne tabular-nums mt-1">
                 {py?.restartCount ?? 0} bounded
               </div>
               <div className="text-[11px] font-mono text-slate-500">Max 3/15m window</div>
@@ -338,7 +338,7 @@ export function UpdatesReliabilityScreen({
             </div>
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
               <div className="text-slate-500">Open Errors &amp; Defects</div>
-              <div className="text-sm font-mono text-[#F7F2E7] tabular-nums mt-1">
+              <div className="text-sm font-mono text-ivory-warm tabular-nums mt-1">
                 {diag ? `${diag.openErrorsCount} errors / ${diag.openDefects} defects` : '--'}
               </div>
               <div className="text-[11px] font-mono text-slate-500">
@@ -350,8 +350,8 @@ export function UpdatesReliabilityScreen({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             {repairTiers.map((t) => (
               <div key={t.tier} className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
-                <div className="font-mono text-[#C5A46D] text-[11px]">{t.tier}</div>
-                <div className="font-medium text-[#F7F2E7] mt-0.5">{t.name}</div>
+                <div className="font-mono text-gold-champagne text-[11px]">{t.tier}</div>
+                <div className="font-medium text-ivory-warm mt-0.5">{t.name}</div>
                 <p className="text-slate-400 mt-1 leading-relaxed">{t.action}</p>
               </div>
             ))}
@@ -383,7 +383,7 @@ export function UpdatesReliabilityScreen({
                   className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3 text-xs space-y-1"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[#C5A46D]">
+                    <span className="font-mono text-gold-champagne">
                       Tier {item.tier} · {item.source} · {item.severity.toUpperCase()}
                     </span>
                     <StatusToneText tone={item.status === 'resolved' ? 'healthy' : 'warning'}>
@@ -496,7 +496,7 @@ export function DailyIntelligenceScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#C5A46D]" />
+              <Sparkles className="h-4 w-4 text-gold-champagne" />
               <span>Autonomous Open-Source Intelligence &amp; Research Discovery (Phase 82)</span>
             </span>
           }
@@ -557,7 +557,7 @@ export function DailyIntelligenceScreen({
               >
                 <div className="space-y-1.5 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[#C5A46D] tabular-nums">
+                    <span className="font-mono text-gold-champagne tabular-nums">
                       Score {prop.score}/100
                     </span>
                     <span className="font-mono uppercase text-slate-400">
@@ -565,7 +565,7 @@ export function DailyIntelligenceScreen({
                     </span>
                     <StatusToneText tone="healthy">{prop.costPolicy.replace(/_/g, ' ')}</StatusToneText>
                   </div>
-                  <h3 className="text-sm font-semibold text-[#F7F2E7] break-words">{prop.title}</h3>
+                  <h3 className="text-sm font-semibold text-ivory-warm break-words">{prop.title}</h3>
                   <p className="text-slate-400 leading-relaxed">{prop.summary}</p>
                   <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500">
                     <span>{prop.benchmarkNote}</span>
@@ -574,7 +574,7 @@ export function DailyIntelligenceScreen({
                         href={safeExternalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#C5A46D] hover:underline break-all"
+                        className="text-gold-champagne hover:underline break-all"
                       >
                         {safeExternalUrl}
                       </a>
@@ -910,7 +910,7 @@ export function DeveloperWorkforceScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Bot className="h-4 w-4 text-[#C5A46D]" />
+              <Bot className="h-4 w-4 text-gold-champagne" />
               <span>AYAT Autonomous Engineering Control Center (Phase 92)</span>
             </span>
           }
@@ -943,13 +943,13 @@ export function DeveloperWorkforceScreen({
         <div className="px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 border-t border-white/[0.06] text-xs">
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
             <div className="text-slate-400">Autonomy Level</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#C5A46D] tabular-nums">
+            <div className="mt-1 font-mono text-base font-semibold text-gold-champagne tabular-nums">
               Level {overview?.autonomyLevel ?? 3} / 6
             </div>
           </div>
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
             <div className="text-slate-400">Coding Agents</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#F7F2E7] tabular-nums">
+            <div className="mt-1 font-mono text-base font-semibold text-ivory-warm tabular-nums">
               {agents.length} active
             </div>
           </div>
@@ -961,13 +961,13 @@ export function DeveloperWorkforceScreen({
           </div>
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
             <div className="text-slate-400">Open AST Defects</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#F7F2E7] tabular-nums">
+            <div className="mt-1 font-mono text-base font-semibold text-ivory-warm tabular-nums">
               {openDefects.length}
             </div>
           </div>
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
             <div className="text-slate-400">Runs &amp; Releases</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#F7F2E7] tabular-nums">
+            <div className="mt-1 font-mono text-base font-semibold text-ivory-warm tabular-nums">
               {runs.length} / {releaseCandidates.length}
             </div>
           </div>
@@ -982,7 +982,7 @@ export function DeveloperWorkforceScreen({
         <div
           className={`rounded-lg px-4 py-2.5 text-xs font-mono border ${
             statusBanner.ok
-              ? 'bg-[#103B36]/45 border-emerald-400/35 text-emerald-200'
+              ? 'bg-emerald-deep/45 border-emerald-400/35 text-emerald-200'
               : 'bg-rose-500/10 border-rose-400/30 text-rose-200'
           }`}
         >
@@ -1012,7 +1012,7 @@ export function DeveloperWorkforceScreen({
               <PanelHeader
                 title={
                   <span className="inline-flex items-center gap-2">
-                    <Layers className="h-4 w-4 text-[#C5A46D]" />
+                    <Layers className="h-4 w-4 text-gold-champagne" />
                     <span>Live Architecture Brain Index</span>
                   </span>
                 }
@@ -1021,19 +1021,19 @@ export function DeveloperWorkforceScreen({
               <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
                   <div className="text-slate-400">Frontend Modules</div>
-                  <div className="mt-1 font-mono text-[#F7F2E7] tabular-nums">
+                  <div className="mt-1 font-mono text-ivory-warm tabular-nums">
                     {arch?.frontend?.screens?.length ?? 0} screens · {arch?.frontend?.components?.length ?? 0} ui
                   </div>
                 </div>
                 <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
                   <div className="text-slate-400">Express API Routes</div>
-                  <div className="mt-1 font-mono text-[#C5A46D] tabular-nums">
+                  <div className="mt-1 font-mono text-gold-champagne tabular-nums">
                     {arch?.gateway?.routeCount ?? 0} active routes
                   </div>
                 </div>
                 <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3">
                   <div className="text-slate-400">Python Modules</div>
-                  <div className="mt-1 font-mono text-[#F7F2E7] tabular-nums">
+                  <div className="mt-1 font-mono text-ivory-warm tabular-nums">
                     {arch?.pythonRuntime?.moduleCount ?? 0} files
                   </div>
                 </div>
@@ -1061,7 +1061,7 @@ export function DeveloperWorkforceScreen({
                         onClick={() => void handleAutonomyChange(lvl)}
                         className={`rounded-lg p-2.5 text-start border cursor-pointer transition-colors ${
                           active
-                            ? 'bg-[#103B36]/55 border-[#C5A46D]/60 text-[#F7F2E7]'
+                            ? 'bg-emerald-deep/55 border-gold-champagne/60 text-ivory-warm'
                             : 'bg-[#0E1315] border-white/[0.07] text-slate-400 hover:text-slate-200'
                         }`}
                       >
@@ -1103,7 +1103,7 @@ export function DeveloperWorkforceScreen({
                         className="rounded-lg bg-[#0E1315] border border-white/[0.07] px-3 py-2 text-xs flex items-start justify-between gap-3"
                       >
                         <div className="min-w-0">
-                          <div className="font-mono text-[11px] text-[#C5A46D] truncate">
+                          <div className="font-mono text-[11px] text-gold-champagne truncate">
                             {d.filePath}:{d.lineNum} · {d.category}
                           </div>
                           <div className="text-slate-300 mt-0.5">{d.summary}</div>
@@ -1124,7 +1124,7 @@ export function DeveloperWorkforceScreen({
             <PanelHeader
               title={
                 <span className="inline-flex items-center gap-2">
-                  <Wrench className="h-4 w-4 text-[#C5A46D]" />
+                  <Wrench className="h-4 w-4 text-gold-champagne" />
                   <span>Launch Autonomous Self-Engineering Cycle</span>
                 </span>
               }
@@ -1216,8 +1216,8 @@ export function DeveloperWorkforceScreen({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-[#F7F2E7] truncate">{ag.name}</div>
-                    <div className="font-mono text-[10px] text-[#C5A46D]">{ag.role}</div>
+                    <div className="font-semibold text-ivory-warm truncate">{ag.name}</div>
+                    <div className="font-mono text-[10px] text-gold-champagne">{ag.role}</div>
                   </div>
                   <StatusToneText tone={ag.lockedFiles.length > 0 ? 'warning' : 'healthy'}>
                     {ag.lockedFiles.length > 0 ? 'LOCKED' : ag.status}
@@ -1260,7 +1260,7 @@ export function DeveloperWorkforceScreen({
                     className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3.5 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-[#C5A46D] truncate">
+                      <span className="font-mono font-semibold text-gold-champagne truncate">
                         {sk.name}
                       </span>
                       <span className="font-mono text-[10px] text-slate-400 shrink-0">
@@ -1426,8 +1426,8 @@ export function DeveloperWorkforceScreen({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <GitBranch className="h-3.5 w-3.5 text-[#C5A46D] shrink-0" />
-                          <span className="font-semibold text-[#F7F2E7] truncate">{r.title}</span>
+                          <GitBranch className="h-3.5 w-3.5 text-gold-champagne shrink-0" />
+                          <span className="font-semibold text-ivory-warm truncate">{r.title}</span>
                           <span className="font-mono text-[10px] text-slate-500">
                             {r.id} · L{r.autonomyLevel}
                           </span>
@@ -1497,7 +1497,7 @@ export function DeveloperWorkforceScreen({
                         className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-2.5 space-y-1"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-[#C5A46D]">{rc.versionTag}</span>
+                          <span className="font-mono text-gold-champagne">{rc.versionTag}</span>
                           <StatusToneText
                             tone={rc.status === 'staged' ? 'healthy' : 'warning'}
                           >
@@ -1526,7 +1526,7 @@ export function DeveloperWorkforceScreen({
                         className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-2.5 space-y-1"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-[10px] text-[#C5A46D]">
+                          <span className="font-mono text-[10px] text-gold-champagne">
                             {l.agentRole}
                           </span>
                           <span className="font-mono text-[10px] text-emerald-300">
@@ -1566,7 +1566,7 @@ export function DeveloperWorkforceScreen({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
             <Panel className="p-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-[#F7F2E7]">
+                <h2 className="text-sm font-semibold text-ivory-warm">
                   GitHub Official REST Inspector
                 </h2>
                 <span className="font-mono text-[10px] text-slate-400">GITHUB_TOKEN</span>
@@ -1595,7 +1595,7 @@ export function DeveloperWorkforceScreen({
                         key={c.sha}
                         className="rounded bg-[#0E1315] px-2.5 py-1.5 font-mono text-[11px] text-slate-300 truncate"
                       >
-                        <span className="text-[#C5A46D] me-2">{c.sha}</span>
+                        <span className="text-gold-champagne me-2">{c.sha}</span>
                         {c.message}
                       </div>
                     ))}
@@ -1609,7 +1609,7 @@ export function DeveloperWorkforceScreen({
 
             <Panel className="p-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-[#F7F2E7]">
+                <h2 className="text-sm font-semibold text-ivory-warm">
                   Vercel Projects &amp; Deployments
                 </h2>
                 <span className="font-mono text-[10px] text-slate-400">
@@ -1637,7 +1637,7 @@ export function DeveloperWorkforceScreen({
                         className="rounded bg-[#0E1315] px-2.5 py-1.5 font-mono text-[11px] flex justify-between gap-2 text-slate-300"
                       >
                         <span className="truncate">{d.name}</span>
-                        <span className="text-[#C5A46D] shrink-0">{d.state}</span>
+                        <span className="text-gold-champagne shrink-0">{d.state}</span>
                       </div>
                     ))}
                   </div>

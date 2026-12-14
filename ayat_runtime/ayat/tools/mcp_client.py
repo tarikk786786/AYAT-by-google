@@ -197,9 +197,10 @@ class _StdioMcpSession:
 class McpClientManager:
     """Manages real MCP server registration, protocol handshake, tool discovery, execution, and teardown."""
 
-    def __init__(self, db: AyatDatabase, tool_registry: ToolRegistry) -> None:
+    def __init__(self, db: AyatDatabase, tool_registry: ToolRegistry, control_plane: Any = None) -> None:
         self.db = db
         self.tools = tool_registry
+        self.control_plane = control_plane
         self._stdio_sessions: Dict[str, _StdioMcpSession] = {}
 
     def list_servers(self) -> List[Dict[str, Any]]:
@@ -374,6 +375,8 @@ class McpClientManager:
             return {"ok": False, "serverId": server_id, "status": "error", "error": err_msg}
 
     def call_tool(self, server_id: str, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        if self.control_plane is not None and self.control_plane.is_emergency_locked():
+            raise RuntimeError("Emergency kill switch active: MCP tool calls are halted until resumed in Control Plane.")
         if server_id in self._stdio_sessions:
             return self._stdio_sessions[server_id].rpc("tools/call", {"name": tool_name, "arguments": arguments})
 

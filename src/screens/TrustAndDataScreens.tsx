@@ -92,7 +92,7 @@ export function IntegrationsScreen({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Globe className="h-4 w-4 text-[#C5A46D]" />
+                    <Globe className="h-4 w-4 text-gold-champagne" />
                     <h3 className="text-sm font-semibold text-slate-100">{c.name}</h3>
                   </div>
                   <StatusToneText tone={c.status === 'connected' ? 'healthy' : 'warning'}>
@@ -267,7 +267,7 @@ export function PhoneDevicesScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <QrCode className="h-4 w-4 text-[#C5A46D]" />
+              <QrCode className="h-4 w-4 text-gold-champagne" />
               <span>Paired Mobile Companion &amp; Mode B Outbound Relay</span>
             </span>
           }
@@ -287,7 +287,7 @@ export function PhoneDevicesScreen({
         <div className="p-4 space-y-4">
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.08] p-3.5 text-xs space-y-1.5">
             <div className="text-slate-400">Configured AYAT_PAIRED_RELAY_URL</div>
-            <div className="font-mono text-[#C5A46D]">
+            <div className="font-mono text-gold-champagne">
               {runtimeConfig?.ayatPairedRelayUrl || 'Not configured in server environment (Mode B outbound relay optional)'}
             </div>
           </div>
@@ -319,7 +319,7 @@ export function PhoneDevicesScreen({
                 type="checkbox"
                 checked={remoteMicGranted}
                 onChange={(e) => setRemoteMicGranted(e.target.checked)}
-                className="accent-[#C5A46D]"
+                className="accent-gold-champagne"
               />
             </label>
             <div className="md:col-span-2">
@@ -331,16 +331,16 @@ export function PhoneDevicesScreen({
           </form>
 
           {latestChallenge && (
-            <div className="rounded-lg bg-[#103B36]/40 border border-[#C5A46D]/45 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-lg bg-emerald-deep/40 border border-gold-champagne/45 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-[#F7F2E7] font-semibold">
+                <div className="text-ivory-warm font-semibold">
                   Active Challenge for {latestChallenge.name} ({latestChallenge.deviceId})
                 </div>
                 <div className="text-slate-300 mt-0.5">
                   Verify with this 6-digit one-time pairing code:
                 </div>
               </div>
-              <div className="font-mono text-xl font-bold tracking-widest text-[#C5A46D] tabular-nums">
+              <div className="font-mono text-xl font-bold tracking-widest text-gold-champagne tabular-nums">
                 {latestChallenge.code}
               </div>
             </div>
@@ -350,7 +350,7 @@ export function PhoneDevicesScreen({
             <div
               className={`rounded-lg px-3.5 py-2 text-xs font-mono border ${
                 statusMsg.ok
-                  ? 'bg-[#103B36]/40 border-emerald-400/35 text-emerald-200'
+                  ? 'bg-emerald-deep/40 border-emerald-400/35 text-emerald-200'
                   : 'bg-rose-500/10 border-rose-400/30 text-rose-200'
               }`}
             >
@@ -373,8 +373,8 @@ export function PhoneDevicesScreen({
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Smartphone className="h-3.5 w-3.5 text-[#C5A46D]" />
-                      <span className="font-semibold text-[#F7F2E7]">{dev.name}</span>
+                      <Smartphone className="h-3.5 w-3.5 text-gold-champagne" />
+                      <span className="font-semibold text-ivory-warm">{dev.name}</span>
                       <span className="font-mono text-[11px] text-slate-400">{dev.platform}</span>
                       <StatusToneText
                         tone={
@@ -504,11 +504,11 @@ export function MemoryCenterScreen({
   return (
     <div className="space-y-4">
       {/* Add Persistent SQLite FTS5 Memory */}
-      <Panel className="border-[#C5A46D]/30">
+      <Panel className="border-gold-champagne/30">
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Database className="h-4 w-4 text-[#C5A46D]" />
+              <Database className="h-4 w-4 text-gold-champagne" />
               <span>Store Persistent Personal Memory (SQLite Unicode61 FTS5)</span>
             </span>
           }
@@ -563,7 +563,7 @@ export function MemoryCenterScreen({
           />
         </div>
         <Button variant="secondary" onClick={() => void onExportMemories()}>
-          <Download className="h-3.5 w-3.5 text-[#C5A46D]" />
+          <Download className="h-3.5 w-3.5 text-gold-champagne" />
           <span>Export JSON</span>
         </Button>
       </Panel>
@@ -816,11 +816,11 @@ export function PermissionsSecurityScreen({
   return (
     <div className="space-y-5">
       {/* Unified Control Plane & Kill Switch */}
-      <Panel className={controlPlane?.emergencyLocked ? 'border-rose-500/45' : 'border-[#C5A46D]/30'}>
+      <Panel className={controlPlane?.emergencyLocked ? 'border-rose-500/45' : 'border-gold-champagne/30'}>
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4 text-[#C5A46D]" />
+              <SlidersHorizontal className="h-4 w-4 text-gold-champagne" />
               <span>AYAT Central Control Plane &amp; Autonomy Governance</span>
             </span>
           }
@@ -885,7 +885,7 @@ export function PermissionsSecurityScreen({
             <div
               className={`rounded-lg px-3.5 py-2 text-xs font-mono border ${
                 cpBanner.ok
-                  ? 'bg-[#103B36]/45 border-emerald-400/35 text-emerald-200'
+                  ? 'bg-emerald-deep/45 border-emerald-400/35 text-emerald-200'
                   : 'bg-rose-500/10 border-rose-400/30 text-rose-200'
               }`}
             >
@@ -902,7 +902,7 @@ export function PermissionsSecurityScreen({
           {/* 4 Autonomy Modes */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#F7F2E7]">
+              <span className="font-semibold text-ivory-warm">
                 Autonomy Mode ({activeModeMeta.label})
               </span>
               <span className="text-[11px] font-mono text-slate-400">
@@ -921,17 +921,17 @@ export function PermissionsSecurityScreen({
                       onClick={() => void handleModeSwitch(mode.id)}
                       className={`rounded-lg p-3 text-start border cursor-pointer transition-colors ${
                         selected
-                          ? 'bg-[#103B36]/55 border-[#C5A46D]/60 text-[#F7F2E7]'
+                          ? 'bg-emerald-deep/55 border-gold-champagne/60 text-ivory-warm'
                           : 'bg-[#0E1315] border-white/[0.07] text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#F7F2E7]">{mode.label}</span>
+                        <span className="text-xs font-semibold text-ivory-warm">{mode.label}</span>
                         <StatusToneText tone={selected ? mode.badgeTone : 'info'}>
                           {selected ? 'ACTIVE' : mode.id}
                         </StatusToneText>
                       </div>
-                      <div className="text-[11px] text-[#C5A46D] mt-1">{mode.tagline}</div>
+                      <div className="text-[11px] text-gold-champagne mt-1">{mode.tagline}</div>
                       <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
                         {mode.description}
                       </p>
@@ -949,8 +949,8 @@ export function PermissionsSecurityScreen({
               className="lg:col-span-7 rounded-lg bg-[#0E1315] border border-white/[0.07] p-3.5 space-y-3 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-[#F7F2E7] inline-flex items-center gap-1.5">
-                  <Cpu className="h-3.5 w-3.5 text-[#C5A46D]" />
+                <span className="font-semibold text-ivory-warm inline-flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Execution Budgets &amp; Usage Caps</span>
                 </span>
                 {onResetUsage && (
@@ -977,12 +977,12 @@ export function PermissionsSecurityScreen({
                 <div className="space-y-1">
                   <div className="flex justify-between font-mono text-[11px]">
                     <span className="text-slate-400">Session LLM Calls</span>
-                    <span className="text-[#C5A46D] tabular-nums">
+                    <span className="text-gold-champagne tabular-nums">
                       {budgets?.sessionLlmCalls ?? 0} / {budgets?.maxLlmCallsSession ?? 120} ({callsPct}%)
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
-                    <div className="h-full bg-[#C5A46D]" style={{ width: `${callsPct}%` }} />
+                    <div className="h-full bg-gold-champagne" style={{ width: `${callsPct}%` }} />
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -1046,8 +1046,8 @@ export function PermissionsSecurityScreen({
             </form>
 
             <div className="lg:col-span-5 rounded-lg bg-[#0E1315] border border-white/[0.07] p-3.5 space-y-2.5 text-xs">
-              <div className="font-semibold text-[#F7F2E7] inline-flex items-center gap-1.5">
-                <Shield className="h-3.5 w-3.5 text-[#C5A46D]" />
+              <div className="font-semibold text-ivory-warm inline-flex items-center gap-1.5">
+                <Shield className="h-3.5 w-3.5 text-gold-champagne" />
                 <span>Workspace &amp; Outbound Network Boundaries</span>
               </div>
               <div className="space-y-1">
@@ -1066,7 +1066,7 @@ export function PermissionsSecurityScreen({
               </div>
               <div className="space-y-1">
                 <div className="text-[11px] text-slate-400">Always-Gated High-Impact Actions (HMAC)</div>
-                <div className="font-mono text-[11px] text-[#C5A46D]">
+                <div className="font-mono text-[11px] text-gold-champagne">
                   {(controlPlane?.highImpactActions ?? ['delete_data', 'desktop_control', 'send_email', 'send_message']).join(', ')}
                 </div>
               </div>
@@ -1075,8 +1075,8 @@ export function PermissionsSecurityScreen({
 
           {/* Persisted Control Plane Policies Editor */}
           <div className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3.5 space-y-3 text-xs">
-            <div className="font-semibold text-[#F7F2E7] inline-flex items-center gap-1.5">
-              <Activity className="h-3.5 w-3.5 text-[#C5A46D]" />
+            <div className="font-semibold text-ivory-warm inline-flex items-center gap-1.5">
+              <Activity className="h-3.5 w-3.5 text-gold-champagne" />
               <span>Persisted Tool &amp; Capability Policies ({controlPlane?.policies?.length ?? 0})</span>
             </div>
             <form onSubmit={handleSavePolicy} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
@@ -1151,7 +1151,7 @@ export function PermissionsSecurityScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[#C5A46D]" />
+              <KeyRound className="h-4 w-4 text-gold-champagne" />
               <span>Owner Session &amp; Scrypt Security Vault</span>
             </span>
           }
@@ -1200,7 +1200,7 @@ export function PermissionsSecurityScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#C5A46D]" />
+              <ShieldCheck className="h-4 w-4 text-gold-champagne" />
               <span>Capability Permission Matrix (Phase 19 &amp; 87)</span>
             </span>
           }
@@ -1303,7 +1303,7 @@ export function PermissionsSecurityScreen({
                   key={ev.eventId}
                   className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2 text-[11px] font-mono"
                 >
-                  <div className="flex justify-between text-[#C5A46D]">
+                  <div className="flex justify-between text-gold-champagne">
                     <span>{ev.type}</span>
                     <span className="text-slate-500">{ev.source}</span>
                   </div>

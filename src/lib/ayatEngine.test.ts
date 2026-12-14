@@ -353,8 +353,11 @@ test('Registry catalog loads cleanly with zero sample/mock studio artifacts and 
 
   setOwnerSessionToken('test-owner-token-123');
   assert.equal(getOwnerSessionToken(), 'test-owner-token-123');
-  assert.ok(getAuthenticatedSseUrl('/api/gateway/events').includes('token=test-owner-token-123'));
-  assert.ok(getAuthenticatedWsUrl('/api/gateway/ws').includes('token=test-owner-token-123'));
+  // Tokens must never travel in URLs (logs/history leak). Auth rides the
+  // Authorization header on fetch-based SSE; WS upgrade is refused when
+  // the vault is active and the Studio falls back to fetch SSE.
+  assert.ok(!getAuthenticatedSseUrl('/api/gateway/events').includes('test-owner-token-123'));
+  assert.ok(!getAuthenticatedWsUrl('/api/gateway/ws').includes('test-owner-token-123'));
   setOwnerSessionToken(null);
   assert.equal(getOwnerSessionToken(), null);
 });

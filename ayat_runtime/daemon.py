@@ -65,15 +65,29 @@ def _dispatch(
         return base
 
     # --- CENTRALIZED PYTHON AI BRAIN ---
+    # Phase 1 Step 2: non-streaming turns enter through the single
+    # LangGraph entry point (typed state + checkpoint). Streaming turns
+    # stay direct because on_chunk/cancel_event are process-local and
+    # cannot be checkpointed; the graph node calls the same orchestrator.
     if op == "brain.chat":
-        res = rt.brain.execute_turn(
-            user_text=str(payload.get("message", "")),
-            session_id=str(payload.get("sessionId", "primary")),
-            language=str(payload.get("language", "hinglish")),
-            preferred_provider=payload.get("preferredProvider"),
-            preferred_model=payload.get("preferredModel"),
-            cancel_event=cancel_event,
-        )
+        graph = getattr(rt, "brain_graph", None)
+        if graph is not None and graph.available:
+            res = graph.invoke_turn(
+                user_text=str(payload.get("message", "")),
+                session_id=str(payload.get("sessionId", "primary")),
+                language=str(payload.get("language", "hinglish")),
+                preferred_provider=payload.get("preferredProvider"),
+                preferred_model=payload.get("preferredModel"),
+            )
+        else:
+            res = rt.brain.execute_turn(
+                user_text=str(payload.get("message", "")),
+                session_id=str(payload.get("sessionId", "primary")),
+                language=str(payload.get("language", "hinglish")),
+                preferred_provider=payload.get("preferredProvider"),
+                preferred_model=payload.get("preferredModel"),
+                cancel_event=cancel_event,
+            )
         if res.get("ok"):
             _write_audit(
                 rt,

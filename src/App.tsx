@@ -2,12 +2,16 @@ import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
+import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
+import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
+import { HUDNav } from './components/hud/HUDNav.tsx';
+import { HUDStage } from './components/hud/HUDStage.tsx';
+import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
-import { NAV_ITEMS, Sidebar } from './components/Sidebar.tsx';
-import { TopBar } from './components/TopBar.tsx';
+import { NAV_ITEMS } from './components/Sidebar.tsx';
 import {
   DEFAULT_PERMISSION_RULES,
   DEFAULT_PROVIDER_CATALOG,
@@ -25,6 +29,7 @@ import {
   deleteMemoryRecord,
   deleteScheduleRecord,
   disconnectMcpServer,
+  executeComputerControlAction,
   executeRuntimeTool,
   exportMemoriesJson,
   fetchApprovals,
@@ -33,11 +38,13 @@ import {
   fetchBackups,
   fetchCompanionProfiles,
   fetchCompanionState,
+  fetchComputerControlDiagnostics,
   fetchComputerDiagnostics,
   fetchControlPlaneStatus,
   fetchConversationHistory,
   fetchGatewayHealth,
   fetchLiveIntegrations,
+  listComputerControlWindows,
   fetchMcpServers,
   fetchMemories,
   fetchRuntimeCapabilities,
@@ -51,8 +58,9 @@ import {
   fetchToolHistory,
   fetchVoiceStatus,
   fetchWorkerStatus,
-  getAuthenticatedSseUrl,
   getAuthenticatedWsUrl,
+  streamSseEvents,
+  type FetchSseHandle,
   mergeCanonicalEvents,
   onOwnerAuthRequired,
   onOwnerTokenChange,
@@ -101,6 +109,8 @@ import {
 } from './screens/OperationsScreens.tsx';
 import { FactoryScreens } from './screens/FactoryScreens.tsx';
 import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
+import { AgentsObservabilityScreen } from './screens/AgentsObservabilityScreen.tsx';
+import { AutomationWorkflowScreen } from './screens/AutomationWorkflowScreen.tsx';
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
   IntegrationsScreen,
@@ -145,14 +155,18 @@ import type {
 
 const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
+const POLL_INTERVAL_MS = 15_000;
+const LOW_POWER_POLL_INTERVAL_MS = 60_000;
+
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: 'cyan',
+  accent: 'gold', // Champagne Gold — AYAT brand default (was mislabeled 'cyan')
   orbLayout: 'avatar_core',
   glowIntensity: 'balanced',
   particlesEnabled: true,
   audioReactive: true,
   density: 'comfortable',
   reducedMotion: false,
+  lowPowerMode: false,
   uiDirection: 'ltr',
 };
 
@@ -178,6 +192,7 @@ export default function App() {
   const [connectionModalOpen, setConnectionModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
@@ -203,7 +218,16 @@ export default function App() {
     try {
       const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
       if (!raw) return DEFAULT_APPEARANCE;
-      return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+      const parsed = { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) } as AppearanceConfig;
+      // Migrate legacy mislabeled accents to honest brand equivalents:
+      // old 'cyan' rendered gold, old 'violet' rendered emerald, old 'blue' rendered mint.
+      const legacyAccentMap: Record<string, AppearanceConfig['accent']> = {
+        cyan: 'gold',
+        violet: 'emerald',
+        blue: 'cyan',
+      };
+      if (legacyAccentMap[parsed.accent]) parsed.accent = legacyAccentMap[parsed.accent];
+      return parsed;
     } catch {
       return DEFAULT_APPEARANCE;
     }
@@ -234,6 +258,12 @@ export default function App() {
   const [verifyingAll, setVerifyingAll] = useState(false);
   const [isStreamingChat, setIsStreamingChat] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  // Mirrors of appearance for the long-lived bootstrap effect (poll cadence
+  // + hidden-tab skip without restarting the whole effect on toggle).
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
+  const lowPowerRef = useRef(Boolean(appearance.lowPowerMode));
+  lowPowerRef.current = Boolean(appearance.lowPowerMode);
 
   // Multi-session conversations
   const [sessionIds, setSessionIds] = useState<string[]>(['primary', 'research', 'coding']);
@@ -262,6 +292,23 @@ export default function App() {
   const [workerStatus, setWorkerStatus] = useState<WorkerStatusPayload | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
   const [computerDiag, setComputerDiag] = useState<ComputerDiagnosticsPayload | null>(null);
+  const [computerControlDiagnostics, setComputerControlDiagnostics] = useState<{
+    ok?: boolean;
+    computerControl?: {
+      platform: string;
+      windowsHost: boolean;
+      emergencyStopped: boolean;
+      libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+      status: string;
+      historyCount: number;
+    } | null;
+  } | null>(null);
+  const [computerControlWindows, setComputerControlWindows] = useState<{
+    ok?: boolean;
+    windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+    count?: number;
+    error?: string;
+  } | null>(null);
   const [authStatus, setAuthStatus] = useState<OwnerAuthStatusPayload | null>(null);
   const [controlPlane, setControlPlane] = useState<ControlPlaneStatusPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
@@ -303,6 +350,8 @@ export default function App() {
         workerRes,
         voiceRes,
         compRes,
+        ccRes,
+        winRes,
         aprRes,
         companionRes,
         profilesRes,
@@ -325,6 +374,8 @@ export default function App() {
         fetchWorkerStatus(),
         fetchVoiceStatus(),
         fetchComputerDiagnostics(),
+        fetchComputerControlDiagnostics(),
+        listComputerControlWindows(),
         fetchApprovals(),
         fetchCompanionState(),
         fetchCompanionProfiles(),
@@ -370,6 +421,10 @@ export default function App() {
         setVoiceStatus(voiceRes.value);
       if (compRes.status === 'fulfilled' && compRes.value.ok)
         setComputerDiag(compRes.value);
+      if (ccRes.status === 'fulfilled')
+        setComputerControlDiagnostics(ccRes.value ?? null);
+      if (winRes.status === 'fulfilled')
+        setComputerControlWindows(winRes.value ?? null);
       if (aprRes.status === 'fulfilled' && aprRes.value.ok)
         setApprovals(aprRes.value.approvals ?? []);
       if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
@@ -404,6 +459,7 @@ export default function App() {
       // Ignore storage quota errors
     }
     document.documentElement.dataset.reducedMotion = String(appearance.reducedMotion);
+    document.documentElement.dataset.lowPowerMode = String(Boolean(appearance.lowPowerMode));
     document.documentElement.dir = appearance.uiDirection === 'rtl' ? 'rtl' : 'ltr';
     document.documentElement.dataset.uiDirection = appearance.uiDirection;
   }, [appearance]);
@@ -501,6 +557,8 @@ export default function App() {
 
     const pollInterval = setInterval(() => {
       if (!active) return;
+      // Low-power: skip polling entirely while the tab is hidden.
+      if (lowPowerRef.current && document.visibilityState !== 'visible') return;
       void Promise.allSettled([
         fetchSystemHealth().then((h) => {
           if (!h.ok) return;
@@ -513,32 +571,56 @@ export default function App() {
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
         fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
         fetchControlPlaneStatus().then((cp) => cp.ok && setControlPlane(cp)),
-      ]);
-    }, 15_000);
+      ]).then((results) => {
+        // Honest pill: if the health probe itself failed this tick, the
+        // host is no longer reachable — clear the latched "connected".
+        if (!active) return;
+        const health = results[0];
+        if (health.status === 'rejected') {
+          setConnectionStatus('disconnected');
+          setRealtimeTransport('sse_fallback');
+        }
+      });
+    }, appearanceRef.current.lowPowerMode ? LOW_POWER_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
 
-    let sse: EventSource | null = null;
+    let sse: FetchSseHandle | null = null;
 
     const stopSseFallback = () => {
       if (sse) {
-        sse.close();
+        sse.abort();
         sse = null;
       }
     };
 
     const startSseFallback = () => {
       if (!active || sse) return;
-      sse = new EventSource(getAuthenticatedSseUrl('/api/gateway/events'));
-      sse.onmessage = (evt) => {
-        try {
-          const envelope = JSON.parse(evt.data) as CanonicalEventEnvelope;
-          if (envelope?.eventId) {
-            setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
-            setLastSyncAt(envelope.timestamp);
+      // Fetch-based SSE so the owner Bearer token travels as a header,
+      // never in the URL (server rejects query tokens).
+      sse = streamSseEvents(
+        '/api/gateway/events',
+        (data) => {
+          if (!active) return;
+          setConnectionStatus('connected');
+          try {
+            const envelope = JSON.parse(data) as CanonicalEventEnvelope;
+            if (envelope?.eventId) {
+              setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
+              setLastSyncAt(envelope.timestamp);
+            }
+          } catch {
+            // Ignore malformed SSE frame
           }
-        } catch {
-          // Ignore malformed SSE frame
-        }
-      };
+        },
+        () => {
+          if (!active) return;
+          sse = null;
+          setConnectionStatus('disconnected');
+          // Retry after a beat (WS reconnect loop is also running).
+          reconnectTimer = setTimeout(() => {
+            if (active) startSseFallback();
+          }, 5_000);
+        },
+      );
     };
 
     const connectRealtime = () => {
@@ -564,6 +646,7 @@ export default function App() {
             if (!active) return;
             reconnectAttempt = 0;
             stopSseFallback();
+            setConnectionStatus('connected');
             setRealtimeTransport('ws_connected');
             ws.send(JSON.stringify({ type: 'ping' }));
           };
@@ -597,6 +680,9 @@ export default function App() {
           ws.onclose = () => {
             if (!active) return;
             wsRef.current = null;
+            // Socket is gone: the pill must not keep claiming "connected"
+            // while only the SSE fallback (if it opens) proves liveness.
+            setConnectionStatus('reconnecting');
             setRealtimeTransport('sse_fallback');
             startSseFallback();
             reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
@@ -606,6 +692,7 @@ export default function App() {
 
           ws.onerror = () => {
             if (!active) return;
+            setConnectionStatus('reconnecting');
             setRealtimeTransport('sse_fallback');
             startSseFallback();
           };
@@ -1087,6 +1174,7 @@ export default function App() {
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingApprovalCount = pendingApprovals.length;
+  const [bootComplete, setBootComplete] = useState(false);
   const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
 
   const navigate = (screen: ScreenId, phase?: number) => {
@@ -1097,38 +1185,24 @@ export default function App() {
   return (
     <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
       <a className="ayat-skip" href="#main-content">Skip to content</a>
-      <Sidebar
-        activeScreen={activeScreen}
-        onSelect={(id) => navigate(id)}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-        pendingApprovalCount={pendingApprovalCount}
-      />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar
+      {!bootComplete && (
+        <BootSequence onComplete={() => setBootComplete(true)} reducedMotion={appearance.reducedMotion} />
+      )}
+
+      <div className="relative flex-1 min-w-0 flex flex-col">
+        <HUDStage
+          voiceState={voiceState}
+          audioLevel={audioLevel}
+          companionMood={companionMeta?.mood}
+        />
+        <HUDNav
           activeScreen={activeScreen}
-          connectionMode={connectionMode}
-          connectionStatus={connectionStatus}
-          realtimeTransport={realtimeTransport}
-          uiDirection={appearance.uiDirection}
-          onCycleUiDirection={handleCycleUiDirection}
-          authStatus={authStatus}
-          onOpenAuthModal={() => setAuthModalOpen(true)}
-          copilotOpen={copilotOpen}
-          onToggleCopilot={() => setCopilotOpen((v) => !v)}
-          onOpenConnectionModal={() => setConnectionModalOpen(true)}
-          onOpenCommandPalette={() => setPaletteOpen(true)}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onTriggerEmergencyLock={triggerEmergencyLockModal}
-          onNavigate={(id) => navigate(id)}
+          onSelect={(id) => navigate(id)}
           pendingApprovalCount={pendingApprovalCount}
-          lastSyncAt={lastSyncAt}
         />
 
-        <main id="main-content" className="ayat-main flex-1 min-w-0 p-4 sm:p-5 lg:p-7 max-w-[1520px] w-full mx-auto overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
           {statusBanner && (
             <div
               role="status"
@@ -1336,8 +1410,31 @@ export default function App() {
               {activeScreen === 'desktop-control' && (
                 <DesktopControlScreen
                   computerDiag={computerDiag}
+                  computerControlDiagnostics={computerControlDiagnostics}
+                  computerControlWindows={computerControlWindows}
                   onTriggerApproval={(req) => void handleOpenApprovalRequest(req)}
                   onEmergencyStop={triggerEmergencyLockModal}
+                  onExecuteAction={async (payload) => {
+                    try {
+                      const res = await executeComputerControlAction(payload);
+                      pushAuditEvent('computer_control.execute', {
+                        actionId: payload.actionId,
+                        operation: payload.operation,
+                        ok: res.ok,
+                        status: res.status,
+                      });
+                      void listComputerControlWindows().then((w) => {
+                        if (w.ok) setComputerControlWindows(w ?? null);
+                      });
+                      const diag = await fetchComputerControlDiagnostics();
+                      if (diag.ok) setComputerControlDiagnostics(diag);
+                      return res;
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Execute action failed';
+                      setStatusBanner({ tone: 'error', text: msg });
+                      return { ok: false, error: msg };
+                    }
+                  }}
                   onResumeControl={async () => {
                     try {
                       const res = await resumeComputerControl();
@@ -1736,8 +1833,19 @@ export default function App() {
               {activeScreen === 'phase-tracker' && (
                 <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />
               )}
+
+              {activeScreen === 'agents-observability' && <AgentsObservabilityScreen />}
+
+              {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
         </main>
+
+        <HUDTelemetry
+          systemHealth={systemHealth}
+          workerStatus={workerStatus}
+          controlPlane={controlPlane}
+          connectionStatus={connectionStatus}
+        />
       </div>
 
       <CopilotDrawer
@@ -1791,6 +1899,11 @@ export default function App() {
           if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
           pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
         }}
+      />
+
+      <ToastCenter
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

@@ -79,24 +79,24 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl origin-top rounded-2xl bg-[#12181B] border border-[#F7F2E7]/[0.12] shadow-[0_24px_80px_rgb(0_0_0_/_0.45)] overflow-hidden"
+        className="w-full max-w-xl origin-top rounded-2xl bg-surface border border-ivory-warm/[0.12] shadow-[0_24px_80px_rgb(0_0_0_/_0.45)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#F7F2E7]/[0.08]">
-          <Search className="h-4 w-4 text-[#C5A46D] shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-ivory-warm/[0.08]">
+          <Search className="h-4 w-4 text-gold-champagne shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search memories, tasks, tools, screens, and phases"
-            className="w-full bg-transparent text-sm text-[#F7F2E7] placeholder:text-slate-500 focus:outline-none"
+            className="w-full bg-transparent text-sm text-ivory-warm placeholder:text-slate-500 focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="p-1 text-slate-400 hover:text-[#F7F2E7] cursor-pointer"
+            className="p-1 text-slate-400 hover:text-ivory-warm cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -119,10 +119,10 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
                   className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left text-sm text-slate-200 hover:bg-white/[0.06] cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[#F7F2E7]">{hit.title}</div>
+                    <div className="truncate text-ivory-warm">{hit.title}</div>
                     <div className="truncate text-[11px] text-slate-500">{hit.subtitle}</div>
                   </div>
-                  <span className="text-[10px] font-mono uppercase text-[#C5A46D] shrink-0">
+                  <span className="text-[10px] font-mono uppercase text-gold-champagne shrink-0">
                     {hit.domain}
                   </span>
                 </button>
@@ -148,7 +148,7 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-200 hover:bg-white/[0.06] cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
-                      <Icon className="h-4 w-4 text-[#C5A46D]" />
+                      <Icon className="h-4 w-4 text-gold-champagne" />
                       <span>{item.label}</span>
                     </span>
                     <span className="text-xs text-slate-500">{item.group}</span>
@@ -174,7 +174,7 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
                   className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left text-sm text-slate-200 hover:bg-white/[0.06] cursor-pointer"
                 >
                   <span className="truncate">
-                    <span className="font-mono text-[#C5A46D] mr-2">P{String(p.phase).padStart(2, '0')}</span>
+                    <span className="font-mono text-gold-champagne mr-2">P{String(p.phase).padStart(2, '0')}</span>
                     {p.title}
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 shrink-0">{p.status}</span>

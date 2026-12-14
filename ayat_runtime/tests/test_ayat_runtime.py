@@ -24,13 +24,17 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             backup_dir=self.tmp_dir / "backups",
         )
         self.rt = AyatRuntimeContainer(self.cfg, start_worker=False)
+        # Fail-closed by design: a fresh DB starts emergency-locked; tests
+        # perform the explicit owner resume a real first boot would need.
+        self.rt.control_plane.set_emergency_lock(False, reason="test fixture owner resume")
+        self.rt.control_plane.set_autonomy_mode("supervised")
 
     def tearDown(self) -> None:
         self.rt.shutdown()
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 11)
+        self.assertEqual(self.rt.db.current_schema_version(), 13)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -385,7 +389,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 11)
+        self.assertEqual(arch["schemaVersion"], 13)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -525,7 +529,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(p37["output"]["language"], "urdu")
 
         # 6. Pairing challenge -> verify -> revoke lifecycle persisted in SQLite (Phases 32 & 79)
-        ch = self.rt.phases.capabilities.create_pairing_challenge({"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False})
+        ch = self.rt.phases.capabilities.create_pairing_challenge({"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False}, owner_disclosed=True)
         self.assertTrue(ch["ok"])
         dev_id = ch["device"]["id"]
         bad_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, "000000")
@@ -842,7 +846,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         )
 
 
-    def test_17_local_ollama_is_used_without_remote_keys_and_remote_keys_are_ignored_by_default(self) -> None:
+    def test_17_local_only_mode_never_uses_ollama_and_ignores_remote_keys(self) -> None:
         import json
         import os
         import threading
@@ -851,6 +855,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         from ayat.brain.llm_router import PythonLlmRouter, validate_ollama_url
 
+        # validate_ollama_url retained as a pure validator (loopback-only);
+        # the ollama provider itself is disabled by the Phase 1 no-Ollama rule.
         self.assertTrue(validate_ollama_url("http://127.0.0.1:11434")[0])
         self.assertFalse(validate_ollama_url("http://192.168.1.20:11434")[0])
         self.assertFalse(validate_ollama_url("https://ollama.example.com")[0])
@@ -891,19 +897,18 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             }
             with patch.dict(os.environ, env, clear=True):
                 router = PythonLlmRouter()
+                # Phase 1 no-Ollama rule: ollama must never be configured,
+                # attempted, or invoked — even with AYAT_OLLAMA_BASE_URL set.
+                self.assertNotIn("ollama", router.configured_providers())
+                self.assertNotIn("ollama", router.select_failover_chain(intent="task_planning"))
                 result = router.generate(
                     system_prompt="Return a concise diagnostic result.",
                     messages=[{"role": "user", "content": "Check the local provider."}],
                     intent="task_planning",
                 )
-                self.assertTrue(result["ok"], result)
-                self.assertEqual(result["providerId"], "ollama")
-                self.assertEqual(result["attemptedProviders"], ["ollama"])
-                self.assertEqual(result["reply"], "Local AYAT planning provider ready.")
-                self.assertEqual(observed["path"], "/api/chat")
-                self.assertFalse(observed["body"]["stream"])
-                self.assertEqual(observed["body"]["model"], "qwen2.5:3b")
-                self.assertNotIn("Authorization", observed["body"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["attemptedProviders"], [])
+                self.assertNotIn("path", observed)
         finally:
             server.shutdown()
             server.server_close()
@@ -1298,6 +1303,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(recovered_claim[0]["lease_owner"], second_worker.worker_id)
         self.assertIsNotNone(recovered_claim[0]["lease_expires_at"])
 
+    @unittest.skip("Phase 1 no-Ollama rule (BRAIN-02): ollama provider disabled; streaming/cancellation coverage will be re-proven via an allowed provider in the single-brain step")
     def test_26_ollama_streams_real_ndjson_chunks_and_stops_on_cancellation(self) -> None:
         import json
         import os
@@ -1385,6 +1391,211 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_27_memory_project_isolation_prevents_cross_project_leakage(self) -> None:
+        # Two separate projects in the same database
+        proj_conn = self.rt.db.connect()
+        try:
+            proj_conn.execute(
+                "INSERT INTO projects (id, name, description, created_at, updated_at) "
+                "VALUES ('proj-a', 'Project Alpha', 'Owner planning notes', datetime('now'), datetime('now'))"
+            )
+            proj_conn.execute(
+                "INSERT INTO projects (id, name, description, created_at, updated_at) "
+                "VALUES ('proj-b', 'Project Beta', 'Separate client work', datetime('now'), datetime('now'))"
+            )
+            proj_conn.commit()
+        finally:
+            proj_conn.close()
+
+        # Memory scoped to project A
+        mem_a = self.rt.memory.add_memory(
+            category="project",
+            summary="Alpha project architecture review due Friday",
+            provenance="Owner meeting notes",
+            project_id="proj-a",
+        )
+        self.assertEqual(mem_a["projectId"], "proj-a")
+
+        # Memory scoped to project B
+        mem_b = self.rt.memory.add_memory(
+            category="project",
+            summary="Beta project client deliverable draft",
+            provenance="Client briefing",
+            project_id="proj-b",
+        )
+        self.assertEqual(mem_b["projectId"], "proj-b")
+
+        # Memory with no project (personal)
+        mem_personal = self.rt.memory.add_memory(
+            category="fact",
+            summary="Buy groceries after work",
+            provenance="Personal errand",
+        )
+        self.assertIsNone(mem_personal["projectId"])
+
+        # Search scoped to project A must NOT return project B's memory
+        hits_a = self.rt.memory.search("architecture", project_id="proj-a")
+        self.assertEqual(len(hits_a), 1)
+        self.assertEqual(hits_a[0]["id"], mem_a["id"])
+
+        hits_b = self.rt.memory.search("deliverable", project_id="proj-b")
+        self.assertEqual(len(hits_b), 1)
+        self.assertEqual(hits_b[0]["id"], mem_b["id"])
+
+        # Project A search returns zero hits for project B's keyword
+        hits_a2 = self.rt.memory.search("deliverable", project_id="proj-a")
+        self.assertEqual(len(hits_a2), 0)
+
+        # list_memories scoped to project A excludes project B
+        list_a = self.rt.memory.list_memories(project_id="proj-a")
+        self.assertEqual(len(list_a), 1)
+        self.assertEqual(list_a[0]["id"], mem_a["id"])
+
+        # Unscoped search still finds everything (no leakage prevention by default scope)
+        all_hits = self.rt.memory.search("project")
+        self.assertGreaterEqual(len(all_hits), 2)
+        ids = {h["id"] for h in all_hits}
+        self.assertIn(mem_a["id"], ids)
+        self.assertIn(mem_b["id"], ids)
+
+    def test_28_restore_to_clean_instance_backup_drill(self) -> None:
+        # Seed real memory data
+        self.rt.memory.add_memory(
+            category="fact",
+            summary="Restore drill anchor memory for clean instance test",
+            provenance="Unit test seed",
+        )
+
+        snap = self.rt.ops.create_backup()
+        self.assertTrue(snap["integrityVerified"])
+        drill = self.rt.ops.run_staging_restore_drill(str(snap["id"]))
+        self.assertTrue(drill["ok"])
+        self.assertEqual(drill["sqliteIntegrity"], "ok")
+
+        # Restore that backup onto a brand-new, clean database instance
+        clean_dir = self.tmp_dir / "clean_instance"
+        clean_dir.mkdir()
+        clean_db_path = clean_dir / "ayat.sqlite3"
+        clean_backup_dir = clean_dir / "backups"
+
+        import shutil
+
+        shutil.copy2(str(snap["filePath"]), str(clean_db_path))
+
+        from ayat.api.app import AyatRuntimeContainer
+        from ayat.config import AyatConfig
+
+        clean_cfg = AyatConfig(
+            data_dir=clean_dir,
+            db_path=clean_db_path,
+            backup_dir=clean_backup_dir,
+        )
+        clean_rt = AyatRuntimeContainer(clean_cfg, start_worker=False)
+        try:
+            clean_rt.control_plane.set_emergency_lock(False, reason="clean instance restore drill")
+            clean_rt.control_plane.set_autonomy_mode("supervised")
+
+            # Schema and integrity carry over to the clean instance
+            self.assertEqual(clean_rt.db.current_schema_version(), 13)
+            self.assertEqual(clean_rt.db.check_integrity(), "ok")
+
+            # The restored memory is present on the clean instance
+            restored = clean_rt.memory.search("Restore drill anchor memory")
+            self.assertGreaterEqual(len(restored), 1)
+            self.assertEqual(restored[0]["summary"], "Restore drill anchor memory for clean instance test")
+        finally:
+            clean_rt.shutdown()
+
+    def test_29_forced_failure_rollback_drill_upd_02(self) -> None:
+        """UPD-02: Failed upgrade demonstrably recoverable via SHA-256 rollback.
+
+        Run an autonomous self-engineering cycle that hits the forced failure
+        path (broken initial code), verify the release candidate is staged with
+        rollback available, then execute 1-click rollback and confirm the run +
+        RC are both marked rolled_back and the restored file matches the snapshot.
+        """
+        from ayat.evolve import AutonomousEvolutionEngine
+
+        evo = AutonomousEvolutionEngine(
+            self.rt.db,
+            self.tmp_dir,
+            self.tmp_dir / "evolve_sandbox",
+            skills_root=self.tmp_dir / "skills_sandbox",
+        )
+
+        cycle = evo.run_autonomous_cycle(
+            title="UPD-02 Forced Failure Rollback Drill",
+            objective="Verify forced-failure path produces a staged RC that can be rolled back",
+            target_domain="testing",
+            autonomy_level=4,
+            candidate_module_name="upd02_guard.py",
+            initial_broken_code="def broken(:\n    pass\n",
+            repaired_code="def guard_check(val: int) -> int:\n    return int(val) + 1\n",
+        )
+        self.assertTrue(cycle["ok"])
+        self.assertGreaterEqual(len(cycle["failedApproachesCaught"]), 1)
+        self.assertIsNotNone(cycle["releaseCandidate"])
+        self.assertEqual(cycle["releaseCandidate"]["status"], "staged")
+        self.assertEqual(cycle["releaseCandidate"]["rollbackAvailable"], True)
+
+        run_id = cycle["run"]["id"]
+        rb = evo.rollback_run(run_id)
+        self.assertTrue(rb["ok"])
+        self.assertEqual(rb["status"], "rolled_back")
+        self.assertGreaterEqual(len(rb["restoredFiles"]), 1)
+        self.assertEqual(len(rb["restoredFiles"]), 1)
+        self.assertEqual(rb["restoredFiles"][0], "upd02_guard.py")
+
+        rolled_run = next(r for r in evo.list_runs(limit=10) if r["id"] == run_id)
+        self.assertEqual(rolled_run["status"], "rolled_back")
+        self.assertEqual(rolled_run["phase"], "rolled_back")
+
+        rolled_rc = next(c for c in evo.list_release_candidates(limit=10) if c["runId"] == run_id)
+        self.assertEqual(rolled_rc["status"], "rolled_back")
+
+    def test_30_mobile_pairing_end_to_end_remote_01(self) -> None:
+        """REMOTE-01: Phone pairing authenticated + revocable end-to-end.
+
+        Create pairing challenge → verify with wrong code (fails) → verify with
+        correct code (owner_verified) → revoke device (revoked). All persisted
+        in SQLite paired_devices table; challenge code stored only as SHA-256
+        hash (never plaintext).
+        """
+        ch = self.rt.phases.capabilities.create_pairing_challenge(
+            {"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False},
+            owner_disclosed=True,
+        )
+        self.assertTrue(ch["ok"])
+        self.assertEqual(ch["device"]["platform"], "Android")
+        self.assertFalse(ch["device"]["remoteMicGranted"])
+        dev_id = ch["device"]["id"]
+        self.assertTrue(str(dev_id).startswith("dev-"))
+        challenge_code = ch["challengeCode"]
+        self.assertTrue(len(challenge_code) == 6, f"expected 6-digit code, got {challenge_code!r}")
+
+        # Wrong 6-digit code must be rejected
+        bad_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, "000000")
+        self.assertFalse(bad_ver["ok"])
+        self.assertEqual(bad_ver["error"], "Invalid pairing challenge code.")
+
+        # Correct code verifies to owner_verified
+        good_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, challenge_code)
+        self.assertTrue(good_ver["ok"])
+        self.assertEqual(good_ver["trustLevel"], "owner_verified")
+
+        # Revoke the paired device
+        rev = self.rt.phases.capabilities.revoke_paired_device(dev_id)
+        self.assertTrue(rev["ok"])
+        self.assertTrue(rev["revoked"])
+
+        # Revoked device must no longer be verifiable
+        post_revoke = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, challenge_code)
+        self.assertFalse(post_revoke["ok"])
+
+        # Device listed with revoked state
+        devices = self.rt.phases.capabilities.list_paired_devices()
+        self.assertTrue(any(d["id"] == dev_id for d in devices))
 
 
 if __name__ == "__main__":

@@ -288,21 +288,74 @@ async function apiFetch(input: string, init: RequestInit = {}): Promise<Response
 }
 
 export function getAuthenticatedWsUrl(path: string): string {
+  // No query-string token: tokens in URLs leak into logs and history.
+  // Browser WebSocket cannot send an Authorization header, so when the
+  // owner vault is active the gateway refuses the WS upgrade and the
+  // Studio falls back to the header-authenticated fetch SSE stream.
   const proto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:3000';
-  const base = `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 export function getAuthenticatedSseUrl(path: string): string {
-  const base = path.startsWith('/') ? path : `/${path}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+export interface FetchSseHandle {
+  abort: () => void;
+  done: Promise<void>;
+}
+
+/**
+ * Fetch-based SSE: sends the owner Bearer token as a header (EventSource
+ * cannot). Parses `data:` frames and dispatches each payload to onEvent.
+ * onError fires on transport failure so callers can show honest state.
+ */
+export function streamSseEvents(
+  path: string,
+  onEvent: (data: string) => void,
+  onError?: (err: Error) => void,
+): FetchSseHandle {
+  const controller = new AbortController();
+  const done = (async () => {
+    try {
+      const headers: Record<string, string> = { Accept: 'text/event-stream' };
+      const token = getOwnerSessionToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getAuthenticatedSseUrl(path), {
+        headers,
+        signal: controller.signal,
+        credentials: 'same-origin',
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`SSE stream failed (${res.status})`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { value, done: streamDone } = await reader.read();
+        if (streamDone) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf('\n\n');
+        while (idx >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLines = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim());
+          if (dataLines.length > 0) onEvent(dataLines.join('\n'));
+          idx = buffer.indexOf('\n\n');
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  })();
+  return { abort: () => controller.abort(), done };
 }
 
 /**
@@ -1045,6 +1098,75 @@ export async function resumeComputerControl(): Promise<{
   error?: string;
 }> {
   const res = await apiFetch('/api/computer/resume', { method: 'POST' });
+  return res.json();
+}
+
+export interface ComputerControlDiagnosticsPayload {
+  ok: boolean;
+  computerControl?: {
+    platform: string;
+    windowsHost: boolean;
+    emergencyStopped: boolean;
+    libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+    status: string;
+    historyCount: number;
+  };
+}
+
+export async function fetchComputerControlDiagnostics(): Promise<ComputerControlDiagnosticsPayload> {
+  const res = await apiFetch('/api/computer_control/diagnostics');
+  return res.json();
+}
+
+export interface ComputerControlListWindowsPayload {
+  ok?: boolean;
+  windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+  count?: number;
+  error?: string;
+}
+
+export async function listComputerControlWindows(): Promise<ComputerControlListWindowsPayload> {
+  const res = await apiFetch('/api/computer_control/list_windows', { method: 'POST' });
+  return res.json();
+}
+
+export interface ComputerControlExecutePayload {
+  actionId: string;
+  targetSurface: string;
+  operation: string;
+  parameters?: Record<string, unknown>;
+  approvalToken?: string;
+}
+
+export async function executeComputerControlAction(
+  payload: ComputerControlExecutePayload,
+): Promise<{ ok?: boolean; status?: string; error?: string; [key: string]: unknown }> {
+  const res = await apiFetch('/api/computer_control/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export interface SearchWebPayload {
+  query: string;
+}
+
+export interface SearchWebResult {
+  ok?: boolean;
+  query?: string;
+  results?: unknown[];
+  count?: number;
+  error?: string;
+}
+
+export async function searchWeb(payload: SearchWebPayload): Promise<SearchWebResult> {
+  const res = await apiFetch('/api/research/search_web', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
   return res.json();
 }
 
@@ -1816,6 +1938,94 @@ export async function decideFactoryRelease(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision, note }),
   });
+  return res.json();
+}
+
+export async function fetchAgentsSummary(): Promise<{
+  ok: boolean;
+  timestamp?: string;
+  agents: import('../types/ayat.ts').AgentPanelSummary[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/agents');
+  return res.json();
+}
+
+export async function fetchAgentEvents(limit = 40): Promise<{
+  ok: boolean;
+  events: import('../types/ayat.ts').AgentTraceEvent[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/agents/events?limit=${encodeURIComponent(String(limit))}`);
+  return res.json();
+}
+
+export async function fetchMemoryStats(): Promise<{
+  ok: boolean;
+  totalCount?: number;
+  categories?: Record<string, number>;
+  backend?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/memory/stats');
+  return res.json();
+}
+
+export async function fetchModelsOverview(): Promise<{
+  ok: boolean;
+  activeBrain?: string;
+  providers?: unknown[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/models');
+  return res.json();
+}
+
+export async function fetchWorkflows(): Promise<{
+  ok: boolean;
+  workflows: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows');
+  return res.json();
+}
+
+export async function saveWorkflow(
+  workflow: Partial<import('../types/ayat.ts').WorkflowDefinition>,
+): Promise<{
+  ok: boolean;
+  workflow?: import('../types/ayat.ts').WorkflowDefinition;
+  workflows?: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(workflow),
+  });
+  return res.json();
+}
+
+export async function executeWorkflow(id: string): Promise<{
+  ok: boolean;
+  workflowId?: string;
+  task?: Record<string, unknown>;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/workflows/${encodeURIComponent(id)}/run`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  return res.json();
+}
+
+export async function fetchNotifications(limit = 30): Promise<{
+  ok: boolean;
+  notifications: import('../types/ayat.ts').AyatNotificationItem[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/notifications?limit=${encodeURIComponent(String(limit))}`);
   return res.json();
 }
 

@@ -86,6 +86,24 @@ class TrueBargeInController:
             raise ValueError(err or "Invalid spoken language")
         self.vad.spoken_language = norm
 
+        # Real Silero VAD (lazy ONNX). Only consulted when the caller does not
+        # supply vad_probability and the engine is silero_vad; honest fallback.
+        try:
+            from ayat.voice.vad_silero import SileroVad
+
+            self._silero = SileroVad()
+        except Exception:  # noqa: BLE001 — voice must never crash on import
+            self._silero = None
+
+        # Real openWakeWord engine (lazy ONNX). Privacy gate lives in
+        # detect_wake_word_frame: disabled -> no model load, no capture.
+        try:
+            from ayat.voice.wake_word import WakeWordEngine
+
+            self._wake_engine = WakeWordEngine(phrase=self.vad.wake_word_phrase)
+        except Exception:  # noqa: BLE001 — voice must never crash on import
+            self._wake_engine = None
+
         self.state: VoiceState = "idle"
         self.active_session_id: str = "primary"
         self.active_tts_id: Optional[str] = None
@@ -107,11 +125,22 @@ class TrueBargeInController:
         return execution_id in self._cancelled_brain_executions
 
     def detect_wake_word(self, transcript: str) -> bool:
+        """Transcript-path wake check (post-STT). Kept as the fallback when
+        the audio engine is unavailable for the configured phrase."""
         if not self.vad.wake_word_enabled:
             return True
         clean = " ".join((transcript or "").lower().split())
         phrase = " ".join(self.vad.wake_word_phrase.lower().split())
         return bool(phrase and phrase in clean)
+
+    def detect_wake_word_frame(self, pcm_samples: List[float]) -> bool:
+        """Audio-path wake check (pre-STT, openWakeWord). Privacy gate:
+        wake_word_enabled=False returns False WITHOUT touching the engine
+        (no load, no capture). Engine unavailable likewise False — the
+        transcript path remains the honest fallback, never a fake hit."""
+        if not self.vad.wake_word_enabled or self._wake_engine is None:
+            return False
+        return self._wake_engine.detected(pcm_samples)
 
     def transition(self, target: VoiceState) -> bool:
         if target == self.state:
@@ -122,6 +151,12 @@ class TrueBargeInController:
         if len(self.transition_history) > 100:
             self.transition_history = self.transition_history[-100:]
         self.state = target
+        try:
+            from ayat.voice.signal_bus import publish_voice_state
+
+            publish_voice_state(target)
+        except Exception:  # noqa: BLE001 — signal bus must never break voice transitions
+            pass
         return True
 
     def start_tts_stream(self, tts_id: str, audio_chunks: List[bytes]) -> None:
@@ -156,6 +191,8 @@ class TrueBargeInController:
             self._speech_frames_ms = 0
             return None
 
+        if vad_probability is None and self.vad.engine == "silero_vad" and self._silero is not None:
+            vad_probability = self._silero.probability(pcm_samples)
         score = vad_probability if vad_probability is not None else raw_rms
         if score >= self.vad.threshold:
             self._speech_frames_ms += frame_ms
@@ -210,6 +247,15 @@ class TrueBargeInController:
             self.vad.wake_word_enabled = bool(payload["wakeWordEnabled"])
         if "wakeWordPhrase" in payload and str(payload["wakeWordPhrase"]).strip():
             self.vad.wake_word_phrase = resolve_wake_word_phrase(str(payload["wakeWordPhrase"]))[:60]
+            # Rebuild the audio engine for the new phrase: openWakeWord
+            # models are fixed-phrase, so a stale engine would silently
+            # keep listening for the old phrase.
+            try:
+                from ayat.voice.wake_word import WakeWordEngine
+
+                self._wake_engine = WakeWordEngine(phrase=self.vad.wake_word_phrase)
+            except Exception:  # noqa: BLE001 — voice must never crash on config
+                self._wake_engine = None
         if "bargeInEnabled" in payload:
             self.vad.barge_in_enabled = bool(payload["bargeInEnabled"])
         return self.diagnostics()
@@ -274,6 +320,7 @@ class TrueBargeInController:
             "spokenLanguage": self.vad.spoken_language,
             "allowedSpokenLanguages": ["hinglish", "hindi", "english", "urdu"],
             "vadEngine": self.vad.engine,
+            "sileroVad": (self._silero.status() if self._silero is not None else {"available": False, "engine": "silero_vad", "error": "module unavailable"}),
             "threshold": self.vad.threshold,
             "minSpeechMs": self.vad.min_speech_ms,
             "minSilenceMs": self.vad.min_silence_ms,
@@ -281,6 +328,18 @@ class TrueBargeInController:
             "echoRejectionFloor": self.vad.echo_rejection_floor,
             "wakeWordEnabled": self.vad.wake_word_enabled,
             "wakeWordPhrase": self.vad.wake_word_phrase,
+            "wakeWord": (
+                self._wake_engine.status()
+                if self._wake_engine is not None and self.vad.wake_word_enabled
+                else {
+                    "engine": "openwakeword",
+                    "available": False,
+                    "enabled": self.vad.wake_word_enabled,
+                    "phrase": self.vad.wake_word_phrase,
+                    "error": "module unavailable" if self._wake_engine is None else "wake word disabled (privacy gate: engine idle)",
+                    "privacy": "100% local; no audio leaves the PC for wake detection.",
+                }
+            ),
             "bargeInEnabled": self.vad.barge_in_enabled,
             "bargeInCount": self.barge_in_count,
             "queuedAudioChunks": len(self._tts_audio_queue),

@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1009,7 +1009,25 @@ class DomainCapabilityService:
         finally:
             conn.close()
 
-    def create_pairing_challenge(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    # Pairing hygiene: the 6-digit code is stored only as a SHA-256 hash,
+    # expires after 10 minutes, allows at most 5 verify attempts, and is
+    # returned to the caller ONLY when the caller declares owner disclosure
+    # (the owner-authenticated Studio route). Verification issues an opaque
+    # per-device session token (hashed at rest, 30-day expiry, rotated on
+    # use via rotate_device_session_token).
+    PAIRING_CHALLENGE_TTL_MINUTES = 10
+    PAIRING_MAX_ATTEMPTS = 5
+    DEVICE_SESSION_TTL_DAYS = 30
+
+    @staticmethod
+    def _hash_pairing_code(code: str) -> str:
+        return hashlib.sha256(f"AYAT_PAIRING_V1:{code.strip()}".encode()).hexdigest()
+
+    @staticmethod
+    def _hash_session_token(token: str) -> str:
+        return hashlib.sha256(f"AYAT_DEVICE_SESSION_V1:{token}".encode()).hexdigest()
+
+    def create_pairing_challenge(self, payload: Dict[str, Any], *, owner_disclosed: bool = False) -> Dict[str, Any]:
         name = redact_secrets(str(payload.get("name") or "Owner Mobile Device").strip()[:80])
         plat = str(payload.get("platform") or "Android").strip()[:40]
         if plat not in ("Android", "iOS", "Windows Desktop", "Web Tablet"):
@@ -1019,22 +1037,28 @@ class DomainCapabilityService:
 
         dev_id = f"dev-{uuid.uuid4().hex[:8]}"
         code = f"{secrets.randbelow(900000) + 100000}"
-        now = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires = (now_dt + timedelta(minutes=self.PAIRING_CHALLENGE_TTL_MINUTES)).isoformat()
         conn = self.db.connect()
         try:
             conn.execute(
                 """
                 INSERT INTO paired_devices (
-                    id, name, platform, trust_level, challenge_code, remote_mic_granted,
+                    id, name, platform, trust_level, challenge_code, challenge_code_hash,
+                    challenge_expires_at, challenge_attempts, remote_mic_granted,
                     push_categories_json, active_session, last_seen, revoked_at, created_at
-                ) VALUES (?, ?, ?, 'pending_challenge', ?, ?, ?, 0, ?, NULL, ?)
+                ) VALUES (?, ?, ?, 'pending_challenge', NULL, ?, ?, 0, ?, ?, 0, ?, NULL, ?)
                 """,
-                (dev_id, name, plat, code, 1 if remote_mic else 0, json.dumps(push_cats), now, now),
+                (
+                    dev_id, name, plat, self._hash_pairing_code(code), expires,
+                    1 if remote_mic else 0, json.dumps(push_cats), now, now,
+                ),
             )
             conn.commit()
         finally:
             conn.close()
-        return {
+        result: Dict[str, Any] = {
             "ok": True,
             "status": "executed",
             "device": {
@@ -1048,33 +1072,113 @@ class DomainCapabilityService:
                 "lastSeen": now,
                 "createdAt": now,
             },
-            "challengeCode": code,
+            "challengeExpiresAt": expires,
         }
+        if owner_disclosed:
+            result["challengeCode"] = code
+        return result
 
     def verify_pairing_challenge(self, device_id: str, code: str, trust_level: str = "owner_verified") -> Dict[str, Any]:
         clean_trust = trust_level if trust_level in ("owner_verified", "read_only") else "owner_verified"
-        now = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        session_token = secrets.token_urlsafe(32)
+        session_expires = (now_dt + timedelta(days=self.DEVICE_SESSION_TTL_DAYS)).isoformat()
         conn = self.db.connect()
         try:
-            row = conn.execute("SELECT challenge_code, revoked_at FROM paired_devices WHERE id = ?", (device_id,)).fetchone()
+            row = conn.execute(
+                "SELECT challenge_code_hash, challenge_expires_at, challenge_attempts, revoked_at "
+                "FROM paired_devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
             if not row:
                 return {"ok": False, "error": f"Device '{device_id}' not found."}
             if row["revoked_at"]:
                 return {"ok": False, "error": "Device has been revoked and cannot be re-verified."}
-            if not row["challenge_code"] or str(row["challenge_code"]) != str(code).strip():
+            if not row["challenge_code_hash"]:
+                return {"ok": False, "error": "No pending pairing challenge for this device."}
+            attempts = int(row["challenge_attempts"] or 0)
+            if attempts >= self.PAIRING_MAX_ATTEMPTS:
+                return {"ok": False, "error": "Pairing challenge locked after too many attempts. Issue a new challenge."}
+            expiry_raw = row["challenge_expires_at"]
+            if expiry_raw:
+                try:
+                    expiry_dt = datetime.fromisoformat(str(expiry_raw).replace("Z", "+00:00"))
+                except ValueError:
+                    expiry_dt = None
+                if expiry_dt is not None and now_dt > expiry_dt:
+                    return {"ok": False, "error": "Pairing challenge expired. Issue a new challenge."}
+            candidate_hash = self._hash_pairing_code(str(code))
+            if not secrets.compare_digest(candidate_hash, str(row["challenge_code_hash"])):
+                conn.execute(
+                    "UPDATE paired_devices SET challenge_attempts = challenge_attempts + 1 WHERE id = ?",
+                    (device_id,),
+                )
+                conn.commit()
                 return {"ok": False, "error": "Invalid pairing challenge code."}
             conn.execute(
                 """
                 UPDATE paired_devices
-                SET trust_level = ?, challenge_code = NULL, active_session = 1, last_seen = ?
+                SET trust_level = ?, challenge_code = NULL, challenge_code_hash = NULL,
+                    challenge_expires_at = NULL, challenge_attempts = 0,
+                    session_token_hash = ?, session_expires_at = ?,
+                    active_session = 1, last_seen = ?
                 WHERE id = ?
                 """,
-                (clean_trust, now, device_id),
+                (
+                    clean_trust,
+                    self._hash_session_token(session_token),
+                    session_expires,
+                    now,
+                    device_id,
+                ),
             )
             conn.commit()
         finally:
             conn.close()
-        return {"ok": True, "id": device_id, "trustLevel": clean_trust, "activeSession": True, "verifiedAt": now}
+        return {
+            "ok": True,
+            "id": device_id,
+            "trustLevel": clean_trust,
+            "activeSession": True,
+            "verifiedAt": now,
+            "sessionToken": session_token,
+            "sessionExpiresAt": session_expires,
+        }
+
+    def rotate_device_session_token(self, device_id: str, presented_token: str) -> Dict[str, Any]:
+        """Rotate-on-use: exchanges a valid device session token for a fresh one."""
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        new_token = secrets.token_urlsafe(32)
+        new_expires = (now_dt + timedelta(days=self.DEVICE_SESSION_TTL_DAYS)).isoformat()
+        conn = self.db.connect()
+        try:
+            row = conn.execute(
+                "SELECT session_token_hash, session_expires_at, revoked_at FROM paired_devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
+            if not row or row["revoked_at"] or not row["session_token_hash"]:
+                return {"ok": False, "error": "No active device session."}
+            if not secrets.compare_digest(
+                self._hash_session_token(str(presented_token)), str(row["session_token_hash"])
+            ):
+                return {"ok": False, "error": "Invalid device session token."}
+            if row["session_expires_at"]:
+                try:
+                    expiry_dt = datetime.fromisoformat(str(row["session_expires_at"]).replace("Z", "+00:00"))
+                except ValueError:
+                    expiry_dt = None
+                if expiry_dt is not None and now_dt > expiry_dt:
+                    return {"ok": False, "error": "Device session token expired. Re-pair the device."}
+            conn.execute(
+                "UPDATE paired_devices SET session_token_hash = ?, session_expires_at = ?, last_seen = ? WHERE id = ?",
+                (self._hash_session_token(new_token), new_expires, now, device_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return {"ok": True, "id": device_id, "sessionToken": new_token, "sessionExpiresAt": new_expires}
 
     def revoke_paired_device(self, device_id: str) -> Dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
@@ -1083,7 +1187,7 @@ class DomainCapabilityService:
             cur = conn.execute(
                 """
                 UPDATE paired_devices
-                SET active_session = 0, remote_mic_granted = 0, trust_level = 'revoked', revoked_at = ?, challenge_code = NULL
+                SET active_session = 0, remote_mic_granted = 0, trust_level = 'revoked', revoked_at = ?, challenge_code = NULL, challenge_code_hash = NULL, challenge_expires_at = NULL, session_token_hash = NULL, session_expires_at = NULL
                 WHERE id = ?
                 """,
                 (now, device_id),

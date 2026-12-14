@@ -49,9 +49,11 @@ class PhaseCapabilityEngine:
         evolve: AutonomousEvolutionEngine,
         brain: AyatBrainOrchestrator,
         workspace_root: Path,
+        control_plane: Any = None,
     ) -> None:
         self.config = config
         self.db = db
+        self.control_plane = control_plane
         self.memory = memory
         self.tools = tools
         self.permissions = permissions
@@ -480,6 +482,13 @@ class PhaseCapabilityEngine:
         return {"ok": True, "phase": self._build_live_phase_record(seed, latest)}
 
     def execute_phase(self, phase_num: int, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if self.control_plane is not None and self.control_plane.is_emergency_locked():
+            return {
+                "ok": False,
+                "status": "stopped",
+                "error": "Emergency kill switch active: phase execution is halted until resumed in Control Plane.",
+                "phase": phase_num,
+            }
         seed = self._seed_by_num.get(int(phase_num))
         if not seed:
             return {"ok": False, "error": f"Phase {phase_num} does not exist (valid range 1..92)."}

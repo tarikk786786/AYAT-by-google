@@ -579,6 +579,12 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             _write_audit(rt, "research_discovery", "research.decided", {"discoveryId": disc_id, "decision": decision})
         return res
 
+    if op == "research.search_web":
+        result = rt.research.search_web(str(payload.get("query", "")))
+        if result.get("ok"):
+            _write_audit(rt, "research", "research.web_search", {"query": payload.get("query"), "resultCount": len(result.get("results", []))})
+        return result
+
     # --- WORKER ---
     if op == "worker.status":
         return {"ok": True, "worker": rt.worker.status()}
@@ -715,6 +721,36 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         }
         _write_audit(rt, "voice_pipeline", "voice.barge_in_triggered", res)
         return {"ok": True, "result": res, "voice": rt.voice.diagnostics()}
+
+    # --- COMPUTER CONTROL / WINDOWS DESKTOP (Phase 4) ---
+    if op == "computer_control.diagnostics":
+        return {"ok": True, "computerControl": rt.computer_control.diagnostics()}
+
+    if op == "computer_control.list_windows":
+        action = __import__("ayat.automation.computer_use", fromlist=["AutomationAction"]).AutomationAction(
+            action_id=f"act-{uuid.uuid4().hex[:8]}",
+            target_surface="windows_desktop",
+            operation="list_windows",
+            parameters={},
+        )
+        return rt.computer_control.execute_action(action)
+
+    if op == "computer_control.execute":
+        action = __import__("ayat.automation.computer_use", fromlist=["AutomationAction"]).AutomationAction(
+            action_id=str(payload.get("actionId") or f"act-{uuid.uuid4().hex[:8]}"),
+            target_surface=str(payload.get("targetSurface", "windows_desktop")),
+            operation=str(payload.get("operation", "")),
+            parameters=dict(payload.get("parameters") or {}),
+        )
+        result = rt.computer_control.execute_action(action, approval_token=str(payload.get("approvalToken") or ""))
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "computer_control",
+                f"computer_control.{action.operation}",
+                {"actionId": action.action_id, "operation": action.operation, "parameters": action.parameters},
+            )
+        return result
 
     # --- SETTINGS ---
     if op == "settings.get":
@@ -997,9 +1033,13 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     if op == "evolve.lessons.list":
         return {"ok": True, "lessons": rt.evolve.list_lessons(limit=int(payload.get("limit", 40)))}
 
-    # --- APPLICATION / CAPABILITY FACTORY (no host execution of generated code) ---
-    if op == "factory.overview":
-        return rt.factory.overview()
+    if op == "factory.capabilities.list":
+        return rt.factory.list_capabilities(
+            category=payload.get("category"),
+            status=payload.get("status"),
+            query=payload.get("q") or payload.get("query"),
+            limit=int(payload.get("limit", 50)),
+        )
 
     if op == "factory.sandbox":
         return rt.factory.sandbox_status()
@@ -1170,7 +1210,9 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         return {"ok": True, "devices": rt.phases.capabilities.list_paired_devices()}
 
     if op == "pairing.challenge":
-        res = rt.phases.capabilities.create_pairing_challenge(payload)
+        # The gateway route is owner-authenticated (requireOwnerAuthIfEnabled),
+        # so the code may be disclosed to that caller only.
+        res = rt.phases.capabilities.create_pairing_challenge(payload, owner_disclosed=True)
         _write_audit(rt, "phase_engine", "pairing.challenge_created", {"deviceId": res.get("device", {}).get("id")})
         return res
 
@@ -1253,6 +1295,95 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             return {"ok": False, "status": "invalid", "error": str(exc)}
         _write_audit(rt, "factory", "factory.release_decided", {"id": payload.get("id"), "ok": res.get("ok")})
         return res
+
+    # --- BOUNDED INFERENCE (single Python authority) ---
+    # The gateway's POST /api/providers/infer delegates here so routing,
+    # failover, circuit breakers and token accounting live in ONE place
+    # (the Python brain), per blueprint CORE-001/BRAIN-01. The gateway
+    # keeps only input validation + the control-plane gate, then maps
+    # this result back to its original response contract.
+    if op == "brain.infer_bounded":
+        prompt = str(payload.get("prompt") or "")
+        if not prompt.strip():
+            return {"ok": False, "status": "invalid", "error": "prompt is required.", "attemptedProviders": []}
+        system_prompt = str(payload.get("systemPrompt") or "You are AYAT, a concise personal AI assistant.")
+        task = str(payload.get("task") or "conversation")
+        intent_map = {"fast_conversation": "conversation", "research": "research", "task_planning": "task_planning"}
+        intent = intent_map.get(task, task)
+        res = rt.llm_router.generate(
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": prompt}],
+            preferred_provider=payload.get("preferredProvider"),
+            intent=intent,
+            timeout_s=min(float(payload.get("timeoutSeconds") or 25.0), 30.0),
+        )
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "status": res.get("status", "error"),
+                "error": res.get("error", "Inference failed."),
+                "attemptedProviders": res.get("attemptedProviders") or [],
+            }
+        usage = res.get("usage") or {}
+        total_tokens = usage.get("totalTokens")
+        if total_tokens is None:
+            total_tokens = int(usage.get("promptTokens") or 0) + int(usage.get("completionTokens") or 0)
+        spec = (rt.llm_router.provider_summary() or [])
+        provider_name = next(
+            (row.get("label") for row in spec if row.get("id") == res.get("providerId")),
+            str(res.get("providerId") or "unknown"),
+        )
+        return {
+            "ok": True,
+            "providerId": res.get("providerId"),
+            "providerName": provider_name,
+            "model": res.get("model"),
+            "output": str(res.get("reply") or ""),
+            "latencyMs": res.get("latencyMs"),
+            "estimatedTokens": int(total_tokens or 0),
+            "attemptedProviders": res.get("attemptedProviders") or [],
+        }
+
+    # --- PROVIDER REGISTRY & ROUTING (single Python authority, CORE-001) ---
+    # TS gateway delegates all provider intelligence to these bridge ops.
+
+    if op == "providers.list":
+        summary = rt.llm_router.provider_summary()
+        return {"ok": True, "providers": summary}
+
+    if op == "providers.failover_chain":
+        intent = str(payload.get("intent", "conversation"))
+        preferred = payload.get("preferredProvider")
+        chain = rt.llm_router.select_failover_chain(preferred_provider=preferred, intent=intent)
+        return {"ok": True, "intent": intent, "preferredProvider": preferred, "chain": chain}
+
+    if op == "providers.infer_bounded":
+        prompt = str(payload.get("prompt", ""))
+        system_prompt = str(payload.get("systemPrompt", ""))
+        task = str(payload.get("task", "conversation"))
+        preferred_provider = payload.get("preferredProvider")
+        preferred_model = payload.get("preferredModel")
+        timeout_s = float(payload.get("timeoutSeconds", 25.0))
+        res = rt.llm_router.generate(
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": prompt}],
+            preferred_provider=preferred_provider,
+            preferred_model=preferred_model,
+            intent=task,
+            timeout_s=timeout_s,
+        )
+        return {
+            "ok": bool(res.get("ok")),
+            "status": res.get("status"),
+            "error": res.get("error"),
+            "providerId": res.get("providerId"),
+            "providerName": res.get("providerName"),
+            "model": res.get("model"),
+            "output": str(res.get("output") or ""),
+            "latencyMs": res.get("latencyMs"),
+            "estimatedTokens": res.get("estimatedTokens"),
+            "attemptedProviders": res.get("attemptedProviders") or [],
+        }
 
     return {"ok": False, "error": f'Unknown bridge op "{op}"'}
 

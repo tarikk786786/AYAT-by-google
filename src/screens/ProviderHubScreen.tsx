@@ -161,17 +161,17 @@ export function ProviderHubScreen({
     <div className="space-y-5">
       {mode === 'credentials' ? (
         <section className="space-y-4">
-          <Panel className="p-4 space-y-2 border-[#C5A46D]/30">
+          <Panel className="p-4 space-y-2 border-gold-champagne/30">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <KeyRound className="h-4 w-4 text-[#C5A46D]" />
+                <KeyRound className="h-4 w-4 text-gold-champagne" />
                 <span>Server-Side Environment &amp; Secret Accountability (24 Variables)</span>
               </div>
               <StatusToneText tone="healthy">Zero Browser Secrets</StatusToneText>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               Every API key, base URL, AYAT connectivity URL, and companion default loads dynamically
-              from server <code className="text-[#C5A46D]">process.env</code>. Configure secrets in
+              from server <code className="text-gold-champagne">process.env</code>. Configure secrets in
               AI Studio Secrets or local untracked <code>.env</code> / OS Keyring.
             </p>
           </Panel>
@@ -191,7 +191,7 @@ export function ProviderHubScreen({
                 <tbody className="divide-y divide-white/[0.05]">
                   {envVariables.map((row) => (
                     <tr key={row.variable} className="hover:bg-white/[0.02]">
-                      <td className="px-3.5 py-2 font-mono text-[#C5A46D] whitespace-nowrap">
+                      <td className="px-3.5 py-2 font-mono text-gold-champagne whitespace-nowrap">
                         {row.variable}
                       </td>
                       <td className="px-3.5 py-2 text-slate-200 whitespace-nowrap">{row.provider}</td>
@@ -221,7 +221,7 @@ export function ProviderHubScreen({
             <PanelHeader
               title={
                 <span className="inline-flex items-center gap-2">
-                  <Route className="h-4 w-4 text-[#C5A46D]" />
+                  <Route className="h-4 w-4 text-gold-champagne" />
                   <span>Task-Specific Automatic Routing &amp; Live Failover Bench</span>
                 </span>
               }
@@ -247,7 +247,7 @@ export function ProviderHubScreen({
                     onClick={() => setSelectedTask(t.id)}
                     className={`rounded-md px-2.5 py-1 text-xs cursor-pointer ${
                       selectedTask === t.id
-                        ? 'bg-[#103B36]/80 text-[#F7F2E7] border border-[#C5A46D]/45 font-medium'
+                        ? 'bg-emerald-deep/80 text-ivory-warm border border-gold-champagne/45 font-medium'
                         : 'bg-[#0E1315] text-slate-400 border border-white/[0.06] hover:text-slate-200'
                     }`}
                   >
@@ -260,7 +260,7 @@ export function ProviderHubScreen({
                 <div className="lg:col-span-8 rounded-lg bg-[#0E1315] border border-white/[0.06] p-3 space-y-1.5">
                   <div className="text-slate-400">{routePreview.rationale}</div>
                   <div className="font-mono text-slate-200 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[#C5A46D]">
+                    <span className="text-gold-champagne">
                       1. {routePreview.primary?.name ?? 'None available'}
                     </span>
                     {routePreview.fallbacks.map((fb, idx) => (
@@ -298,7 +298,7 @@ export function ProviderHubScreen({
                       type="checkbox"
                       checked={preserveDefault}
                       onChange={(e) => setPreserveDefault(e.target.checked)}
-                      className="accent-[#C5A46D]"
+                      className="accent-gold-champagne"
                     />
                     <span>Preserve DEFAULT_LLM_PROVIDER</span>
                   </label>
@@ -327,7 +327,7 @@ export function ProviderHubScreen({
                     disabled={inferRunning}
                     onClick={() => void handleRunLiveInference()}
                   >
-                    <Play className="h-3.5 w-3.5 text-[#C5A46D]" />
+                    <Play className="h-3.5 w-3.5 text-gold-champagne" />
                     <span>{inferRunning ? 'Running...' : 'Run Live Inference'}</span>
                   </Button>
                 </div>
@@ -379,7 +379,7 @@ export function ProviderHubScreen({
             >
               <div className="space-y-2 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <Cpu className="h-4 w-4 text-[#C5A46D] shrink-0" />
+                  <Cpu className="h-4 w-4 text-gold-champagne shrink-0" />
                   <h3 className="text-sm font-semibold text-slate-100">{item.name}</h3>
                   {renderHealthText(item)}
                   <span className="text-slate-600">·</span>
@@ -413,7 +413,7 @@ export function ProviderHubScreen({
                   {item.lastLatencyMs !== null && (
                     <>
                       <span>·</span>
-                      <span className="text-[#C5A46D] tabular-nums">{item.lastLatencyMs} ms</span>
+                      <span className="text-gold-champagne tabular-nums">{item.lastLatencyMs} ms</span>
                     </>
                   )}
                 </div>

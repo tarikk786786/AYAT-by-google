@@ -30,7 +30,7 @@ import {
   StatusToneText,
   TextInput,
 } from '../components/ui/Primitives.tsx';
-import { runBoundedInference } from '../lib/ayatClient.ts';
+import { runBoundedInference, searchWeb } from '../lib/ayatClient.ts';
 import type {
   ApprovalRequest,
   CanonicalEventEnvelope,
@@ -171,7 +171,7 @@ export function ToolsMcpScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-[#C5A46D]" />
+              <Terminal className="h-4 w-4 text-gold-champagne" />
               <span>Python Runtime Tool Registry</span>
             </span>
           }
@@ -206,17 +206,17 @@ export function ToolsMcpScreen({
                     key={rt.name}
                     className={`rounded-lg p-3 flex flex-col justify-between gap-2.5 border transition-colors ${
                       isSelected
-                        ? 'bg-[#103B36]/55 border-[#C5A46D]/50'
+                        ? 'bg-emerald-deep/55 border-gold-champagne/50'
                         : 'bg-[#0E1315] border-white/[0.08] hover:border-white/[0.18]'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => selectToolPreset(rt.name)}
-                      className="text-start cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#C5A46D]/60 rounded"
+                      className="text-start cursor-pointer focus:outline-none focus:ring-1 focus:ring-gold-champagne/60 rounded"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-semibold text-[#C5A46D]">{rt.name}</span>
+                        <span className="text-xs font-mono font-semibold text-gold-champagne">{rt.name}</span>
                         <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 uppercase">
                           {rt.riskTier}
                         </span>
@@ -225,18 +225,24 @@ export function ToolsMcpScreen({
                         {rt.description}
                       </p>
                     </button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={runningTool === rt.name}
-                      onClick={() => {
-                        selectToolPreset(rt.name);
-                        void handleRunLiveTool(rt.name);
-                      }}
-                    >
-                      <Play className="h-3 w-3 text-[#C5A46D]" />
-                      <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
-                    </Button>
+                    {rt.enabled === false ? (
+                      <span className="text-[11px] font-mono text-amber-300">
+                        Disabled in registry — not executable
+                      </span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={runningTool === rt.name}
+                        onClick={() => {
+                          selectToolPreset(rt.name);
+                          void handleRunLiveTool(rt.name);
+                        }}
+                      >
+                        <Play className="h-3 w-3 text-gold-champagne" />
+                        <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
+                      </Button>
+                    )}
                   </div>
                 );
               })}
@@ -323,7 +329,7 @@ export function ToolsMcpScreen({
               <tbody className="divide-y divide-white/[0.05]">
                 {toolHistory.slice(0, 20).map((row) => (
                   <tr key={row.executionId} className="hover:bg-white/[0.02]">
-                    <td className="px-4 py-2 font-mono text-[#C5A46D]">{row.toolName}</td>
+                    <td className="px-4 py-2 font-mono text-gold-champagne">{row.toolName}</td>
                     <td className="px-4 py-2">
                       <StatusToneText
                         tone={row.status === 'completed' || row.status === 'ok' ? 'healthy' : 'warning'}
@@ -418,7 +424,7 @@ export function ToolsMcpScreen({
                   <div className="min-w-0">
                     <span className="font-semibold text-slate-100">{srv.name}</span>
                     <span className="mx-2 text-slate-600">·</span>
-                    <span className="font-mono text-[#C5A46D]">{srv.transport}</span>
+                    <span className="font-mono text-gold-champagne">{srv.transport}</span>
                     <span className="mx-2 text-slate-600">·</span>
                     <span className="font-mono text-slate-400">{srv.endpoint}</span>
                     <div className="text-[11px] text-slate-500 mt-0.5">{srv.lastMessage}</div>
@@ -480,7 +486,7 @@ export function TaskCenterScreen({
   onUpdateTaskState: (id: string, state: TaskRecord['state']) => void;
   onRequestApproval: (approvalId?: string) => void;
 }) {
-  const [tab, setTab] = useState<'workflow' | 'terminal'>('workflow');
+  const [tab, setTab] = useState<'workflow' | 'kanban' | 'terminal'>('workflow');
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [agent, setAgent] = useState('AYAT Orchestrator');
@@ -659,6 +665,7 @@ export function TaskCenterScreen({
           onChange={setTab}
           options={[
             { id: 'workflow', label: 'Workflow & SQLite Tasks' },
+            { id: 'kanban', label: 'Task Kanban Board' },
             { id: 'terminal', label: 'Runtime Terminal (xterm.js)' },
           ]}
         />
@@ -676,6 +683,94 @@ export function TaskCenterScreen({
 
       {tab === 'terminal' ? (
         <AyatTerminal events={events} height={420} />
+      ) : tab === 'kanban' ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {(
+            [
+              {
+                key: 'queued',
+                title: 'Queued / Planning',
+                match: (s: string) => s === 'queued' || s === 'planning',
+                accent: 'border-slate-500/30',
+              },
+              {
+                key: 'running',
+                title: 'Running',
+                match: (s: string) => s === 'running',
+                accent: 'border-emerald-500/40',
+              },
+              {
+                key: 'approval',
+                title: 'Approval / Paused',
+                match: (s: string) => s === 'waiting_permission' || s === 'paused',
+                accent: 'border-amber-400/40',
+              },
+              {
+                key: 'done',
+                title: 'Completed / Failed',
+                match: (s: string) => s === 'completed' || s === 'failed' || s === 'cancelled',
+                accent: 'border-gold-champagne/30',
+              },
+            ] as const
+          ).map((col) => {
+            const colTasks = tasks.filter((t) => col.match(String(t.state || 'queued')));
+            return (
+              <Panel key={col.key} className={`p-3.5 border ${col.accent} space-y-3`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-ivory-warm">{col.title}</span>
+                  <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-mono text-gold-champagne">
+                    {colTasks.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {colTasks.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-slate-500">
+                      No tasks in {col.title.toLowerCase()}
+                    </div>
+                  ) : (
+                    colTasks.map((t) => (
+                      <div key={t.id} className="rounded-xl border border-white/10 bg-[#0b1012] p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs font-medium text-ivory-warm line-clamp-2">{t.title}</div>
+                          <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
+                            {t.state}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 line-clamp-2">{t.objective}</div>
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>{t.assignedAgent}</span>
+                          <span>{t.progress ?? 0}%</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {t.state === 'waiting_permission' && (
+                            <Button size="sm" variant="primary" onClick={() => onRequestApproval()}>
+                              Review
+                            </Button>
+                          )}
+                          {(t.state === 'queued' || t.state === 'paused') && (
+                            <Button size="sm" variant="secondary" onClick={() => onUpdateTaskState(t.id, 'running')}>
+                              Run
+                            </Button>
+                          )}
+                          {t.state === 'running' && (
+                            <Button size="sm" variant="ghost" onClick={() => onUpdateTaskState(t.id, 'paused')}>
+                              Pause
+                            </Button>
+                          )}
+                          {t.state !== 'completed' && t.state !== 'cancelled' && (
+                            <Button size="sm" variant="ghost" onClick={() => onUpdateTaskState(t.id, 'cancelled')}>
+                              Cancel
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </Panel>
+            );
+          })}
+        </div>
       ) : (
         <>
           <Panel className="overflow-hidden">
@@ -803,7 +898,7 @@ export function TaskCenterScreen({
                     </div>
                     <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-[#103B36] via-emerald-400 to-[#C5A46D]"
+                        className="h-full bg-gradient-to-r from-emerald-deep via-emerald-400 to-gold-champagne"
                         style={{ width: `${task.progress}%` }}
                       />
                     </div>
@@ -858,6 +953,9 @@ export function ResearchCenterScreen({
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [briefs, setBriefs] = useState<LiveResearchBrief[]>([]);
+  const [webQuery, setWebQuery] = useState('');
+  const [webResults, setWebResults] = useState<{ ok?: boolean; query?: string; results?: unknown[]; count?: number; error?: string } | null>(null);
+  const [webSearching, setWebSearching] = useState(false);
 
   const handleRunResearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -903,6 +1001,27 @@ export function ResearchCenterScreen({
     }
   };
 
+  const handleWebSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = webQuery.trim();
+    if (!q || webSearching) return;
+    setWebSearching(true);
+    setErrorMsg(null);
+    try {
+      const res = await searchWeb({ query: q });
+      setWebResults(res);
+      if (res.ok) {
+        onAuditEvent?.('research.web_search', { query: q, count: res.count ?? 0 });
+      } else {
+        setErrorMsg(res.error ?? 'Web search returned no results.');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Web search request failed.');
+    } finally {
+      setWebSearching(false);
+    }
+  };
+
   const exportMarkdown = (b: LiveResearchBrief) => {
     const md = [
       `# ${b.objective}`,
@@ -925,7 +1044,7 @@ export function ResearchCenterScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#C5A46D]" />
+              <Sparkles className="h-4 w-4 text-gold-champagne" />
               <span>Live Research Synthesis Workbench</span>
             </span>
           }
@@ -953,6 +1072,58 @@ export function ResearchCenterScreen({
         </div>
       </Panel>
 
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Search className="h-4 w-4 text-gold-champagne" />
+              <span>Live Web Search (POST /api/research/search_web)</span>
+            </span>
+          }
+          subtitle="Run a live web search through the Python daemon research bridge"
+        />
+        <div className="p-4 space-y-3">
+          <form onSubmit={handleWebSearch} className="flex flex-col sm:flex-row gap-2.5">
+            <TextInput
+              value={webQuery}
+              onChange={(e) => setWebQuery(e.target.value)}
+              placeholder="Search the live web (e.g. Silero VAD latest release)..."
+            />
+            <Button type="submit" variant="primary" disabled={webSearching || !webQuery.trim()}>
+              <Play className="h-3.5 w-3.5" />
+              <span>{webSearching ? 'Searching...' : 'Search Web'}</span>
+            </Button>
+          </form>
+
+          {webResults && (
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                <span>Query: "{webResults.query ?? ''}"</span>
+                <span>{webResults.count ?? 0} result(s)</span>
+                <StatusToneText tone={webResults.ok ? 'healthy' : 'warning'}>
+                  {webResults.ok ? 'OK' : webResults.error ?? 'EMPTY'}
+                </StatusToneText>
+              </div>
+              {webResults.results ? (
+                <div className="space-y-2">
+                  {webResults.results.map((r, i) => (
+                    <div key={i} className="rounded bg-white/[0.04] p-2 text-xs text-slate-200">
+                      {String(r)}
+                    </div>
+                  ))}
+                </div>
+              ) : webResults.error ? (
+                <div className="rounded bg-rose-500/10 p-2 text-xs text-rose-200">
+                  {webResults.error}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 italic">No results returned.</div>
+              )}
+            </div>
+          )}
+        </div>
+      </Panel>
+
       {briefs.length === 0 ? (
         <EmptyState
           title="No live research briefs generated in this session"
@@ -973,7 +1144,7 @@ export function ResearchCenterScreen({
                   <h3 className="text-base font-semibold text-slate-100">{b.objective}</h3>
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => exportMarkdown(b)}>
-                  <Download className="h-3.5 w-3.5 text-[#C5A46D]" />
+                  <Download className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Export Markdown</span>
                 </Button>
               </div>
@@ -993,21 +1164,53 @@ export function ResearchCenterScreen({
 // =========================================================================
 export function DesktopControlScreen({
   computerDiag,
+  computerControlDiagnostics,
+  computerControlWindows,
   onTriggerApproval,
   onEmergencyStop,
+  onExecuteAction,
   onResumeControl,
   onRefreshDiagnostics,
 }: {
   computerDiag: ComputerDiagnosticsPayload | null;
+  computerControlDiagnostics?: {
+    ok?: boolean;
+    computerControl?: {
+      platform: string;
+      windowsHost: boolean;
+      emergencyStopped: boolean;
+      libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+      status: string;
+      historyCount: number;
+    } | null;
+  } | null;
+  computerControlWindows?: {
+    ok?: boolean;
+    windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+    count?: number;
+    error?: string;
+  } | null;
   onTriggerApproval: (req: ApprovalRequest) => void;
   onEmergencyStop: () => void;
+  onExecuteAction: (payload: {
+    actionId: string;
+    targetSurface: string;
+    operation: string;
+    parameters?: Record<string, unknown>;
+    approvalToken?: string;
+  }) => Promise<{ ok?: boolean; status?: string; error?: string }>;
   onResumeControl: () => Promise<{ ok: boolean; error?: string }>;
   onRefreshDiagnostics: () => Promise<void>;
 }) {
   const [resumeMsg, setResumeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [targetApp, setTargetApp] = useState('Visual Studio Code');
+  const [execMsg, setExecMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [actionId, setActionId] = useState('desktop-focus-1');
+  const [targetSurface, setTargetSurface] = useState('windows_host');
+  const [operation, setOperation] = useState('focus_window');
+  const [executing, setExecuting] = useState(false);
 
-  const cc = computerDiag?.computerControl;
+  const cc = computerDiag?.computerControl ?? computerControlDiagnostics?.computerControl ?? null;
 
   const handleResume = async () => {
     setResumeMsg(null);
@@ -1023,17 +1226,49 @@ export function DesktopControlScreen({
     }
   };
 
+  const handleExecute = async () => {
+    setExecMsg(null);
+    setExecuting(true);
+    try {
+      const res = await onExecuteAction({
+        actionId,
+        targetSurface,
+        operation,
+        parameters: { app: targetApp },
+      });
+      if (res.ok || res.status === 'approval_required') {
+        setExecMsg({
+          ok: true,
+          text: `Action "${operation}" on "${targetApp}" → ${res.status ?? 'completed'}. Refreshing windows list...`,
+        });
+        await onRefreshDiagnostics();
+      } else {
+        setExecMsg({
+          ok: false,
+          text: res.error ?? `Action "${operation}" failed (status ${res.status ?? 'unknown'}).`,
+        });
+      }
+    } catch (err) {
+      setExecMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Execute action failed.',
+      });
+    } finally {
+      setExecuting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <Panel className="border-rose-500/25">
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-[#C5A46D]" />
+              <Monitor className="h-4 w-4 text-gold-champagne" />
               <span>Guarded Desktop &amp; OS Automation Diagnostics</span>
             </span>
           }
-          subtitle="Live diagnostics from GET /api/computer/diagnostics. Physical UIA mouse/keyboard execution runs strictly on authenticated Mode A Windows host."
+          subtitle="Live diagnostics from GET /api/computer/diagnostics and GET /api/computer_control/diagnostics. Physical UIA mouse/keyboard execution runs strictly on authenticated Mode A Windows host."
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" onClick={() => void onRefreshDiagnostics()}>
@@ -1064,6 +1299,17 @@ export function DesktopControlScreen({
               }`}
             >
               {resumeMsg.text}
+            </div>
+          )}
+          {execMsg && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs font-mono ${
+                execMsg.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
+            >
+              {execMsg.text}
             </div>
           )}
 
@@ -1105,13 +1351,91 @@ export function DesktopControlScreen({
               </div>
             </div>
           </div>
+
+          {computerControlWindows?.windows?.length && (
+            <Panel>
+              <PanelHeader
+                title="Detected Windows (POST /api/computer_control/list_windows)"
+                subtitle="Live enumerated windows on the Windows host, refreshed on every host probe"
+              />
+              <div className="p-3 space-y-2">
+                {computerControlWindows.windows.map((w) => (
+                  <div
+                    key={w.id}
+                    className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100 truncate">{w.title}</div>
+                      <div className="text-[10px] text-slate-400 font-mono truncate">
+                        {w.appName} · {w.displayId} · pid {w.pid}
+                      </div>
+                    </div>
+                    <StatusToneText
+                      tone={w.state === 'focused' ? 'healthy' : w.state === 'minimized' ? 'warning' : 'info'}
+                    >
+                      {w.state}
+                    </StatusToneText>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
         </div>
       </Panel>
 
       <Panel>
         <PanelHeader
           title="Approval-Gated Window Action Dispatcher"
-          subtitle="Request an explicit approval modal before dispatching any desktop control action"
+          subtitle="Dispatch a guarded desktop control action through POST /api/computer_control/execute"
+        />
+        <div className="p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <TextInput
+              value={actionId}
+              onChange={(e) => setActionId(e.target.value)}
+              placeholder="Action ID (e.g. desktop-focus-1)"
+              className="font-mono"
+            />
+            <TextInput
+              value={targetSurface}
+              onChange={(e) => setTargetSurface(e.target.value)}
+              placeholder="targetSurface (e.g. windows_host)"
+              className="font-mono"
+            />
+            <TextInput
+              value={operation}
+              onChange={(e) => setOperation(e.target.value)}
+              placeholder="operation (e.g. focus_window)"
+              className="font-mono"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <TextInput
+              value={targetApp}
+              onChange={(e) => setTargetApp(e.target.value)}
+              placeholder="Target app / window name (passed as parameter)..."
+              className="flex-1"
+            />
+            <Button
+              variant="secondary"
+              disabled={executing || !targetApp.trim() || Boolean(cc?.emergencyStopped)}
+              onClick={handleExecute}
+            >
+              <Play className="h-3 w-3 text-gold-champagne" />
+              <span>{executing ? 'Executing...' : 'Execute Action'}</span>
+            </Button>
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1">
+            Actions are gated behind explicit owner approval and route through the live Python daemon via
+            POST /api/computer_control/execute.
+          </p>
+        </div>
+      </Panel>
+
+      <Panel>
+        <PanelHeader
+          title="Manual Approval Request"
+          subtitle="Queue an explicit approval modal before dispatching any desktop control action"
         />
         <div className="p-4 flex flex-col sm:flex-row gap-2.5 items-center">
           <TextInput

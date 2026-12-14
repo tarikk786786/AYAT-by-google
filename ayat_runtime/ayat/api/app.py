@@ -42,13 +42,15 @@ class AyatRuntimeContainer:
         self.db = AyatDatabase(self.config.db_path)
         self.permissions = PermissionEngine()
         workspace_root = Path(__file__).resolve().parents[3]
-        self.control_plane = AyatControlPlane(self.db, self.permissions, workspace_root)
+        self.control_plane = AyatControlPlane(
+            self.db, self.permissions, workspace_root, data_dir=self.config.data_dir
+        )
         self.memory = MemoryService(self.db)
         self.tools = ToolRegistry(self.db, self.permissions, control_plane=self.control_plane)
         self.llm_router = PythonLlmRouter()
         self.companion = CompanionStateService(self.db)
         self.research = ResearchDiscoveryService(self.db)
-        self.mcp = McpClientManager(self.db, self.tools)
+        self.mcp = McpClientManager(self.db, self.tools, control_plane=self.control_plane)
         self.voice = TrueBargeInController(
             VadConfig(
                 threshold=self.config.vad_threshold,
@@ -65,7 +67,7 @@ class AyatRuntimeContainer:
         self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
         self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
-        self.factory = FactoryProposalRegistry(self.db)
+        self.factory = FactoryProposalRegistry(self.db, control_plane=self.control_plane)
         self.brain = AyatBrainOrchestrator(
             self.config,
             self.db,
@@ -105,7 +107,14 @@ class AyatRuntimeContainer:
             evolve=self.evolve,
             brain=self.brain,
             workspace_root=workspace_root,
+            control_plane=self.control_plane,
         )
+        # Phase 1 Step 2: the single LangGraph entry point. Checkpoint DB
+        # sits beside the runtime DB so graph state survives restarts.
+        from ayat.brain.graph import BrainGraph
+
+        checkpoint_path = Path(self.config.db_path).with_name("brain_checkpoints.sqlite3")
+        self.brain_graph = BrainGraph(self.brain, checkpoint_path=checkpoint_path)
         self._register_builtin_tools()
         if start_worker:
             self.worker.start()
@@ -126,6 +135,9 @@ class AyatRuntimeContainer:
     def shutdown(self) -> None:
         self.worker.stop()
         self.mcp.shutdown_all()
+        graph = getattr(self, "brain_graph", None)
+        if graph is not None:
+            graph.close()
 
     def request_task_approval(
         self,

@@ -53,7 +53,7 @@ function statusTone(status: PhaseStatus): string {
       return 'bg-emerald-500/15 text-emerald-300';
     case 'Implemented / unverified':
     case 'In progress':
-      return 'bg-[#C5A46D]/15 text-[#C5A46D]';
+      return 'bg-gold-champagne/15 text-gold-champagne';
     case 'Prototype only':
     case 'Existing / needs audit':
       return 'bg-amber-500/15 text-amber-300';
@@ -199,7 +199,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <Panel className="p-3">
           <div className="text-[11px] text-slate-400">Total Phases</div>
-          <div className="text-xl font-semibold text-[#F7F2E7] tabular-nums mt-0.5">{phases.length}</div>
+          <div className="text-xl font-semibold text-ivory-warm tabular-nums mt-0.5">{phases.length}</div>
           <div className="text-[11px] text-slate-500">Python backend authority</div>
         </Panel>
         <Panel className="p-3">
@@ -211,7 +211,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
         </Panel>
         <Panel className="p-3">
           <div className="text-[11px] text-slate-400">Implemented / Active</div>
-          <div className="text-xl font-semibold text-[#C5A46D] tabular-nums mt-0.5">
+          <div className="text-xl font-semibold text-gold-champagne tabular-nums mt-0.5">
             {stats.implemented}
           </div>
           <div className="text-[11px] text-slate-500">Handlers &amp; connectors</div>
@@ -235,7 +235,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
       {/* Live Backend Action Bar */}
       <Panel className="p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-300">
-          <Cpu className="h-4 w-4 text-[#C5A46D]" />
+          <Cpu className="h-4 w-4 text-gold-champagne" />
           <span>
             {loading
               ? 'Hydrating 92-phase capability matrix from Python SQLite backend...'
@@ -299,7 +299,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
           ))}
         </SelectInput>
         <Button variant="secondary" onClick={exportJson}>
-          <Download className="h-3.5 w-3.5 text-[#C5A46D]" />
+          <Download className="h-3.5 w-3.5 text-gold-champagne" />
           <span>Export JSON</span>
         </Button>
       </Panel>
@@ -320,15 +320,15 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
                   type="button"
                   onClick={() => setSelectedPhaseNum(p.phase)}
                   className={`w-full px-4 py-2.5 text-start flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-[#103B36]/45' : 'hover:bg-white/[0.03]'
+                    isSelected ? 'bg-emerald-deep/45' : 'hover:bg-white/[0.03]'
                   }`}
                 >
                   <div className="min-w-0 flex items-center gap-2.5">
-                    <span className="font-mono text-xs text-[#C5A46D] w-9 shrink-0 tabular-nums">
+                    <span className="font-mono text-xs text-gold-champagne w-9 shrink-0 tabular-nums">
                       P{String(p.phase).padStart(2, '0')}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-[#F7F2E7] truncate">
+                      <div className="text-xs font-medium text-ivory-warm truncate">
                         {p.title}
                         {p.optional && (
                           <span className="ms-2 text-[10px] font-mono text-amber-300">
@@ -336,7 +336,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
                           </span>
                         )}
                         {p.buildTimeOnly && (
-                          <span className="ms-2 text-[10px] font-mono text-[#C5A46D]">
+                          <span className="ms-2 text-[10px] font-mono text-gold-champagne">
                             [BUILD-TIME ONLY]
                           </span>
                         )}
@@ -361,14 +361,14 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
         <Panel className="lg:col-span-5 p-5 space-y-4 h-fit">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs text-[#C5A46D]">
+              <span className="font-mono text-xs text-gold-champagne">
                 PHASE {String(selected.phase).padStart(2, '0')} OF 92
               </span>
               <span className={`rounded px-2 py-0.5 text-[11px] font-mono ${statusTone(selected.status)}`}>
                 {selected.status}
               </span>
             </div>
-            <h2 className="text-base font-semibold text-[#F7F2E7]">{selected.title}</h2>
+            <h2 className="text-base font-semibold text-ivory-warm">{selected.title}</h2>
             <div className="text-xs text-slate-400">{selected.group}</div>
             <Button
               variant="primary"
@@ -403,7 +403,7 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
                   </div>
                   <div>
                     <span className="text-slate-500 block">Capability Key</span>
-                    <span className="font-mono text-[#C5A46D]">{selected.backend.capabilityKey}</span>
+                    <span className="font-mono text-gold-champagne">{selected.backend.capabilityKey}</span>
                   </div>
                 </div>
                 {selected.backend.endpoints.length > 0 && (
@@ -440,13 +440,13 @@ export function PhaseTrackerScreen({ initialHighlightPhase }: PhaseTrackerScreen
                 <div className="text-[11px] font-mono uppercase text-slate-500 mb-1">
                   Mark-LVIII Relevance
                 </div>
-                <div className="text-[#F7F2E7] font-medium">{selected.markLviiiRelevance}</div>
+                <div className="text-ivory-warm font-medium">{selected.markLviiiRelevance}</div>
               </div>
               <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
                 <div className="text-[11px] font-mono uppercase text-slate-500 mb-1">
                   Studio Surface
                 </div>
-                <div className="text-[#F7F2E7] font-medium">{selected.studioCoverage}</div>
+                <div className="text-ivory-warm font-medium">{selected.studioCoverage}</div>
               </div>
             </div>
 

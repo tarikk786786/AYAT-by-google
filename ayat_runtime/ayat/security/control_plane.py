@@ -23,6 +23,7 @@ from ayat.security.permissions import (
     PolicyDecision,
     redact_secrets,
 )
+from ayat.security.secrets_store import SealedSecretsStore
 
 AutonomyMode = Literal["manual", "assisted", "supervised", "autonomous"]
 VALID_AUTONOMY_MODES: Tuple[str, ...] = ("manual", "assisted", "supervised", "autonomous")
@@ -54,15 +55,28 @@ class AyatControlPlane:
         db: AyatDatabase,
         permissions: PermissionEngine,
         workspace_root: Path,
+        data_dir: Optional[Path] = None,
     ) -> None:
         self.db = db
         self.permissions = permissions
         self.workspace_root = Path(workspace_root).resolve()
+        self.secrets_store = SealedSecretsStore(
+            Path(data_dir) if data_dir is not None else self.db.db_path.parent
+        )
         self._lock = threading.RLock()
         self._load_or_init_signing_key()
         self._sync_policies_from_db()
 
     def _load_or_init_signing_key(self) -> None:
+        # Sealed sidecar is authoritative. A legacy plaintext row in the DB
+        # is migrated (sealed, then scrubbed) on first boot; a present but
+        # unreadable sidecar fails loud instead of minting a fresh key that
+        # would silently invalidate outstanding approvals.
+        sealed_hex = self.secrets_store.get(INTERNAL_HMAC_SETTING_KEY)
+        if sealed_hex:
+            self.permissions.set_signing_key(bytes.fromhex(sealed_hex))
+            self._scrub_legacy_db_key()
+            return
         conn = self.db.connect()
         try:
             row = conn.execute(
@@ -72,20 +86,28 @@ class AyatControlPlane:
             if row:
                 raw = json.loads(row["value_json"])
                 if isinstance(raw, str) and len(raw) >= 32:
+                    self.secrets_store.set(INTERNAL_HMAC_SETTING_KEY, raw)
+                    conn.execute(
+                        "DELETE FROM app_settings WHERE key = ?",
+                        (INTERNAL_HMAC_SETTING_KEY,),
+                    )
+                    conn.commit()
                     self.permissions.set_signing_key(bytes.fromhex(raw))
                     return
-            new_hex = secrets.token_hex(32)
-            now = datetime.now(timezone.utc).isoformat()
+        finally:
+            conn.close()
+        new_hex = secrets.token_hex(32)
+        self.secrets_store.set(INTERNAL_HMAC_SETTING_KEY, new_hex)
+        self.permissions.set_signing_key(bytes.fromhex(new_hex))
+
+    def _scrub_legacy_db_key(self) -> None:
+        conn = self.db.connect()
+        try:
             conn.execute(
-                """
-                INSERT INTO app_settings (key, value_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
-                """,
-                (INTERNAL_HMAC_SETTING_KEY, json.dumps(new_hex), now),
+                "DELETE FROM app_settings WHERE key = ?",
+                (INTERNAL_HMAC_SETTING_KEY,),
             )
             conn.commit()
-            self.permissions.set_signing_key(bytes.fromhex(new_hex))
         finally:
             conn.close()
 
@@ -111,7 +133,7 @@ class AyatControlPlane:
                 id, autonomy_mode, max_llm_calls_session, max_tokens_day,
                 max_execution_timeout_s, max_concurrent_tasks, session_llm_calls,
                 daily_tokens_used, emergency_locked, locked_reason, updated_at
-            ) VALUES ('global', 'supervised', 120, 250000, 30.0, 4, 0, 0, 0, '', ?)
+            ) VALUES ('global', 'manual', 120, 250000, 30.0, 4, 0, 0, 1, 'Initialised fail-closed: no budget row existed. Resume in Control Plane to operate.', ?)
             """,
             (now,),
         )
@@ -138,7 +160,13 @@ class AyatControlPlane:
             conn.close()
 
     def is_emergency_locked(self) -> bool:
-        return bool(self.get_budgets().get("emergencyLocked", False))
+        return bool(self.get_budgets().get("emergencyLocked", True))
+
+    def emergency_stop(self, reason: str = "Emergency kill switch activated") -> Dict[str, Any]:
+        return self.set_emergency_lock(True, reason=reason)
+
+    def resume_execution(self, reason: str = "Normal operation resumed by owner") -> Dict[str, Any]:
+        return self.set_emergency_lock(False, reason=reason)
 
     def list_policies(self) -> List[Dict[str, Any]]:
         conn = self.db.connect()

@@ -26,6 +26,8 @@ export interface PythonDependencyStatus {
   sounddevice: boolean;
   pywinauto: boolean;
   playwright: boolean;
+  fasterWhisper: boolean;
+  edgeTts: boolean;
 }
 
 export interface PythonDiscoveryInfo {
@@ -129,6 +131,8 @@ const PROBE_SNIPPET = [
   '        "fastapi": has_mod("fastapi"),',
   '        "uvicorn": has_mod("uvicorn"),',
   '        "sounddevice": has_mod("sounddevice"),',
+  '        "fasterWhisper": has_mod("faster_whisper"),',
+  '        "edgeTts": has_mod("edge_tts"),',
   '        "pywinauto": has_mod("pywinauto"),',
   '        "playwright": has_mod("playwright"),',
   '    }',
@@ -138,6 +142,8 @@ const PROBE_SNIPPET = [
 export function discoverPythonExecutable(rootDir: string): PythonDiscoveryInfo {
   const candidates = buildPythonCandidates(rootDir);
   const errors: string[] = [];
+  let bestFallback: PythonDiscoveryInfo | null = null;
+  let bestScore = -1;
 
   for (const cand of candidates) {
     try {
@@ -162,7 +168,13 @@ export function discoverPythonExecutable(rootDir: string): PythonDiscoveryInfo {
         continue;
       }
 
-      return {
+      // Voice-critical deps decide the winner: an interpreter without
+      // faster_whisper/edge_tts leaves local STT/TTS silently not-ready
+      // even though the daemon itself boots. Keep the first compatible
+      // candidate as fallback so a voice-less env still runs the brain.
+      const voiceScore =
+        (parsed.deps.fasterWhisper ? 2 : 0) + (parsed.deps.edgeTts ? 1 : 0);
+      const info: PythonDiscoveryInfo = {
         found: true,
         executable: cand.command,
         prefixArgs: cand.prefixArgs,
@@ -173,10 +185,19 @@ export function discoverPythonExecutable(rootDir: string): PythonDiscoveryInfo {
         dependencies: parsed.deps,
         failureReason: null,
       };
+      if (voiceScore >= 3) return info;
+      bestFallback ??= info;
+      if (voiceScore > bestScore) {
+        bestScore = voiceScore;
+        bestFallback = info;
+      }
+      continue;
     } catch (err) {
       errors.push(`${cand.command}: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`);
     }
   }
+
+  if (bestFallback) return bestFallback;
 
   return {
     found: false,
@@ -194,6 +215,8 @@ export function discoverPythonExecutable(rootDir: string): PythonDiscoveryInfo {
       sounddevice: false,
       pywinauto: false,
       playwright: false,
+      fasterWhisper: false,
+      edgeTts: false,
     },
     failureReason: `No compatible Python 3.10+ interpreter found (${errors.slice(0, 3).join('; ')})`,
   };

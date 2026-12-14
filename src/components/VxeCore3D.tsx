@@ -500,7 +500,7 @@ export function VxeCore3D({
         style={{ height }}
       />
       <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-[11px] font-mono text-[#9AA5B1]">
-        <span className="text-[#C5A46D] font-semibold whitespace-nowrap">{palette.label}</span>
+        <span className="text-gold-champagne font-semibold whitespace-nowrap">{palette.label}</span>
         {companionMood && (
           <>
             <span className="text-[#4F5D69]" aria-hidden="true">·</span>
