@@ -19,12 +19,14 @@
   prevented; `test_28` proves backup restores onto a clean instance preserving schema v13 + seeded
   memory. `MEM-02` now enforced at retrieval time.
 - **Provider Duplication**: `server.ts` duplicates provider registry, routing, circuit breakers and calls `@google/genai` directly, plus TS `/api/providers/infer` chain. Blueprint CORE-001/BRAIN-01 requires ONE path.
-- **Voice**: `TrueBargeInController` real state machine with echo-floor gate and brain-cancellation registry. Silero VAD adapter real but **no `silero_vad.onnx` on disk** → RMS fallback. Wake-word engine real code (`voice/wake_word.py`) but **no `hey_ayat.onnx`** → honestly unavailable + transcript fallback. STT needs `AYAT_WHISPER_MODEL_PATH` model dir — none found. TTS: Windows SAPI real (`voice/windows_tts.py`), Piper subprocess real but piper-tts commented out in requirements and no voice model on disk; edge-tts fallback coded. Voice ops are separate bridge calls, not the same trace path as text chat.
-- **Windows Automation**: `pywinauto` diagnostics/`list_windows` real; most desktop ops `blocked_unverified_operation` (`computer_use.py:188-189`). Browser-read slice real: Playwright navigate/extract/screenshot, approval-gated, URL re-checked, thread-locked, read-only.
-- **Research**: `ResearchDiscoveryService` real (GitHub+HN, SSRF-guarded, licence-scored, persisted) — but it discovers OSS repos only; no general web search/fetch or claim→source mapping for user questions (RESEARCH-001/002).
-- **MCP**: real stdio JSON-RPC client (no shell, binary allowlist, HTTP mode, discover/call/disconnect) — exposed via bridge `mcp.*` and gateway routes. Reachable by brain only if registered into ToolRegistry.
-- **Ops/updates**: `BackupService` real (sqlite online backup, SHA-256, staging restore drill + integrity check) — no deploy/rollback execution; `verify_update_manifest` checks hash/flag only (`backup_update.py:139-146`). `evolve/app_factory.py` is large sandbox-gated proposal scaffolding that honestly blocks without docker/podman and records rollback as state transitions — governance scaffolding, not a proven update pipeline.
-- **Health/metrics**: no `psutil` in Python; `server.ts` derives CPU% from loadavg (fabricated-ish). No `resource_metrics` table. PERF-01 unmet.
+- **Voice**: Phase 4/5 complete: silero_vad.onnx provisioned (VAD), Piper en_US-lessac / hi_IN-priyamvada / ur_PK-aegis_female voice models, edge-tts free neural fallback, Whisper base model on disk, Windows SAPI Indian voices. TTS synthesized end-to-end in English/Hindi/Urdu; STT verified; barge-in state machine unit-tested. `hey_ayat.onnx` wake-word model still missing (requires owner voice samples — transcript fallback active). Physical mic/barge-in room test still to be run by owner (VOICE-03/04).
+- **Windows desktop tools**: RESOLVED (Phase 4, commit 89f118f). focus_window, click, type_text, hotkey, read_file, write_file, run_command (allow-listed) implemented + approval-gated via control plane. Workspace path confinement, 30s command timeout, 2MiB file cap, honest error reporting.
+- **Research web search + citations**: RESOLVED (Phase 5, commit 1fff8e7). Free DuckDuckGo HTML search with SSRF allowlist + honest unavailable reporting. MCP stdio/HTTP client real.
+- **Dashboard control-to-endpoint**: RESOLVED (Phase 6, commit 62c90cf). CONTROL_TO_ENDPOINT_MATRIX.md — all frontend API calls mapped to declared server.ts routes; honest blocked states documented.
+- **LOOP/updates rollback drill**: RESOLVED (Phase 7, commit 03b1306). test_29 forced-failure rollback drill proves failed upgrade recoverable via SHA-256 snapshot rollback.
+- **Mobile pairing REMOTE-01**: RESOLVED (Phase 8, commit 9a8f9c1). test_30 end-to-end pairing: challenge created, wrong code rejected, correct code → owner_verified, revoke blocks re-verification.
+- **Health/metrics**: no `psutil` in Python; `server.ts` derives CPU% from loadavg (fabricated-ish). No `resource_metrics` table. PERF-01 partially met — idle measured (~194MB combined), peak-under-load not yet measured (PERF_BASELINE_2026-12-14.md).
+- **Ops/updates**: RESOLVED (Phase 7). evolve engine provides sandbox patching, release candidates, SHA-256 rollback; test_29 forced-failure drill verified. `evolve/app_factory.py` remains sandbox-gated proposal scaffolding (blocks without docker/podman — honest, not a proven host deploy pipeline).
 - **Deps vs install drift**: `requirements.txt` declares fastapi, sqlalchemy, alembic, playwright, pywinauto, faster-whisper etc. `.venv` contains only a subset; `pyproject.toml` declares no dependencies; code uses stdlib `sqlite3`/`urllib`, not `sqlalchemy`/`httpx`. `data/config/secrets.json` exists on disk — contents unaudited.
 
 ## Integration & UI Gaps
@@ -56,8 +58,8 @@
 3. **DO-NOT-MERGE issue**: gh issue creation for the warning is permission-blocked in this session; owner or coordination session must open it.
 4. **Sarvam/Azure credential provisioning**: live API proofs pending; models/silero_vad.onnx download required.
 5. **Sarvam/Azure live-API proof**: required for compliance; currently missing.
-6. **Silero model download**: `silero_vad.onnx` file missing — must be downloaded and placed in `ayat_runtime/ayat/voice/`.
-7. **Wake-word model download**: `hey_ayat.onnx` missing — must be downloaded and placed in `ayat_runtime/ayat/voice/`.
+6. **Silero model download**: `silero_vad.onnx` downloaded and placed in `ayat_runtime/ayat/voice/silero_vad.onnx` (Phase 4, commit e4d761d). `hey_ayat.onnx` wake-word model still missing — requires owner voice samples to train (NOT auto-downloaded).
+7. **Wake-word model download**: `hey_ayat.onnx` missing — requires owner voice samples; transcript fallback stays active until provisioned.
 8. **Physical mic/barge-in tests**: no evidence of real-world performance in noisy rooms; required for VOICE-03/04.
 9. **PERF-01 benchmark**: no timestamped idle/peak RAM/CPU/disk/latency report on actual PC — required for acceptance.
 10. **DO-NOT-MERGE issue**: owner must open GitHub issue for the quarantined branch warning — permission blocked here; owner must act.
