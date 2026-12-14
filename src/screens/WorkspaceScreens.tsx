@@ -689,20 +689,20 @@ export function TaskCenterScreen({
             [
               {
                 key: 'queued',
-                title: 'Queued / Pending',
-                match: (s: string) => s === 'queued' || s === 'pending',
+                title: 'Queued / Planning',
+                match: (s: string) => s === 'queued' || s === 'planning',
                 accent: 'border-slate-500/30',
               },
               {
                 key: 'running',
                 title: 'Running',
-                match: (s: string) => s === 'running' || s === 'in_progress',
+                match: (s: string) => s === 'running',
                 accent: 'border-emerald-500/40',
               },
               {
                 key: 'approval',
                 title: 'Approval / Paused',
-                match: (s: string) => s === 'waiting_approval' || s === 'paused',
+                match: (s: string) => s === 'waiting_permission' || s === 'paused',
                 accent: 'border-amber-400/40',
               },
               {
@@ -739,11 +739,11 @@ export function TaskCenterScreen({
                         <div className="text-[11px] text-slate-400 line-clamp-2">{t.objective}</div>
                         <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
                           <span>{t.assignedAgent}</span>
-                          <span>{t.progressPercent ?? 0}%</span>
+                          <span>{t.progress ?? 0}%</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          {t.state === 'waiting_approval' && (
-                            <Button size="sm" variant="primary" onClick={() => onRequestApproval(t.approvalId)}>
+                          {t.state === 'waiting_permission' && (
+                            <Button size="sm" variant="primary" onClick={() => onRequestApproval()}>
                               Review
                             </Button>
                           )}
