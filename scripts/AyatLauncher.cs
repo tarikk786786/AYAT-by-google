@@ -88,7 +88,7 @@ namespace AyatDesktop {
             if (!string.IsNullOrEmpty(edge)) {
                 var uiPsi = new ProcessStartInfo {
                     FileName = edge,
-                    Arguments = "--app=" + targetUrl + " --user-data-dir=\"" + profileDir + "\" --ignore-certificate-errors --window-size=1600,950 --start-maximized",
+                    Arguments = "--app=" + targetUrl + " --new-window --user-data-dir=\"" + profileDir + "\" --ignore-certificate-errors --window-size=1600,950 --start-maximized",
                     UseShellExecute = true
                 };
                 Process.Start(uiPsi);
