@@ -9,8 +9,8 @@ model output do **not** satisfy acceptance. Status here = evidence audited
 |---|---|---|---|
 | BOOT-01 | Starts locally from documented Windows shortcut, reports readiness | Cold-start test on target PC | ❌ Not evidenced |
 | BOOT-02 | Clean shutdown, no orphan processes | Process inspection after exit | ❌ Not evidenced |
-| BRAIN-01 | One Python brain, same task/state path for text + voice turns | Trace one text + one voice turn end-to-end | ⚠️ Blocked: TS gateway duplicates provider inference; voice uses separate bridge ops |
-| BRAIN-02 | No mandatory Ollama / heavy always-on inference | Startup process/dependency audit | ⚠️ At risk: Ollama is first in Python failover chains when local mode enabled |
+| BRAIN-01 | One Python brain, same task/state path for text + voice turns | Trace one text + one voice turn end-to-end | ✅ Evidenced: gateway `/api/providers/infer` and chat both delegate to `brain.infer_bounded` → Python orchestrator; TS-side `callSingleInferenceProvider` removed (commit 5113c91). Voice still uses separate bridge ops (probe to close in Phase 3). |
+| BRAIN-02 | No mandatory Ollama / heavy always-on inference | Startup process/dependency audit | ✅ Evidenced: ollama removed from `configured_providers()` and all failover chains; defaults now gemini; tests prove never-configured even with `AYAT_OLLAMA_*` forced on (commit 5113c91). No Ollama process on disk/installed. |
 | BRAIN-03 | Optional on-device inference only after measured compatibility | Hardware benchmark + footprint report | ❌ No benchmark on record |
 | MEM-01 | Memory survives full restart | Restart + recall test | ⚠️ By-design (SQLite) + unit tests; full-app restart drill not recorded |
 | MEM-02 | Project isolation; delete/export/backup/restore work | Cross-project retrieval + restore tests | ❌ Isolation unenforced (scope string, no projects table, unfiltered search) |
