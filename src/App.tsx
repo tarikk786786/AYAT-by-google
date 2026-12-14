@@ -2,13 +2,15 @@ import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
+import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
-import { EngineStatusStrip } from './components/EngineStatusStrip.tsx';
+import { HUDNav } from './components/hud/HUDNav.tsx';
+import { HUDStage } from './components/hud/HUDStage.tsx';
+import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
-import { NAV_ITEMS, Sidebar } from './components/Sidebar.tsx';
-import { TopBar } from './components/TopBar.tsx';
+import { NAV_ITEMS } from './components/Sidebar.tsx';
 import {
   DEFAULT_PERMISSION_RULES,
   DEFAULT_PROVIDER_CATALOG,
@@ -26,6 +28,7 @@ import {
   deleteMemoryRecord,
   deleteScheduleRecord,
   disconnectMcpServer,
+  executeComputerControlAction,
   executeRuntimeTool,
   exportMemoriesJson,
   fetchApprovals,
@@ -34,11 +37,13 @@ import {
   fetchBackups,
   fetchCompanionProfiles,
   fetchCompanionState,
+  fetchComputerControlDiagnostics,
   fetchComputerDiagnostics,
   fetchControlPlaneStatus,
   fetchConversationHistory,
   fetchGatewayHealth,
   fetchLiveIntegrations,
+  listComputerControlWindows,
   fetchMcpServers,
   fetchMemories,
   fetchRuntimeCapabilities,
@@ -283,6 +288,23 @@ export default function App() {
   const [workerStatus, setWorkerStatus] = useState<WorkerStatusPayload | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
   const [computerDiag, setComputerDiag] = useState<ComputerDiagnosticsPayload | null>(null);
+  const [computerControlDiagnostics, setComputerControlDiagnostics] = useState<{
+    ok?: boolean;
+    computerControl?: {
+      platform: string;
+      windowsHost: boolean;
+      emergencyStopped: boolean;
+      libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+      status: string;
+      historyCount: number;
+    } | null;
+  } | null>(null);
+  const [computerControlWindows, setComputerControlWindows] = useState<{
+    ok?: boolean;
+    windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+    count?: number;
+    error?: string;
+  } | null>(null);
   const [authStatus, setAuthStatus] = useState<OwnerAuthStatusPayload | null>(null);
   const [controlPlane, setControlPlane] = useState<ControlPlaneStatusPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
@@ -324,6 +346,8 @@ export default function App() {
         workerRes,
         voiceRes,
         compRes,
+        ccRes,
+        winRes,
         aprRes,
         companionRes,
         profilesRes,
@@ -346,6 +370,8 @@ export default function App() {
         fetchWorkerStatus(),
         fetchVoiceStatus(),
         fetchComputerDiagnostics(),
+        fetchComputerControlDiagnostics(),
+        listComputerControlWindows(),
         fetchApprovals(),
         fetchCompanionState(),
         fetchCompanionProfiles(),
@@ -391,6 +417,10 @@ export default function App() {
         setVoiceStatus(voiceRes.value);
       if (compRes.status === 'fulfilled' && compRes.value.ok)
         setComputerDiag(compRes.value);
+      if (ccRes.status === 'fulfilled')
+        setComputerControlDiagnostics(ccRes.value ?? null);
+      if (winRes.status === 'fulfilled')
+        setComputerControlWindows(winRes.value ?? null);
       if (aprRes.status === 'fulfilled' && aprRes.value.ok)
         setApprovals(aprRes.value.approvals ?? []);
       if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
@@ -1140,6 +1170,7 @@ export default function App() {
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingApprovalCount = pendingApprovals.length;
+  const [bootComplete, setBootComplete] = useState(false);
   const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
 
   const navigate = (screen: ScreenId, phase?: number) => {
@@ -1150,38 +1181,24 @@ export default function App() {
   return (
     <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
       <a className="ayat-skip" href="#main-content">Skip to content</a>
-      <Sidebar
-        activeScreen={activeScreen}
-        onSelect={(id) => navigate(id)}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-        pendingApprovalCount={pendingApprovalCount}
-      />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar
+      {!bootComplete && (
+        <BootSequence onComplete={() => setBootComplete(true)} reducedMotion={appearance.reducedMotion} />
+      )}
+
+      <div className="relative flex-1 min-w-0 flex flex-col">
+        <HUDStage
+          voiceState={voiceState}
+          audioLevel={audioLevel}
+          companionMood={companionMeta?.mood}
+        />
+        <HUDNav
           activeScreen={activeScreen}
-          connectionMode={connectionMode}
-          connectionStatus={connectionStatus}
-          realtimeTransport={realtimeTransport}
-          uiDirection={appearance.uiDirection}
-          onCycleUiDirection={handleCycleUiDirection}
-          authStatus={authStatus}
-          onOpenAuthModal={() => setAuthModalOpen(true)}
-          copilotOpen={copilotOpen}
-          onToggleCopilot={() => setCopilotOpen((v) => !v)}
-          onOpenConnectionModal={() => setConnectionModalOpen(true)}
-          onOpenCommandPalette={() => setPaletteOpen(true)}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onTriggerEmergencyLock={triggerEmergencyLockModal}
-          onNavigate={(id) => navigate(id)}
+          onSelect={(id) => navigate(id)}
           pendingApprovalCount={pendingApprovalCount}
-          lastSyncAt={lastSyncAt}
         />
 
-        <main id="main-content" className="ayat-main flex-1 min-w-0 p-4 sm:p-5 lg:p-7 max-w-[1520px] w-full mx-auto overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
           {statusBanner && (
             <div
               role="status"
@@ -1389,8 +1406,31 @@ export default function App() {
               {activeScreen === 'desktop-control' && (
                 <DesktopControlScreen
                   computerDiag={computerDiag}
+                  computerControlDiagnostics={computerControlDiagnostics}
+                  computerControlWindows={computerControlWindows}
                   onTriggerApproval={(req) => void handleOpenApprovalRequest(req)}
                   onEmergencyStop={triggerEmergencyLockModal}
+                  onExecuteAction={async (payload) => {
+                    try {
+                      const res = await executeComputerControlAction(payload);
+                      pushAuditEvent('computer_control.execute', {
+                        actionId: payload.actionId,
+                        operation: payload.operation,
+                        ok: res.ok,
+                        status: res.status,
+                      });
+                      void listComputerControlWindows().then((w) => {
+                        if (w.ok) setComputerControlWindows(w ?? null);
+                      });
+                      const diag = await fetchComputerControlDiagnostics();
+                      if (diag.ok) setComputerControlDiagnostics(diag);
+                      return res;
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Execute action failed';
+                      setStatusBanner({ tone: 'error', text: msg });
+                      return { ok: false, error: msg };
+                    }
+                  }}
                   onResumeControl={async () => {
                     try {
                       const res = await resumeComputerControl();
@@ -1792,12 +1832,11 @@ export default function App() {
           </motion.div>
         </main>
 
-        <EngineStatusStrip
+        <HUDTelemetry
           systemHealth={systemHealth}
           workerStatus={workerStatus}
           controlPlane={controlPlane}
           connectionStatus={connectionStatus}
-          lastSyncAt={lastSyncAt}
         />
       </div>
 
