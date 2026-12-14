@@ -391,7 +391,7 @@ export function streamSseEvents(
       let buffer = '';
       for (;;) {
         const { value, done: streamDone } = await reader.read();
-        if (streamDone) break;
+        if (streamDone) throw new Error('Event stream closed');
         buffer += decoder.decode(value, { stream: true });
         let idx = buffer.indexOf('\n\n');
         while (idx >= 0) {

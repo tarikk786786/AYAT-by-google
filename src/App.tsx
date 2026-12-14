@@ -604,7 +604,7 @@ export default function App() {
         const health = results[0];
         if (health.status === 'rejected') {
           updateEmbeddedConnection(false);
-          setRealtimeTransport('sse_fallback');
+          setRealtimeTransport('disconnected');
         }
       });
     }, appearanceRef.current.lowPowerMode ? LOW_POWER_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
@@ -615,6 +615,7 @@ export default function App() {
       if (sse) {
         sse.abort();
         sse = null;
+          setRealtimeTransport('disconnected');
       }
     };
 
@@ -630,6 +631,7 @@ export default function App() {
           try {
             const envelope = JSON.parse(data) as CanonicalEventEnvelope;
             if (envelope?.eventId) {
+              setRealtimeTransport('sse_connected');
               setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
               setLastSyncAt(envelope.timestamp);
             }
@@ -640,6 +642,7 @@ export default function App() {
         () => {
           if (!active) return;
           sse = null;
+          setRealtimeTransport('disconnected');
           setConnectionStatus('disconnected');
           // Retry after a beat (WS reconnect loop is also running).
           reconnectTimer = setTimeout(() => {
@@ -709,7 +712,7 @@ export default function App() {
             // Socket is gone: the pill must not keep claiming "connected"
             // while only the SSE fallback (if it opens) proves liveness.
             setConnectionStatus('reconnecting');
-            setRealtimeTransport('sse_fallback');
+            setRealtimeTransport('reconnecting');
             startSseFallback();
             reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
             const delayMs = Math.min(1000 * 2 ** reconnectAttempt, 10_000);
@@ -719,11 +722,11 @@ export default function App() {
           ws.onerror = () => {
             if (!active) return;
             setConnectionStatus('reconnecting');
-            setRealtimeTransport('sse_fallback');
+            setRealtimeTransport('reconnecting');
             startSseFallback();
           };
         } catch {
-          setRealtimeTransport('sse_fallback');
+          setRealtimeTransport('reconnecting');
           startSseFallback();
         }
       };

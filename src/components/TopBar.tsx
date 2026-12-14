@@ -17,7 +17,7 @@ interface TopBarProps {
   activeScreen: ScreenId;
   connectionMode: ConnectionMode;
   connectionStatus: ConnectionStatus;
-  realtimeTransport: 'ws_connected' | 'sse_fallback' | 'reconnecting';
+  realtimeTransport: 'ws_connected' | 'sse_connected' | 'reconnecting' | 'disconnected';
   uiDirection: 'ltr' | 'rtl' | 'auto';
   onCycleUiDirection: () => void;
   authStatus: OwnerAuthStatusPayload | null;
@@ -65,7 +65,7 @@ export function TopBar({
       ? 'Live websocket'
       : realtimeTransport === 'reconnecting'
         ? 'Reconnecting'
-        : 'Event stream';
+        : realtimeTransport === 'sse_connected' ? 'Event stream' : 'Disconnected';
 
   const authProtected = Boolean(authStatus?.protectionActive);
   const authUnlocked = !authProtected || Boolean(authStatus?.authenticated);
