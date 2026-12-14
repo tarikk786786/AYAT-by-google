@@ -2779,14 +2779,14 @@ async function startServer() {
           correlation_id: String(h.correlation_id || h.id || `corr-${idx}`),
         })),
         ...auditEvents.map((a, idx) => ({
-          event_id: String(a.id || `audit-evt-${idx}`),
-          event_type: String(a.event_type || a.action || 'audit.event'),
-          timestamp: String(a.created_at || a.timestamp || new Date().toISOString()),
-          source: mapSource(String(a.event_type || a.action || 'audit')),
+          event_id: String(a.eventId || a.id || `audit-evt-${idx}`),
+          event_type: String(a.type || a.event_type || a.action || 'audit.event'),
+          timestamp: String(a.timestamp || a.created_at || new Date().toISOString()),
+          source: mapSource(String(a.type || a.event_type || a.action || a.source || 'audit')),
           status: String(a.status || 'ok'),
-          task_id: a.task_id ? String(a.task_id) : null,
-          payload: a.details || a.payload || {},
-          correlation_id: String(a.correlation_id || a.id || `corr-a-${idx}`),
+          task_id: a.taskId ? String(a.taskId) : a.task_id ? String(a.task_id) : null,
+          payload: (a.payload || a.details || {}) as Record<string, unknown>,
+          correlation_id: String(a.correlationId || a.correlation_id || a.eventId || `corr-a-${idx}`),
         })),
       ]
         .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
@@ -2800,8 +2800,8 @@ async function startServer() {
 
   app.get('/api/memory/stats', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
-      const memRes = await runPythonBridge<BridgeResult & { memories?: Array<Record<string, unknown>> }>('memory.list', { limit: 500 });
-      const items = Array.isArray(memRes.memories) ? memRes.memories : [];
+      const memRes = await runPythonBridge<BridgeResult & { records?: Array<Record<string, unknown>> }>('memories.list', {});
+      const items = Array.isArray(memRes.records) ? memRes.records : [];
       const byCategory: Record<string, number> = {};
       for (const m of items) {
         const cat = String(m.category || m.scope || 'general');
@@ -2820,14 +2820,15 @@ async function startServer() {
 
   app.get('/api/models', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     try {
-      const [runtimeCaps, providersOut] = await Promise.all([
-        runPythonBridge('runtime.status').catch(() => ({ ok: false })),
+      const [healthOut, controlOut, providersOut] = await Promise.all([
+        runPythonBridge('health').catch(() => ({ ok: false })),
+        runPythonBridge('control_plane.status').catch(() => ({ ok: false })),
         runPythonBridge<BridgeResult & { providers?: ProviderRegistryItem[] }>('providers.list', {}).catch(() => ({ providers: [] })),
       ]);
       res.json({
         ok: true,
         activeBrain: 'AYAT Python Orchestrator',
-        runtime: runtimeCaps,
+        runtime: { health: healthOut, controlPlane: controlOut },
         providers: providersOut.providers || [],
       });
     } catch (err) {
@@ -2910,8 +2911,8 @@ async function startServer() {
       }
       const created = await runPythonBridge('tasks.create', {
         title: `Workflow: ${String(wf.name || id)}`,
-        goal: `Execute workflow ${id} (${Array.isArray(wf.nodes) ? wf.nodes.length : 0} nodes)`,
-        priority: 'normal',
+        objective: `Execute workflow ${id} (${Array.isArray(wf.nodes) ? wf.nodes.length : 0} nodes)`,
+        assignedAgent: 'ORIN',
       });
       broadcastWsEvent('workflow.updated', { id, status: 'queued', task: created }, 'ayat_runtime');
       res.json({ ok: true, workflowId: id, task: created });
