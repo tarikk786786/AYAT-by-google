@@ -109,15 +109,17 @@ jobs:
         run: |
           $env:PORT = "3199"
           $env:NODE_ENV = "production"
-          $env:AYAT_PYTHON_BIN = (Get-Command python).Source
-          $proc = Start-Process -FilePath "node.exe" -ArgumentList "node_modules/tsx/dist/cli.mjs server.ts" -PassThru -NoNewWindow
+          $env:AYAT_LOOPBACK_ONLY = "1"
+          $env:AYAT_PYTHON = (Get-Command python).Source
+          $proc = Start-Process -FilePath "node.exe" -ArgumentList "--import tsx server.ts" -PassThru -NoNewWindow
           try {
             $ready = $false
             for ($i = 0; $i -lt 30; $i++) {
-              try {
-                $r = Invoke-WebRequest -Uri "http://127.0.0.1:3199/api/health/ready" -UseBasicParsing -TimeoutSec 2
-                if ($r.StatusCode -eq 200) { $ready = $true; break }
-              } catch {}
+              if (Test-Path ".local-tls/cert.pem") {
+                $env:NODE_EXTRA_CA_CERTS = (Resolve-Path ".local-tls/cert.pem").Path
+                node -e "fetch('https://127.0.0.1:3199/api/health/ready',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok || (await r.json()).status!=='ready') process.exit(1)}).catch(()=>process.exit(1))"
+                if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              }
               Start-Sleep -Milliseconds 500
             }
             if (-not $ready) { throw "AYAT gateway did not reach /api/health/ready" }

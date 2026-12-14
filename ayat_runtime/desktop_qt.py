@@ -170,6 +170,11 @@ def start_studio_gateway(root: Path, timeout_s: float = 40.0) -> tuple[subproces
     port = _choose_gateway_port()
     env = os.environ.copy()
     env["PORT"] = str(port)
+    # This child serves the local Qt window only. Keep configured TLS intact.
+    env["AYAT_LOOPBACK_ONLY"] = "1"
+    if not (env.get("AYAT_TLS_CERT") or env.get("AYAT_TLS_KEY")):
+        env.setdefault("AYAT_TLS", "off")
+    scheme = "http" if env.get("AYAT_TLS", "on").lower() == "off" else "https"
     env["NODE_ENV"] = "production"
     env["AYAT_DEV_SERVER"] = "false"
     env.setdefault("AYAT_PYTHON", sys.executable if not getattr(sys, "frozen", False) else env.get("AYAT_PYTHON", ""))
@@ -185,7 +190,7 @@ def start_studio_gateway(root: Path, timeout_s: float = 40.0) -> tuple[subproces
             stderr=subprocess.STDOUT,
             creationflags=creationflags,
         )
-    studio_url = f"http://127.0.0.1:{port}"
+    studio_url = f"{scheme}://127.0.0.1:{port}"
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:

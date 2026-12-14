@@ -4138,11 +4138,12 @@ async function startServer() {
   process.once('SIGINT', () => void cleanExit());
   process.once('SIGTERM', () => void cleanExit());
 
-  server.listen(PORT, '0.0.0.0', () => {
+  const bindHost = process.env.AYAT_LOOPBACK_ONLY === '1' ? '127.0.0.1' : '0.0.0.0';
+  server.listen(PORT, bindHost, () => {
     const st = pythonRuntime.getStatus();
     const scheme = tlsOptions ? 'https' : 'http';
     console.log(
-      `AYAT Studio Integration Gateway running on ${scheme}://0.0.0.0:${PORT} [${tlsNote}] (SSE + WS /api/gateway/ws | Python daemon pid=${st.pid ?? 'degraded'})`,
+      `AYAT Studio Integration Gateway running on ${scheme}://${bindHost}:${PORT} [${tlsNote}] (SSE + WS /api/gateway/ws | Python daemon pid=${st.pid ?? 'degraded'})`,
     );
   });
 }
