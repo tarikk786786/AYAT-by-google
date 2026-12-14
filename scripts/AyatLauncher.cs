@@ -51,14 +51,10 @@ namespace AyatDesktop {
 
             string targetUrl = DetectActiveUrl();
             if (targetUrl == null) {
-                string tsxCmd = Path.Combine(appDir, "node_modules", ".bin", "tsx.cmd");
-                string cmdArg = File.Exists(tsxCmd)
-                    ? "/c \"\"" + tsxCmd + "\" server.ts > \"" + Path.Combine(profileDir, "server.log") + "\" 2>&1\""
-                    : "/c \"npm start > \"" + Path.Combine(profileDir, "server.log") + "\" 2>&1\"";
-
+                string tsxJs = Path.Combine(appDir, "node_modules", "tsx", "dist", "cli.mjs");
                 var serverPsi = new ProcessStartInfo {
-                    FileName = "cmd.exe",
-                    Arguments = cmdArg,
+                    FileName = File.Exists(tsxJs) ? "node.exe" : "cmd.exe",
+                    Arguments = File.Exists(tsxJs) ? "\"" + tsxJs + "\" server.ts" : "/c npm start",
                     WorkingDirectory = appDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -68,7 +64,7 @@ namespace AyatDesktop {
                 serverPsi.EnvironmentVariables["NODE_ENV"] = "production";
                 try {
                     Process.Start(serverPsi);
-                    File.WriteAllText(logPath, DateTime.Now.ToString("o") + " Started AYAT server on port " + Port + Environment.NewLine);
+                    File.WriteAllText(logPath, DateTime.Now.ToString("o") + " Started AYAT server (" + serverPsi.FileName + ") on port " + Port + Environment.NewLine);
                 } catch (Exception ex) {
                     File.WriteAllText(logPath, DateTime.Now.ToString("o") + " Server start error: " + ex + Environment.NewLine);
                 }
@@ -88,7 +84,7 @@ namespace AyatDesktop {
             if (!string.IsNullOrEmpty(edge)) {
                 var uiPsi = new ProcessStartInfo {
                     FileName = edge,
-                    Arguments = "--app=" + targetUrl + " --new-window --user-data-dir=\"" + profileDir + "\" --ignore-certificate-errors --window-size=1600,950 --start-maximized",
+                    Arguments = "--app=" + targetUrl + " --new-window --user-data-dir=\"" + profileDir + "\" --ignore-certificate-errors --allow-insecure-localhost --window-size=1600,950 --start-maximized",
                     UseShellExecute = true
                 };
                 Process.Start(uiPsi);
