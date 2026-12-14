@@ -228,7 +228,7 @@ export interface VadSettings {
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
   spokenLanguage: SpokenLanguage;
-  ttsProvider: 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
+  ttsProvider: 'piper_local' | 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
   sttProvider: 'faster_whisper' | 'groq_whisper' | 'sarvam_saarika';
 }
 

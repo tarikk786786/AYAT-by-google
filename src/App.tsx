@@ -615,7 +615,6 @@ export default function App() {
       if (sse) {
         sse.abort();
         sse = null;
-          setRealtimeTransport('disconnected');
       }
     };
 
@@ -1069,9 +1068,12 @@ export default function App() {
       const out = await triggerVoiceBargeIn('studio_barge_in');
       const v = await fetchVoiceStatus();
       if (v.ok) setVoiceStatus(v);
-      pushAuditEvent('voice.barge_in_verified', {
+      pushAuditEvent('voice.barge_in_requested', {
+        interrupted: out.result?.interrupted ?? false,
+        status: out.result?.status ?? 'unknown',
         flushedChunks: out.result?.flushedChunks ?? 0,
         ttsCancelled: out.result?.ttsCancelled ?? false,
+        simulated: false,
       });
     } catch (err) {
       setStatusBanner({

@@ -95,7 +95,7 @@ class AyatConfig:
     default_llm_provider: str = "gemini"
     default_llm_model: str = "gemini-2.5-flash"
     local_only_mode: bool = True
-    default_tts_provider: str = "piper_urdu"
+    default_tts_provider: str = "piper_local"
     default_language_mode: str = "hinglish"
     wake_word_enabled: bool = False
     wake_word_phrase: str = "Hey Ayat"
@@ -137,7 +137,7 @@ class AyatConfig:
             default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "gemini").strip().lower(),
             default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "gemini-2.5-flash").strip(),
             local_only_mode=src.get("AYAT_LOCAL_ONLY_MODE", "true").strip().lower() not in ("0", "false", "no", "off"),
-            default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
+            default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_local").strip().lower(),
             default_language_mode=lang,
             wake_word_enabled=src.get("WAKE_WORD_ENABLED", "false").strip().lower() == "true",
             wake_word_phrase=resolve_wake_word_phrase(src.get("WAKE_WORD_PHRASE")),

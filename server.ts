@@ -1145,16 +1145,18 @@ async function startServer() {
       const speech = (health.speech ?? {}) as Record<string, unknown>;
       const sttReady = speech.sttReady === true;
       const tts = (speech.tts ?? {}) as Record<string, unknown>;
+      const piperVoiceModels = (speech.piperVoiceModels ?? {}) as Record<string, unknown>;
+      const piperVoiceConfigured = piperVoiceModels.hinglish === true || piperVoiceModels.urdu === true;
       res.json({
         defaultTtsProvider: cfg.defaultTtsProvider,
         defaultLanguageMode: cfg.defaultLanguageMode,
         wakeWordEnabled: cfg.wakeWordEnabled,
         wakeWordPhrase: cfg.wakeWordPhrase,
         sttAdapters: [
-          { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperInstalled === true, ready: sttReady, mode: 'Local CPU/GPU' },
+          { id: 'local_faster_whisper', label: 'faster-whisper (Local)', configured: speech.whisperModelConfigured === true, ready: sttReady, mode: 'Local CPU/GPU' },
         ],
         ttsAdapters: [
-          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true, ready: tts.ready === true, modes: tts },
+          { id: 'local_piper', label: 'Piper (Local)', configured: speech.piperExecutableAvailable === true && piperVoiceConfigured, ready: tts.ready === true, mode: 'Local voice models', modes: tts },
         ],
       });
     } catch (err) {
@@ -2242,7 +2244,14 @@ async function startServer() {
     }
   });
 
-  app.post('/api/voice/transcribe', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+  app.post('/api/voice/transcribe', requireOwnerAuthIfEnabled(pythonRuntime), express.raw({ type: 'audio/*', limit: '12mb' }), async (req, res) => {
+    if (Buffer.isBuffer(req.body)) {
+      req.body = {
+        audioBase64: req.body.toString('base64'),
+        mimeType: req.headers['content-type'],
+        language: req.query.language ?? req.headers['x-ayat-language'] ?? 'hinglish',
+      };
+    }
     const { audioBase64, mimeType = 'audio/webm', language = 'hinglish' } = (req.body ?? {}) as {
       audioBase64?: unknown;
       mimeType?: unknown;

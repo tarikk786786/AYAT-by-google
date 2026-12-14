@@ -4,15 +4,15 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx scripts/dev-server.ts",
-    "start": "tsx server.ts",
+    "dev": "node --import tsx scripts/dev-server.ts",
+    "start": "node --import tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "ayat:doctor": "tsx scripts/ayat-doctor.ts",
-    "test:unit": "tsx --test src/lib/ayatEngine.test.ts",
-    "test:python": "python3 -m unittest discover -s ayat_runtime/tests -v"
+    "ayat:doctor": "node --import tsx scripts/ayat-doctor.ts",
+    "test:unit": "node --import tsx --test src/lib/ayatEngine.test.ts",
+    "test:python": "python3 scripts/run-python-tests.py"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -46,7 +46,6 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

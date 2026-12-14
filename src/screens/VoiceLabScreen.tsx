@@ -1466,7 +1466,7 @@ export function VoiceLabScreen({
                     setVad({ ...vad, ttsProvider: e.target.value as VadSettings['ttsProvider'] })
                   }
                 >
-                  <option value="piper_urdu">
+                  <option value="piper_local">
                     Piper local · {voiceStatus?.speech?.tts?.urduReady || voiceStatus?.speech?.tts?.hinglishReady ? 'voice ready' : 'voice not configured'}
                   </option>
                   <option value="edge_tts">Edge TTS · cloud network voice, not local Piper</option>

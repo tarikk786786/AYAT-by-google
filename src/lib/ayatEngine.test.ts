@@ -304,7 +304,7 @@ test('Dynamic app config and 24-variable accountability matrix hydrate cleanly w
     OPENROUTER_API_KEY: 'sk-or-v1-synthetic-secret-value-never-leak',
   };
   const cfg = loadDynamicAppConfig(fakeEnv);
-  assert.equal(loadDynamicAppConfig({}).defaultTtsProvider, 'piper_urdu');
+  assert.equal(loadDynamicAppConfig({}).defaultTtsProvider, 'piper_local');
   assert.equal(cfg.assistantName, 'AYAT');
   assert.equal(resolveAssistantIdentity('DAZY'), 'AYAT');
   assert.equal(resolveWakeWordPhrase('Hey Dazy'), 'Hey Ayat');
