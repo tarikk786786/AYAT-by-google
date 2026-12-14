@@ -3219,6 +3219,49 @@ async function startServer() {
     }
   });
 
+  app.post('/api/evolve/ooda', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('evolve.ooda', (req.body ?? {}) as Record<string, unknown>, 30_000);
+      broadcastWsEvent('evolve.ooda_finished', { ok: Boolean(result.ok), status: result.status }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/schedule', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const result = await runPythonBridge('evolve.schedule', (req.body ?? {}) as Record<string, unknown>, 10_000);
+      broadcastWsEvent(
+        'evolve.schedule_updated',
+        ((result.pipeline as Record<string, unknown> | undefined) ?? {}),
+        'evolve_engine',
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/evolve/activate', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    const body = (req.body ?? {}) as { rcId?: unknown; ownerApproved?: unknown };
+    if (typeof body.rcId !== 'string' || !/^rc-[a-z0-9]{4,16}$/.test(body.rcId.trim())) {
+      res.status(400).json({ ok: false, error: 'Valid rcId is required for activation.' });
+      return;
+    }
+    try {
+      const result = await runPythonBridge(
+        'evolve.activate',
+        { rcId: body.rcId.trim(), ownerApproved: Boolean(body.ownerApproved) },
+        15_000,
+      );
+      broadcastWsEvent('evolve.rc_activation', { rcId: body.rcId.trim(), status: result.status }, 'evolve_engine');
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   // 23b. Application Factory / Capability Foundry / Mission Recorder (Python authority; no host codegen execution)
   const factoryProposalId = (raw: unknown): string | null => {
     const id = typeof raw === 'string' ? raw.trim() : '';

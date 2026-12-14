@@ -907,6 +907,16 @@ export interface EvolutionOverviewPayload {
   runs: EngineeringRunItem[];
   lessons: EngineeringLessonItem[];
   releaseCandidates: ReleaseCandidateItem[];
+  pipeline?: {
+    paused: boolean;
+    weeklyEnabled: boolean;
+    intervalHours: number;
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+    activeRunId: string | null;
+    installedVersion: string;
+    lastOutcome: string | null;
+  };
   lastBackgroundScanAt: string | null;
 }
 

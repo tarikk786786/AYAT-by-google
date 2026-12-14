@@ -15,7 +15,7 @@ namespace AyatDesktop {
             ServicePointManager.ServerCertificateValidationCallback =
                 delegate(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors err) { return true; };
 
-            foreach (var baseUrl in new[] { "https://127.0.0.1:" + Port, "http://127.0.0.1:" + Port }) {
+            foreach (var baseUrl in new[] { "https://localhost:" + Port, "https://127.0.0.1:" + Port, "http://localhost:" + Port, "http://127.0.0.1:" + Port }) {
                 try {
                     var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/health/live");
                     req.Proxy = null;
@@ -77,14 +77,14 @@ namespace AyatDesktop {
             }
 
             if (targetUrl == null) {
-                targetUrl = "https://127.0.0.1:" + Port;
+                targetUrl = "https://localhost:" + Port;
             }
 
             string edge = FindEdge();
             if (!string.IsNullOrEmpty(edge)) {
                 var uiPsi = new ProcessStartInfo {
                     FileName = edge,
-                    Arguments = "--app=" + targetUrl + " --new-window --user-data-dir=\"" + profileDir + "\" --ignore-certificate-errors --allow-insecure-localhost --window-size=1600,950 --start-maximized",
+                    Arguments = "--app=" + targetUrl + " --new-window --user-data-dir=\"" + profileDir + "\" --allow-insecure-localhost --window-size=1600,950 --start-maximized",
                     UseShellExecute = true
                 };
                 Process.Start(uiPsi);

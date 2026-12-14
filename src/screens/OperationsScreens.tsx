@@ -29,6 +29,8 @@ import {
   TextInput,
 } from '../components/ui/Primitives.tsx';
 import {
+  activateEvolveReleaseCandidate,
+  configureEvolveSchedule,
   createCustomSkill,
   decideResearchDiscovery,
   evaluateSkill,
@@ -42,6 +44,7 @@ import {
   rollbackEngineeringRun,
   runArchitectureScan,
   runAutonomousEngineeringCycle,
+  runEvolveOoda,
   runResearchDiscovery,
   runSupervisorRepair,
   setEvolveAutonomyLevel,
@@ -197,6 +200,13 @@ export function UpdatesReliabilityScreen({
   const [loadingDiag, setLoadingDiag] = useState(true);
   const [repairing, setRepairing] = useState(false);
   const [repairBanner, setRepairBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [evolveOverview, setEvolveOverview] = useState<EvolutionOverviewPayload | null>(null);
+  const [discoveries, setDiscoveries] = useState<ResearchDiscoveryRecord[]>([]);
+  const [oodaTopic, setOodaTopic] = useState('silero vad piper tts fast mcp python');
+  const [oodaBusy, setOodaBusy] = useState(false);
+  const [rejectedCandidates, setRejectedCandidates] = useState<
+    Array<{ title: string; sourceUrl: string; license: string; reason: string }>
+  >([]);
 
   const loadDiagnostics = async () => {
     setLoadingDiag(true);
@@ -217,9 +227,97 @@ export function UpdatesReliabilityScreen({
     }
   };
 
+  const loadPipelineData = async () => {
+    try {
+      const [ev, disc] = await Promise.all([fetchEvolveOverview(), fetchResearchDiscoveries(15)]);
+      if (ev.ok) setEvolveOverview(ev);
+      if (disc.ok) setDiscoveries(disc.discoveries ?? []);
+    } catch {
+      // ignore transient error
+    }
+  };
+
   useEffect(() => {
     void loadDiagnostics();
+    void loadPipelineData();
   }, []);
+
+  const handleRunOodaNow = async () => {
+    setOodaBusy(true);
+    setRepairBanner(null);
+    try {
+      const res = await runEvolveOoda({ topic: oodaTopic, trigger: 'manual' });
+      setRejectedCandidates(res.rejectedCandidates ?? []);
+      setRepairBanner({
+        ok: res.ok,
+        text:
+          res.message ||
+          res.error ||
+          `OODA pipeline finished (${res.status ?? 'unknown'}). Deduplicated: ${res.deduplicatedCount ?? 0}.`,
+      });
+      await loadPipelineData();
+    } catch (err) {
+      setRepairBanner({
+        ok: false,
+        text: err instanceof Error ? err.message : 'OODA research run failed.',
+      });
+    } finally {
+      setOodaBusy(false);
+    }
+  };
+
+  const handleScheduleToggle = async (patch: {
+    weeklyEnabled?: boolean;
+    paused?: boolean;
+    cancelActive?: boolean;
+  }) => {
+    setOodaBusy(true);
+    try {
+      const res = await configureEvolveSchedule(patch);
+      if (res.ok) {
+        setRepairBanner({ ok: true, text: 'Automatic research & upgrade schedule updated.' });
+        await loadPipelineData();
+      } else {
+        setRepairBanner({ ok: false, text: res.error ?? 'Failed to update schedule.' });
+      }
+    } finally {
+      setOodaBusy(false);
+    }
+  };
+
+  const handleActivateRc = async (rcId: string, ownerApproved: boolean) => {
+    setOodaBusy(true);
+    try {
+      const res = await activateEvolveReleaseCandidate(rcId, ownerApproved);
+      setRepairBanner({
+        ok: res.ok,
+        text:
+          res.message ||
+          res.healthError ||
+          res.error ||
+          `Release candidate ${rcId} -> ${res.status ?? 'updated'}`,
+      });
+      await loadPipelineData();
+    } finally {
+      setOodaBusy(false);
+    }
+  };
+
+  const handleRollbackRun = async (runId: string) => {
+    setOodaBusy(true);
+    try {
+      const res = await rollbackEngineeringRun(runId);
+      setRepairBanner({
+        ok: res.ok,
+        text: res.ok
+          ? `Rolled back run ${runId} (${(res.restoredFiles ?? []).length} file(s) restored).`
+          : res.error ?? 'Rollback failed.',
+      });
+      await loadPipelineData();
+    } finally {
+      setOodaBusy(false);
+    }
+  };
 
   const handleProbeAll = async () => {
     setRepairBanner(null);
@@ -396,6 +494,173 @@ export function UpdatesReliabilityScreen({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </Panel>
+
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-gold-champagne" />
+              <span>Automatic Research &amp; Upgrade Pipeline (OODA)</span>
+            </span>
+          }
+          subtitle="Weekly schedule, Run Now, pause/cancel/retry, discovered & rejected sources, real diffs, owner approval, and rollback."
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={oodaBusy}
+                onClick={() =>
+                  void handleScheduleToggle({
+                    weeklyEnabled: !(evolveOverview?.pipeline?.weeklyEnabled ?? true),
+                  })
+                }
+              >
+                <span>
+                  Weekly: {evolveOverview?.pipeline?.weeklyEnabled ?? true ? 'ON' : 'OFF'}
+                </span>
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={oodaBusy}
+                onClick={() =>
+                  void handleScheduleToggle({
+                    paused: !(evolveOverview?.pipeline?.paused ?? false),
+                  })
+                }
+              >
+                <span>{evolveOverview?.pipeline?.paused ? 'Resume' : 'Pause'}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={oodaBusy || !evolveOverview?.pipeline?.activeRunId}
+                onClick={() => void handleScheduleToggle({ cancelActive: true })}
+              >
+                <span>Cancel Active</span>
+              </Button>
+              <Button size="sm" variant="primary" disabled={oodaBusy} onClick={() => void handleRunOodaNow()}>
+                <Play className="h-3.5 w-3.5" />
+                <span>{oodaBusy ? 'Running OODA...' : 'Run Now'}</span>
+              </Button>
+            </div>
+          }
+        />
+        <div className="p-4 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <TextInput
+              value={oodaTopic}
+              onChange={(e) => setOodaTopic(e.target.value)}
+              placeholder="Research topic (GitHub / OSS registries)"
+              aria-label="OODA research topic"
+              className="flex-1 min-w-[240px]"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Installed Version</div>
+              <div className="font-mono text-ivory-warm mt-1">
+                {evolveOverview?.pipeline?.installedVersion ?? 'baseline'}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Last Run</div>
+              <div className="font-mono text-slate-300 mt-1 truncate">
+                {evolveOverview?.pipeline?.lastRunAt ?? 'Never'}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Next Scheduled Run</div>
+              <div className="font-mono text-gold-champagne mt-1 truncate">
+                {evolveOverview?.pipeline?.nextRunAt ?? '--'}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3">
+              <div className="text-slate-500">Last Outcome</div>
+              <div className="font-mono text-emerald-300 mt-1 truncate">
+                {evolveOverview?.pipeline?.lastOutcome ?? 'idle'}
+              </div>
+            </div>
+          </div>
+
+          {rejectedCandidates.length > 0 && (
+            <div className="rounded-lg bg-[#0E1315] border border-rose-400/20 p-3 space-y-1.5">
+              <div className="font-mono text-rose-300">Rejected Candidates ({rejectedCandidates.length})</div>
+              {rejectedCandidates.slice(0, 5).map((rej, idx) => (
+                <div key={`${rej.sourceUrl}-${idx}`} className="text-[11px] text-slate-300 flex flex-wrap justify-between gap-2">
+                  <span>{rej.title} ({rej.license})</span>
+                  <span className="text-rose-300 font-mono">{rej.reason}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {discoveries.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-mono text-slate-400">Discovered OSS Sources ({discoveries.length})</div>
+              {discoveries.slice(0, 5).map((d) => (
+                <div key={d.id} className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-ivory-warm">{d.title} · {d.license}</div>
+                    <div className="text-[11px] text-slate-400">{d.summary}</div>
+                  </div>
+                  <StatusToneText tone={d.decision === 'approved_for_review' ? 'healthy' : 'info'}>
+                    {d.decision.toUpperCase()}
+                  </StatusToneText>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(evolveOverview?.releaseCandidates ?? []).length > 0 && (
+            <div className="space-y-2">
+              <div className="font-mono text-slate-400">Release Candidates &amp; Rollback</div>
+              {(evolveOverview?.releaseCandidates ?? []).slice(0, 5).map((rc) => {
+                const backingRun = (evolveOverview?.runs ?? []).find((r) => r.id === rc.runId);
+                const diffText =
+                  typeof backingRun?.postMetrics?.diff === 'string' ? backingRun.postMetrics.diff : '';
+                return (
+                  <div key={rc.id} className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-gold-champagne">
+                        {rc.versionTag} · passRate {Math.round(rc.testPassRate * 100)}%
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <StatusToneText tone={rc.status === 'activated' ? 'healthy' : 'warning'}>
+                          {rc.status.toUpperCase()}
+                        </StatusToneText>
+                        {rc.status === 'staged' && (
+                          <>
+                            <Button size="sm" variant="primary" disabled={oodaBusy} onClick={() => void handleActivateRc(rc.id, true)}>
+                              Approve &amp; Activate
+                            </Button>
+                            <Button size="sm" variant="secondary" disabled={oodaBusy} onClick={() => void handleActivateRc(rc.id, false)}>
+                              Reject
+                            </Button>
+                          </>
+                        )}
+                        {rc.rollbackAvailable && rc.status !== 'rolled_back' && (
+                          <Button size="sm" variant="danger" disabled={oodaBusy} onClick={() => void handleRollbackRun(rc.runId)}>
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Rollback</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {diffText && (
+                      <pre className="text-[11px] font-mono bg-black/40 p-2 rounded border border-white/[0.05] overflow-x-auto max-h-36 text-emerald-200">
+                        {diffText}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

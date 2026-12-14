@@ -6,7 +6,7 @@ interface BootSequenceProps {
 }
 
 export function BootSequence({ onComplete, reducedMotion }: BootSequenceProps) {
-  const stageRef = useRef<number>(0);
+  const [stage, setStage] = useState<number>(reducedMotion ? 7 : 0);
   const linesRef = useRef<string[]>([
     'INITIALIZING AYAT RUNTIME...',
     'LOADING PERSONA MATRIX (FEMININE INDIAN COMPANION VOICE)...',
@@ -17,35 +17,44 @@ export function BootSequence({ onComplete, reducedMotion }: BootSequenceProps) {
     'ARMING PERMISSION GATE...',
     'ALL SYSTEMS NOMINAL. AYAT ONLINE.',
   ]);
-  const rafRef = useRef<number>(0);
-  const startRef = useRef<number>(0);
-  const [done, setDone] = useState(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
+    const totalStages = linesRef.current.length;
+    if (reducedMotion) {
+      setStage(totalStages - 1);
+      const t = window.setTimeout(() => onCompleteRef.current(), 250);
+      return () => window.clearTimeout(t);
+    }
+
     const start = performance.now();
-    startRef.current = start;
-    let lastLog = 0;
+    let rafId = 0;
+    let finished = false;
+    let completeTimer: number | undefined;
 
     const tick = (now: number) => {
       const elapsed = now - start;
-      const stage = reducedMotion ? 7 : Math.floor(elapsed / 700);
-      if (stage !== stageRef.current && stage < linesRef.current.length) {
-        stageRef.current = stage;
-        lastLog = elapsed;
-      }
-      if (stage >= linesRef.current.length - 1 && elapsed - lastLog > 600 && !done) {
-        setDone(true);
-        setTimeout(onComplete, 400);
+      const nextStage = Math.min(totalStages - 1, Math.floor(elapsed / 260));
+      setStage((prev) => (prev === nextStage ? prev : nextStage));
+
+      if (nextStage >= totalStages - 1 && elapsed >= (totalStages - 1) * 260 + 250 && !finished) {
+        finished = true;
+        completeTimer = window.setTimeout(() => onCompleteRef.current(), 200);
         return;
       }
-      rafRef.current = requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [reducedMotion, done, onComplete]);
 
-  const activeLine = linesRef.current[Math.min(stageRef.current, linesRef.current.length - 1)];
-  const progress = reducedMotion ? 100 : Math.min(100, (stageRef.current / (linesRef.current.length - 1)) * 100);
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (completeTimer !== undefined) window.clearTimeout(completeTimer);
+    };
+  }, [reducedMotion]);
+
+  const activeLine = linesRef.current[Math.min(stage, linesRef.current.length - 1)];
+  const progress = reducedMotion ? 100 : Math.min(100, (stage / (linesRef.current.length - 1)) * 100);
 
   return (
     <div
@@ -78,7 +87,7 @@ export function BootSequence({ onComplete, reducedMotion }: BootSequenceProps) {
               <div
                 key={i}
                 className={`w-1 h-1 rounded-full transition-all duration-300 ${
-                  i <= stageRef.current
+                  i <= stage
                     ? 'bg-gold-champagne shadow-[0_0_8px_rgba(197,164,109,0.6)]'
                     : 'bg-[#1b2326]'
                 }`}

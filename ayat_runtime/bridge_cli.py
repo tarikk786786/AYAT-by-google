@@ -1030,6 +1030,36 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             _write_audit(rt, "evolve_engine", "evolve.rolled_back", {"runId": run_id, "files": res.get("restoredFiles", [])})
         return res
 
+    if op == "evolve.ooda":
+        if rt.control_plane.is_emergency_locked():
+            return {"ok": False, "status": "stopped", "error": "Emergency kill switch active. Resume in Control Plane before running OODA research."}
+        res = rt.evolve.run_ooda_cycle(
+            topic=str(payload.get("topic") or "silero vad piper tts fast mcp python"),
+            trigger=str(payload.get("trigger") or "manual"),
+            target_rel_path=payload.get("targetRelPath"),
+            patch_content=payload.get("patchContent"),
+            require_container_sandbox=bool(payload.get("requireContainerSandbox", False)),
+        )
+        _write_audit(rt, "evolve_engine", "evolve.ooda_run", {"ok": res.get("ok"), "status": res.get("status")})
+        return res
+
+    if op == "evolve.schedule":
+        res = rt.evolve.configure_schedule(
+            weekly_enabled=payload.get("weeklyEnabled"),
+            paused=payload.get("paused"),
+            interval_hours=int(payload["intervalHours"]) if payload.get("intervalHours") is not None else None,
+            cancel_active=bool(payload.get("cancelActive", False)),
+        )
+        _write_audit(rt, "evolve_engine", "evolve.schedule_updated", res.get("pipeline", {}))
+        return res
+
+    if op == "evolve.activate":
+        rc_id = str(payload.get("rcId") or "")
+        owner_approved = bool(payload.get("ownerApproved", False))
+        res = rt.evolve.activate_release_candidate(rc_id, owner_approved=owner_approved)
+        _write_audit(rt, "evolve_engine", "evolve.rc_activation", {"rcId": rc_id, "ok": res.get("ok"), "status": res.get("status")})
+        return res
+
     if op == "evolve.lessons.list":
         return {"ok": True, "lessons": rt.evolve.list_lessons(limit=int(payload.get("limit", 40)))}
 

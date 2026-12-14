@@ -126,24 +126,38 @@ class ResearchDiscoveryService:
         finally:
             conn.close()
 
-    def _score_and_filter_repo(self, repo: Dict[str, Any], topic: str) -> Optional[Dict[str, Any]]:
+    def _evaluate_repo(
+        self, repo: Dict[str, Any], topic: str
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, str]]]:
+        full_name = str(repo.get("full_name") or repo.get("name") or "unknown/repo")
+        html_url = str(repo.get("html_url") or "")
         license_info = repo.get("license") or {}
         spdx = str(license_info.get("spdx_id") or "").strip()
+
+        def _reject(reason: str) -> Tuple[None, Dict[str, str]]:
+            return None, {
+                "id": f"disc-gh-{repo.get('id', uuid.uuid4().hex[:8])}",
+                "title": full_name,
+                "sourceUrl": html_url,
+                "license": spdx or "UNKNOWN",
+                "reason": reason,
+            }
+
         if spdx not in ALLOWED_OSS_LICENSES:
-            return None
+            return _reject(f"Unsupported or missing SPDX license: {spdx or 'NONE'}")
         if bool(repo.get("archived")) or bool(repo.get("private")):
-            return None
+            return _reject("Repository is archived or private")
 
         desc = str(repo.get("description") or "").strip()
         lower_desc = desc.lower()
-        if any(marker in lower_desc for marker in PAID_OR_PROPRIETARY_MARKERS):
-            return None
+        for marker in PAID_OR_PROPRIETARY_MARKERS:
+            if marker in lower_desc:
+                return _reject(f"Rejected paid/proprietary dependency marker: '{marker}'")
 
-        html_url = str(repo.get("html_url") or "")
         try:
             parsed_url = urllib.parse.urlparse(html_url)
         except ValueError:
-            return None
+            return _reject("Malformed repository URL")
         if (
             parsed_url.scheme != "https"
             or parsed_url.hostname != "github.com"
@@ -152,7 +166,7 @@ class ResearchDiscoveryService:
             or parsed_url.query
             or parsed_url.fragment
         ):
-            return None
+            return _reject("Blocked non-GitHub or untrusted HTTPS URL")
 
         stars = int(repo.get("stargazers_count") or 0)
         activity_bonus = 0
@@ -206,14 +220,24 @@ class ResearchDiscoveryService:
             "topic": topic,
             "createdAt": now,
             "updatedAt": now,
-        }
+        }, None
+
+    def _score_and_filter_repo(self, repo: Dict[str, Any], topic: str) -> Optional[Dict[str, Any]]:
+        accepted, _ = self._evaluate_repo(repo, topic)
+        return accepted
 
     def discover(self, topic: str = "silero vad piper tts fast mcp python") -> Dict[str, Any]:
-        """Queries GitHub Search & HN Algolia, applies OSS license & free-cost filters, persists in SQLite."""
+        """Queries GitHub Search & HN Algolia, applies OSS license & free-cost filters, deduplicates, and persists in SQLite."""
         clean_topic = topic.strip()[:140] or "local voice assistant python mcp"
         now = datetime.now(timezone.utc).isoformat()
         items: List[Dict[str, Any]] = []
+        rejected: List[Dict[str, str]] = []
         source_errors: List[str] = []
+        seen_urls: set[str] = set()
+        deduplicated_count = 0
+
+        existing_rows = self.list_discoveries(limit=100)
+        existing_urls = {str(r.get("sourceUrl") or "").rstrip("/").lower() for r in existing_rows if r.get("sourceUrl")}
 
         gh_headers: Dict[str, str] = {
             "Accept": "application/vnd.github+json",
@@ -231,9 +255,17 @@ class ResearchDiscoveryService:
             )
             for repo in gh_data.get("items") or []:
                 if isinstance(repo, dict):
-                    filtered = self._score_and_filter_repo(repo, clean_topic)
-                    if filtered:
-                        items.append(filtered)
+                    norm_url = str(repo.get("html_url") or "").rstrip("/").lower()
+                    if norm_url and (norm_url in seen_urls or norm_url in existing_urls):
+                        deduplicated_count += 1
+                        continue
+                    accepted, rej = self._evaluate_repo(repo, clean_topic)
+                    if accepted:
+                        if norm_url:
+                            seen_urls.add(norm_url)
+                        items.append(accepted)
+                    elif rej:
+                        rejected.append(rej)
         except Exception as exc:  # noqa: BLE001
             source_errors.append(f"GitHub Search: {redact_secrets(str(exc))}")
 
@@ -360,6 +392,22 @@ class ResearchDiscoveryService:
                 "status": "unavailable",
                 "error": "; ".join(source_errors),
                 "newDiscoveries": [],
+                "rejectedCandidates": rejected,
+                "deduplicatedCount": deduplicated_count,
+                "discoveries": persisted,
+            }
+
+        if not items:
+            return {
+                "ok": True,
+                "status": "no_upgrade_needed",
+                "topic": clean_topic,
+                "discoveredCount": 0,
+                "deduplicatedCount": deduplicated_count,
+                "rejectedCandidates": rejected,
+                "warnings": source_errors,
+                "message": "No upgrade needed: no new eligible OSS candidate outperformed existing baseline.",
+                "newDiscoveries": [],
                 "discoveries": persisted,
             }
 
@@ -368,6 +416,8 @@ class ResearchDiscoveryService:
             "status": "completed",
             "topic": clean_topic,
             "discoveredCount": len(items),
+            "deduplicatedCount": deduplicated_count,
+            "rejectedCandidates": rejected,
             "warnings": source_errors,
             "newDiscoveries": items,
             "discoveries": persisted,

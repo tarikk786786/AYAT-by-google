@@ -1477,6 +1477,67 @@ export async function rollbackEngineeringRun(runId: string): Promise<{
   return res.json();
 }
 
+export async function runEvolveOoda(payload: {
+  topic?: string;
+  trigger?: string;
+  requireContainerSandbox?: boolean;
+}): Promise<{
+  ok: boolean;
+  status?: string;
+  message?: string;
+  error?: string;
+  selectedCandidate?: { id: string; title: string; license: string; sourceUrl: string; score: number };
+  rejectedCandidates?: Array<{ title: string; sourceUrl: string; license: string; reason: string }>;
+  deduplicatedCount?: number;
+  releaseCandidate?: import('../types/ayat.ts').ReleaseCandidateItem;
+  run?: import('../types/ayat.ts').EngineeringRunItem;
+}> {
+  const res = await apiFetch('/api/evolve/ooda', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function configureEvolveSchedule(payload: {
+  weeklyEnabled?: boolean;
+  paused?: boolean;
+  intervalHours?: number;
+  cancelActive?: boolean;
+}): Promise<{
+  ok: boolean;
+  pipeline?: import('../types/ayat.ts').EvolutionOverviewPayload['pipeline'];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function activateEvolveReleaseCandidate(
+  rcId: string,
+  ownerApproved: boolean,
+): Promise<{
+  ok: boolean;
+  status?: string;
+  rolledBack?: boolean;
+  healthError?: string;
+  versionTag?: string;
+  message?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rcId, ownerApproved }),
+  });
+  return res.json();
+}
+
 export async function fetchBackendPhases(): Promise<{
   ok: boolean;
   authority: string;
