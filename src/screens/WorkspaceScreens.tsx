@@ -486,7 +486,7 @@ export function TaskCenterScreen({
   onUpdateTaskState: (id: string, state: TaskRecord['state']) => void;
   onRequestApproval: (approvalId?: string) => void;
 }) {
-  const [tab, setTab] = useState<'workflow' | 'terminal'>('workflow');
+  const [tab, setTab] = useState<'workflow' | 'kanban' | 'terminal'>('workflow');
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
   const [agent, setAgent] = useState('AYAT Orchestrator');
@@ -665,6 +665,7 @@ export function TaskCenterScreen({
           onChange={setTab}
           options={[
             { id: 'workflow', label: 'Workflow & SQLite Tasks' },
+            { id: 'kanban', label: 'Task Kanban Board' },
             { id: 'terminal', label: 'Runtime Terminal (xterm.js)' },
           ]}
         />
@@ -682,6 +683,94 @@ export function TaskCenterScreen({
 
       {tab === 'terminal' ? (
         <AyatTerminal events={events} height={420} />
+      ) : tab === 'kanban' ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {(
+            [
+              {
+                key: 'queued',
+                title: 'Queued / Pending',
+                match: (s: string) => s === 'queued' || s === 'pending',
+                accent: 'border-slate-500/30',
+              },
+              {
+                key: 'running',
+                title: 'Running',
+                match: (s: string) => s === 'running' || s === 'in_progress',
+                accent: 'border-emerald-500/40',
+              },
+              {
+                key: 'approval',
+                title: 'Approval / Paused',
+                match: (s: string) => s === 'waiting_approval' || s === 'paused',
+                accent: 'border-amber-400/40',
+              },
+              {
+                key: 'done',
+                title: 'Completed / Failed',
+                match: (s: string) => s === 'completed' || s === 'failed' || s === 'cancelled',
+                accent: 'border-gold-champagne/30',
+              },
+            ] as const
+          ).map((col) => {
+            const colTasks = tasks.filter((t) => col.match(String(t.state || 'queued')));
+            return (
+              <Panel key={col.key} className={`p-3.5 border ${col.accent} space-y-3`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-ivory-warm">{col.title}</span>
+                  <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-mono text-gold-champagne">
+                    {colTasks.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {colTasks.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-slate-500">
+                      No tasks in {col.title.toLowerCase()}
+                    </div>
+                  ) : (
+                    colTasks.map((t) => (
+                      <div key={t.id} className="rounded-xl border border-white/10 bg-[#0b1012] p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs font-medium text-ivory-warm line-clamp-2">{t.title}</div>
+                          <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
+                            {t.state}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 line-clamp-2">{t.objective}</div>
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>{t.assignedAgent}</span>
+                          <span>{t.progressPercent ?? 0}%</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {t.state === 'waiting_approval' && (
+                            <Button size="sm" variant="primary" onClick={() => onRequestApproval(t.approvalId)}>
+                              Review
+                            </Button>
+                          )}
+                          {(t.state === 'queued' || t.state === 'paused') && (
+                            <Button size="sm" variant="secondary" onClick={() => onUpdateTaskState(t.id, 'running')}>
+                              Run
+                            </Button>
+                          )}
+                          {t.state === 'running' && (
+                            <Button size="sm" variant="ghost" onClick={() => onUpdateTaskState(t.id, 'paused')}>
+                              Pause
+                            </Button>
+                          )}
+                          {t.state !== 'completed' && t.state !== 'cancelled' && (
+                            <Button size="sm" variant="ghost" onClick={() => onUpdateTaskState(t.id, 'cancelled')}>
+                              Cancel
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </Panel>
+            );
+          })}
+        </div>
       ) : (
         <>
           <Panel className="overflow-hidden">
