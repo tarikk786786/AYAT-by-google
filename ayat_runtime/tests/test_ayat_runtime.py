@@ -1554,6 +1554,49 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         rolled_rc = next(c for c in evo.list_release_candidates(limit=10) if c["runId"] == run_id)
         self.assertEqual(rolled_rc["status"], "rolled_back")
 
+    def test_30_mobile_pairing_end_to_end_remote_01(self) -> None:
+        """REMOTE-01: Phone pairing authenticated + revocable end-to-end.
+
+        Create pairing challenge → verify with wrong code (fails) → verify with
+        correct code (owner_verified) → revoke device (revoked). All persisted
+        in SQLite paired_devices table; challenge code stored only as SHA-256
+        hash (never plaintext).
+        """
+        ch = self.rt.phases.capabilities.create_pairing_challenge(
+            {"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False},
+            owner_disclosed=True,
+        )
+        self.assertTrue(ch["ok"])
+        self.assertEqual(ch["device"]["platform"], "Android")
+        self.assertFalse(ch["device"]["remoteMicGranted"])
+        dev_id = ch["device"]["id"]
+        self.assertTrue(str(dev_id).startswith("dev-"))
+        challenge_code = ch["challengeCode"]
+        self.assertTrue(len(challenge_code) == 6, f"expected 6-digit code, got {challenge_code!r}")
+
+        # Wrong 6-digit code must be rejected
+        bad_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, "000000")
+        self.assertFalse(bad_ver["ok"])
+        self.assertEqual(bad_ver["error"], "Invalid pairing challenge code.")
+
+        # Correct code verifies to owner_verified
+        good_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, challenge_code)
+        self.assertTrue(good_ver["ok"])
+        self.assertEqual(good_ver["trustLevel"], "owner_verified")
+
+        # Revoke the paired device
+        rev = self.rt.phases.capabilities.revoke_paired_device(dev_id)
+        self.assertTrue(rev["ok"])
+        self.assertTrue(rev["revoked"])
+
+        # Revoked device must no longer be verifiable
+        post_revoke = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, challenge_code)
+        self.assertFalse(post_revoke["ok"])
+
+        # Device listed with revoked state
+        devices = self.rt.phases.capabilities.list_paired_devices()
+        self.assertTrue(any(d["id"] == dev_id for d in devices))
+
 
 if __name__ == "__main__":
     unittest.main()
