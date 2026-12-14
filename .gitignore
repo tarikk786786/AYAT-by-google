@@ -27,3 +27,6 @@ health.json
 rt.json
 tools2.json
 tools_live.json
+
+# LangGraph checkpoint DB (runtime state, beside ayat.sqlite3)
+brain_checkpoints.sqlite3*

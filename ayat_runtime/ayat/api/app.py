@@ -109,6 +109,12 @@ class AyatRuntimeContainer:
             workspace_root=workspace_root,
             control_plane=self.control_plane,
         )
+        # Phase 1 Step 2: the single LangGraph entry point. Checkpoint DB
+        # sits beside the runtime DB so graph state survives restarts.
+        from ayat.brain.graph import BrainGraph
+
+        checkpoint_path = Path(self.config.db_path).with_name("brain_checkpoints.sqlite3")
+        self.brain_graph = BrainGraph(self.brain, checkpoint_path=checkpoint_path)
         self._register_builtin_tools()
         if start_worker:
             self.worker.start()
@@ -129,6 +135,9 @@ class AyatRuntimeContainer:
     def shutdown(self) -> None:
         self.worker.stop()
         self.mcp.shutdown_all()
+        graph = getattr(self, "brain_graph", None)
+        if graph is not None:
+            graph.close()
 
     def request_task_approval(
         self,

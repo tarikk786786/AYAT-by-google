@@ -38,6 +38,18 @@ class MemoryGuardTest(unittest.TestCase):
         self.mem = MemoryService(self.db)
 
     def tearDown(self) -> None:
+        rt = getattr(self, "rt", None)
+
+        if rt is not None:
+
+            try:
+
+                rt.shutdown()
+
+            except Exception:
+
+                pass
+
         self._tmp.cleanup()
 
     def test_secret_in_provenance_rejected(self) -> None:
@@ -92,6 +104,18 @@ class FailClosedStopTest(unittest.TestCase):
         self.cp = AyatControlPlane(self.db, self.perms, self.tmp)
 
     def tearDown(self) -> None:
+        rt = getattr(self, "rt", None)
+
+        if rt is not None:
+
+            try:
+
+                rt.shutdown()
+
+            except Exception:
+
+                pass
+
         self._tmp.cleanup()
 
     def test_fresh_budget_row_starts_locked(self) -> None:
@@ -125,6 +149,18 @@ class PhaseFactoryMcpGateTest(unittest.TestCase):
         self.rt = AyatRuntimeContainer(_make_config(self.tmp))
 
     def tearDown(self) -> None:
+        rt = getattr(self, "rt", None)
+
+        if rt is not None:
+
+            try:
+
+                rt.shutdown()
+
+            except Exception:
+
+                pass
+
         self._tmp.cleanup()
 
     def test_phase_execute_blocked_when_stopped(self) -> None:
@@ -157,6 +193,18 @@ class PairingHardeningTest(unittest.TestCase):
         self.cp = AyatControlPlane(self.db, self.perms, self.tmp)
 
     def tearDown(self) -> None:
+        rt = getattr(self, "rt", None)
+
+        if rt is not None:
+
+            try:
+
+                rt.shutdown()
+
+            except Exception:
+
+                pass
+
         self._tmp.cleanup()
 
     def test_challenge_hashed_at_rest_reveal_only_with_owner_disclosure(self) -> None:
@@ -242,6 +290,18 @@ class DpapiSealTest(unittest.TestCase):
         self.db = AyatDatabase(self.cfg.db_path)
 
     def tearDown(self) -> None:
+        rt = getattr(self, "rt", None)
+
+        if rt is not None:
+
+            try:
+
+                rt.shutdown()
+
+            except Exception:
+
+                pass
+
         self._tmp.cleanup()
 
     def test_hmac_key_sealed_out_of_db(self) -> None:

@@ -3,6 +3,10 @@
 # edge-tts is GPL-3.0/LGPL-3.0 (kept optional; MIT piper-tts recommended for offline distribution).
 
 # Core API & Async Runtime (MIT / BSD-3 / Apache-2.0)
+# Single orchestration entry point (ADR-001): LangGraph 0.2.x pinned to the
+# installed 0.2.73 line; checkpoint-sqlite 2.x for persistent graph state.
+langgraph>=0.2.73,<0.3
+langgraph-checkpoint-sqlite>=2.0,<3
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
