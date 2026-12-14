@@ -716,6 +716,36 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         _write_audit(rt, "voice_pipeline", "voice.barge_in_triggered", res)
         return {"ok": True, "result": res, "voice": rt.voice.diagnostics()}
 
+    # --- COMPUTER CONTROL / WINDOWS DESKTOP (Phase 4) ---
+    if op == "computer_control.diagnostics":
+        return {"ok": True, "computerControl": rt.computer_control.diagnostics()}
+
+    if op == "computer_control.list_windows":
+        action = __import__("ayat.automation.computer_use", fromlist=["AutomationAction"]).AutomationAction(
+            action_id=f"act-{uuid.uuid4().hex[:8]}",
+            target_surface="windows_desktop",
+            operation="list_windows",
+            parameters={},
+        )
+        return rt.computer_control.execute_action(action)
+
+    if op == "computer_control.execute":
+        action = __import__("ayat.automation.computer_use", fromlist=["AutomationAction"]).AutomationAction(
+            action_id=str(payload.get("actionId") or f"act-{uuid.uuid4().hex[:8]}"),
+            target_surface=str(payload.get("targetSurface", "windows_desktop")),
+            operation=str(payload.get("operation", "")),
+            parameters=dict(payload.get("parameters") or {}),
+        )
+        result = rt.computer_control.execute_action(action, approval_token=str(payload.get("approvalToken") or ""))
+        if result.get("ok"):
+            _write_audit(
+                rt,
+                "computer_control",
+                f"computer_control.{action.operation}",
+                {"actionId": action.action_id, "operation": action.operation, "parameters": action.parameters},
+            )
+        return result
+
     # --- SETTINGS ---
     if op == "settings.get":
         key = str(payload.get("key", ""))
