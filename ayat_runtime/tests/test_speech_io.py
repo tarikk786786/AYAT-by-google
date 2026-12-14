@@ -173,31 +173,13 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.assertIn("-f", args)
         self.assertNotIn("--output_file", args)
 
-    def test_hindi_and_hinglish_never_use_an_english_voice(self) -> None:
-        result = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "not_configured")
-        hinglish = self.service.synthesize_base64("Assalamu alaikum, kaise ho?", "hinglish")
-        self.assertFalse(hinglish["ok"])
-        self.assertEqual(hinglish["status"], "not_configured")
-
-    def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
-        from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
-
-        status = windows_voice_status()
-        selected = select_indian_female_voice("english")
-        if not status.get("englishReady") or selected is None:
-            result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["status"], "not_configured")
-            return
-        self.assertIn("heera", str(selected.get("name", "")).lower())
-        result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["provider"], "windows_local")
-        self.assertEqual(result["voiceIdentity"], "indian_girl")
-        self.assertTrue(base64.b64decode(result["audioBase64"]).startswith(b"RIFF"))
-        self.assertFalse(result["hardwarePlaybackVerified"])
+    def test_unsupported_languages_do_not_reach_speech_engines(self) -> None:
+        for language in ("hindi", "english"):
+            with self.subTest(language=language):
+                result = self.service.synthesize_base64("Example", language)
+                self.assertEqual(result["status"], "unsupported_language")
+                transcription = self.service.transcribe_base64("AA==", "audio/wav", language)
+                self.assertEqual(transcription["status"], "unsupported_language")
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"

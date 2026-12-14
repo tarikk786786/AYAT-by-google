@@ -313,8 +313,6 @@ export function VoiceLabScreen({
   const localTtsReadyFor = (language: SpokenLanguage) => {
     const tts = voiceStatus?.speech?.tts;
     if (language === 'urdu') return Boolean(tts?.urduReady);
-    if (language === 'english') return Boolean(tts?.englishReady);
-    if (language === 'hindi') return Boolean(tts?.hindiReady);
     return Boolean(tts?.hinglishReady);
   };
 
@@ -1504,8 +1502,6 @@ export function VoiceLabScreen({
                   }
                 >
                   <option value="hinglish">Hinglish (Hindi-English Code-Switching)</option>
-                  <option value="hindi">Hindi</option>
-                  <option value="english">English (Indian girl voice)</option>
                   <option value="urdu">Urdu (Script + Roman Urdu)</option>
                 </SelectInput>
               </label>

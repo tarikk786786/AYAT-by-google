@@ -790,8 +790,8 @@ async function startServer() {
       }
       res.json({
         reachable: true,
-        status: 'connected',
-        message: `Connected to AYAT runtime at ${parsed.origin}.`,
+        status: 'disconnected',
+        message: `Health endpoint reachable at ${parsed.origin}. Studio actions still use the current gateway. This probe does not connect or switch execution hosts.`,
         checkedAt,
       });
     } catch {

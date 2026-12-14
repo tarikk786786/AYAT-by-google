@@ -9,6 +9,7 @@ import {
   redactSecrets,
   requiresExplicitApproval,
   selectProviderForCapability,
+  streamChatMessage,
   transitionVoiceState,
   validateSpokenLanguage,
   validateVadSettings,
@@ -48,11 +49,11 @@ test('92-phase tracker preserves exact numbering 1..92 with Phase 91 optional an
   assert.equal(phase92?.buildTimeOnly, true);
 });
 
-test('Spoken-language contract permits Hinglish, Hindi, English and Urdu', () => {
+test('Spoken-language contract permits Hinglish and Urdu', () => {
   assert.equal(validateSpokenLanguage('hinglish').valid, true);
   assert.equal(validateSpokenLanguage('Urdu').valid, true);
-  assert.equal(validateSpokenLanguage('hindi').valid, true);
-  assert.equal(validateSpokenLanguage('english').valid, true);
+  assert.equal(validateSpokenLanguage('hindi').valid, false);
+  assert.equal(validateSpokenLanguage('english').valid, false);
   assert.equal(validateSpokenLanguage('arabic').valid, false);
   assert.equal(validateSpokenLanguage('odia').valid, false);
 });
@@ -404,3 +405,39 @@ test('Emotion expression engine maps known moods, persona states, and unknown ID
 });
 
 
+
+
+test('chat streams report exactly one terminal outcome and preserve streamed text', async (t) => {
+  const scenarios = [
+    {
+      name: 'partial stream closes',
+      ending: '',
+      expected: ['delta:partial', 'error:Connection closed before the reply was complete.'],
+    },
+    {
+      name: 'terminal reply uses CRLF framing',
+      ending: 'event: done\r\ndata: {"assistantMessage":{"content":"complete"}}\r\n\r\n',
+      expected: ['delta:partial', 'done:complete'],
+    },
+    {
+      name: 'server sends a terminal error',
+      ending: 'event: error\ndata: {"error":"runtime unavailable"}\n\n',
+      expected: ['delta:partial', 'error:runtime unavailable'],
+    },
+  ];
+  for (const { name, ending, expected } of scenarios) {
+    await t.test(name, async (subtest) => {
+      subtest.mock.method(globalThis, 'fetch', async () =>
+        new Response('event: delta\ndata: {"text":"partial"}\n\n' + ending),
+      );
+      const events: string[] = [];
+      await streamChatMessage({ message: 'hello', language: 'hinglish' }, {
+        onDelta: ({ text }) => events.push('delta:' + text),
+        onDone: ({ assistantMessage }) => events.push('done:' + assistantMessage.content),
+        onError: (message) => events.push('error:' + message),
+        onCancelled: () => events.push('cancelled'),
+      });
+      assert.deepEqual(events, expected);
+    });
+  }
+});
