@@ -23,6 +23,13 @@ class SpeechIOServiceTests(unittest.TestCase):
             data_dir=self.root,
             db_path=self.root / "ayat.sqlite3",
             backup_dir=self.root / "backups",
+            # Force unconfigured state so this suite tests honest fallbacks,
+            # regardless of what speech runtimes happen to be installed on the host.
+            piper_executable="",
+            piper_hinglish_model_path=None,
+            piper_hindi_model_path=None,
+            piper_english_model_path=None,
+            piper_urdu_model_path=None,
         )
         self.service = SpeechIOService(self.config)
 
@@ -43,7 +50,7 @@ class SpeechIOServiceTests(unittest.TestCase):
                 "voices": [],
                 "hardwarePlaybackVerified": False,
             },
-        ):
+        ), patch("ayat.voice.speech_io.shutil.which", return_value=None):
             status = self.service.status()
         self.assertFalse(status["sttReady"])
         self.assertFalse(status["piperExecutableAvailable"])
