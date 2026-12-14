@@ -34,7 +34,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 12)
+        self.assertEqual(self.rt.db.current_schema_version(), 13)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -389,7 +389,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 12)
+        self.assertEqual(arch["schemaVersion"], 13)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -1391,6 +1391,121 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_27_memory_project_isolation_prevents_cross_project_leakage(self) -> None:
+        # Two separate projects in the same database
+        proj_conn = self.rt.db.connect()
+        try:
+            proj_conn.execute(
+                "INSERT INTO projects (id, name, description, created_at, updated_at) "
+                "VALUES ('proj-a', 'Project Alpha', 'Owner planning notes', datetime('now'), datetime('now'))"
+            )
+            proj_conn.execute(
+                "INSERT INTO projects (id, name, description, created_at, updated_at) "
+                "VALUES ('proj-b', 'Project Beta', 'Separate client work', datetime('now'), datetime('now'))"
+            )
+            proj_conn.commit()
+        finally:
+            proj_conn.close()
+
+        # Memory scoped to project A
+        mem_a = self.rt.memory.add_memory(
+            category="project",
+            summary="Alpha project architecture review due Friday",
+            provenance="Owner meeting notes",
+            project_id="proj-a",
+        )
+        self.assertEqual(mem_a["projectId"], "proj-a")
+
+        # Memory scoped to project B
+        mem_b = self.rt.memory.add_memory(
+            category="project",
+            summary="Beta project client deliverable draft",
+            provenance="Client briefing",
+            project_id="proj-b",
+        )
+        self.assertEqual(mem_b["projectId"], "proj-b")
+
+        # Memory with no project (personal)
+        mem_personal = self.rt.memory.add_memory(
+            category="fact",
+            summary="Buy groceries after work",
+            provenance="Personal errand",
+        )
+        self.assertIsNone(mem_personal["projectId"])
+
+        # Search scoped to project A must NOT return project B's memory
+        hits_a = self.rt.memory.search("architecture", project_id="proj-a")
+        self.assertEqual(len(hits_a), 1)
+        self.assertEqual(hits_a[0]["id"], mem_a["id"])
+
+        hits_b = self.rt.memory.search("deliverable", project_id="proj-b")
+        self.assertEqual(len(hits_b), 1)
+        self.assertEqual(hits_b[0]["id"], mem_b["id"])
+
+        # Project A search returns zero hits for project B's keyword
+        hits_a2 = self.rt.memory.search("deliverable", project_id="proj-a")
+        self.assertEqual(len(hits_a2), 0)
+
+        # list_memories scoped to project A excludes project B
+        list_a = self.rt.memory.list_memories(project_id="proj-a")
+        self.assertEqual(len(list_a), 1)
+        self.assertEqual(list_a[0]["id"], mem_a["id"])
+
+        # Unscoped search still finds everything (no leakage prevention by default scope)
+        all_hits = self.rt.memory.search("project")
+        self.assertGreaterEqual(len(all_hits), 2)
+        ids = {h["id"] for h in all_hits}
+        self.assertIn(mem_a["id"], ids)
+        self.assertIn(mem_b["id"], ids)
+
+    def test_28_restore_to_clean_instance_backup_drill(self) -> None:
+        # Seed real memory data
+        self.rt.memory.add_memory(
+            category="fact",
+            summary="Restore drill anchor memory for clean instance test",
+            provenance="Unit test seed",
+        )
+
+        snap = self.rt.ops.create_backup()
+        self.assertTrue(snap["integrityVerified"])
+        drill = self.rt.ops.run_staging_restore_drill(str(snap["id"]))
+        self.assertTrue(drill["ok"])
+        self.assertEqual(drill["sqliteIntegrity"], "ok")
+
+        # Restore that backup onto a brand-new, clean database instance
+        clean_dir = self.tmp_dir / "clean_instance"
+        clean_dir.mkdir()
+        clean_db_path = clean_dir / "ayat.sqlite3"
+        clean_backup_dir = clean_dir / "backups"
+
+        import shutil
+
+        shutil.copy2(str(snap["filePath"]), str(clean_db_path))
+
+        from ayat.api.app import AyatRuntimeContainer
+        from ayat.config import AyatConfig
+
+        clean_cfg = AyatConfig(
+            data_dir=clean_dir,
+            db_path=clean_db_path,
+            backup_dir=clean_backup_dir,
+        )
+        clean_rt = AyatRuntimeContainer(clean_cfg, start_worker=False)
+        try:
+            clean_rt.control_plane.set_emergency_lock(False, reason="clean instance restore drill")
+            clean_rt.control_plane.set_autonomy_mode("supervised")
+
+            # Schema and integrity carry over to the clean instance
+            self.assertEqual(clean_rt.db.current_schema_version(), 13)
+            self.assertEqual(clean_rt.db.check_integrity(), "ok")
+
+            # The restored memory is present on the clean instance
+            restored = clean_rt.memory.search("Restore drill anchor memory")
+            self.assertGreaterEqual(len(restored), 1)
+            self.assertEqual(restored[0]["summary"], "Restore drill anchor memory for clean instance test")
+        finally:
+            clean_rt.shutdown()
 
 
 if __name__ == "__main__":

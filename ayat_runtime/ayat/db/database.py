@@ -468,6 +468,27 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         ALTER TABLE paired_devices ADD COLUMN session_expires_at TEXT;
         """,
     ),
+    (
+        13,
+        "memory_project_isolation",
+        """
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_projects_updated
+            ON projects (updated_at DESC);
+
+        -- project_id on memories + FK + index (project isolation enforcement column)
+        ALTER TABLE memories ADD COLUMN project_id TEXT;
+        CREATE INDEX IF NOT EXISTS idx_memories_project_id
+            ON memories (project_id);
+        """,
+    ),
 ]
 
 COMPANION_V4_COLUMNS: Dict[str, str] = {
@@ -514,6 +535,20 @@ class AyatDatabase:
         if "task_id" not in existing:
             conn.execute("ALTER TABLE approvals ADD COLUMN task_id TEXT;")
 
+    def _ensure_memory_project_columns(self, conn: sqlite3.Connection) -> None:
+        existing = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(memories)").fetchall()
+        }
+        if "project_id" not in existing:
+            conn.execute("ALTER TABLE memories ADD COLUMN project_id TEXT;")
+        existing_idx = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA index_list(memories)").fetchall()
+        }
+        if "idx_memories_project_id" not in existing_idx:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_project_id ON memories (project_id);")
+
     def _apply_migrations(self) -> None:
         conn = self.connect()
         try:
@@ -534,6 +569,7 @@ class AyatDatabase:
             if not pending:
                 self._ensure_companion_v4_columns(conn)
                 self._ensure_approval_v7_columns(conn)
+                self._ensure_memory_project_columns(conn)
                 conn.commit()
                 return
 
