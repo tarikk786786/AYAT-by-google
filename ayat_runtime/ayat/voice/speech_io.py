@@ -118,8 +118,6 @@ class SpeechIOService:
 
         piper_command = self._piper_argv()
         hinglish_ready = bool(piper_command and self._voice_ready(self.config.piper_hinglish_model_path))
-        hindi_ready = bool(piper_command and self._voice_ready(self.config.piper_hindi_model_path))
-        english_piper_ready = bool(piper_command and self._voice_ready(self.config.piper_english_model_path))
         urdu_ready = bool(piper_command and self._voice_ready(self.config.piper_urdu_model_path))
         windows_status = windows_voice_status() if self.config.windows_indian_voice_enabled else {
             "provider": "windows_local",
@@ -132,15 +130,11 @@ class SpeechIOService:
             "voices": [],
             "hardwarePlaybackVerified": False,
         }
-        english_ready = english_piper_ready or bool(windows_status.get("englishReady"))
-        hindi_ready = hindi_ready or bool(windows_status.get("hindiReady"))
         hinglish_ready = hinglish_ready or bool(windows_status.get("hinglishReady"))
         # Free neural voices via edge-tts need no local model files.
         edge_ready = self._module_available("edge_tts")
         if edge_ready:
             urdu_ready = True
-            english_ready = True
-            hindi_ready = True
             hinglish_ready = True
         return {
             "provider": "local",
@@ -162,18 +156,15 @@ class SpeechIOService:
             },
             "tts": {
                 "provider": "local_indian_companion",
-                "ready": hinglish_ready or hindi_ready or english_ready or urdu_ready,
+                "ready": hinglish_ready or urdu_ready,
                 "hinglishReady": hinglish_ready,
-                "hindiReady": hindi_ready,
-                "englishReady": english_ready,
+                "hindiReady": False,
+                "englishReady": False,
                 "urduReady": urdu_ready,
                 "configured": bool(
                     self.config.piper_hinglish_model_path
-                    or self.config.piper_hindi_model_path
-                    or self.config.piper_english_model_path
                     or self.config.piper_urdu_model_path
-                    or windows_status.get("englishReady")
-                    or windows_status.get("hindiReady")
+                    or windows_status.get("hinglishReady")
                 ),
                 "windows": windows_status,
                 "edge": {"provider": "edge_tts", "available": edge_ready, "voices": dict(EDGE_TTS_VOICES)},
@@ -188,12 +179,9 @@ class SpeechIOService:
         ok, normalized, error = validate_spoken_language(spoken_language)
         if not ok:
             return None, {"ok": False, "status": "unsupported_language", "error": error}
-        # Whisper language identifiers are ISO-639-1. Hinglish and Hindi both
-        # use Hindi recognition; English and Urdu keep their own codes.
+        # Whisper uses the Hindi recognition code for Hinglish.
         recognition = {
             "hinglish": "hi",
-            "hindi": "hi",
-            "english": "en",
             "urdu": "ur",
         }.get(normalized)
         if recognition is None:
@@ -422,12 +410,10 @@ class SpeechIOService:
         lang = spoken_language.strip().lower()
         model_path = {
             "hinglish": self.config.piper_hinglish_model_path,
-            "hindi": self.config.piper_hindi_model_path,
-            "english": self.config.piper_english_model_path,
             "urdu": self.config.piper_urdu_model_path,
         }.get(lang)
         if model_path is None:
-            if self.config.windows_indian_voice_enabled and lang in {"english", "hindi", "hinglish"}:
+            if self.config.windows_indian_voice_enabled and lang == "hinglish":
                 windows_result = synthesize_windows_wav(clean_text, lang)
                 if windows_result.get("ok"):
                     audio = windows_result["audio"]

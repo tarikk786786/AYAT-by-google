@@ -201,6 +201,13 @@ class SpeechIOServiceTests(unittest.TestCase):
         result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], "unsupported_language")
+    def test_unsupported_languages_do_not_reach_speech_engines(self) -> None:
+        for language in ("hindi", "english"):
+            with self.subTest(language=language):
+                result = self.service.synthesize_base64("Example", language)
+                self.assertEqual(result["status"], "unsupported_language")
+                transcription = self.service.transcribe_base64("AA==", "audio/wav", language)
+                self.assertEqual(transcription["status"], "unsupported_language")
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"

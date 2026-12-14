@@ -11,13 +11,7 @@ interface ConnectionModalProps {
   localUrl: string;
   pairedUrl: string;
   runtimeNotice: string;
-  onUpdateConnection: (update: {
-    mode: ConnectionMode;
-    status: ConnectionStatus;
-    localUrl?: string;
-    pairedUrl?: string;
-    message?: string;
-  }) => void;
+  onRefreshGateway: () => void;
 }
 
 export function ConnectionModal({
@@ -28,7 +22,7 @@ export function ConnectionModal({
   localUrl,
   pairedUrl,
   runtimeNotice,
-  onUpdateConnection,
+  onRefreshGateway,
 }: ConnectionModalProps) {
   const [draftLocalUrl, setDraftLocalUrl] = useState(localUrl);
   const [draftPairedUrl, setDraftPairedUrl] = useState(pairedUrl);
@@ -44,13 +38,7 @@ export function ConnectionModal({
       const target = mode === 'local' ? draftLocalUrl : draftPairedUrl;
       const result = await probeAyatRuntime(target, mode);
       setProbeFeedback(result.message);
-      onUpdateConnection({
-        mode,
-        status: result.status,
-        localUrl: draftLocalUrl,
-        pairedUrl: draftPairedUrl,
-        message: result.message,
-      });
+
     } catch (err) {
       setProbeFeedback(err instanceof Error ? err.message : 'Probe failed');
     } finally {
@@ -76,7 +64,7 @@ export function ConnectionModal({
               AYAT Runtime Connection Modes
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              AYAT Python remains the single authoritative engine. Choose how Studio connects.
+              Studio runs actions through its current gateway. Use probes to check other endpoints.
             </p>
           </div>
           <button
@@ -105,7 +93,7 @@ export function ConnectionModal({
             <span className="text-[11px] font-mono text-slate-400">127.0.0.1 only</span>
           </div>
           <p className="text-xs text-slate-400">
-            Authenticated loopback bridge to your running Windows/desktop AYAT Python daemon.
+            Check the health endpoint of a separate AYAT runtime on this computer.
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -139,8 +127,7 @@ export function ConnectionModal({
             <span className="text-[11px] font-mono text-slate-400">HTTPS/WSS Relay</span>
           </div>
           <p className="text-xs text-slate-400">
-            Outbound paired relay with short-lived tokens, device revocation, and audit logging.
-            Never expose raw desktop control directly on the public internet.
+            Check whether the configured relay is reachable. Remote execution from Studio is unavailable.
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -168,25 +155,20 @@ export function ConnectionModal({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               <span className="text-sm font-medium text-slate-100">
-                Mode C — Cloud Gateway + Python Daemon
+                Current Gateway and Python Runtime
               </span>
             </div>
             <p className="text-xs text-slate-400">
               AI chat, SQLite FTS5 memory, task orchestration, schedules, and backups run live in
-              the Express + Python daemon. Windows OS automation activates when Mode A is paired.
+              the current Express gateway and its Python daemon.
             </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              onUpdateConnection({
-                mode: 'preview',
-                status: 'disconnected',
-              })
-            }
+            onClick={onRefreshGateway}
             className="shrink-0 rounded-md px-3 py-1.5 text-xs font-mono bg-white/[0.07] text-slate-200 ring-1 ring-white/[0.1] hover:bg-white/[0.12] cursor-pointer"
           >
-            Use Gateway Mode
+            Refresh Gateway Status
           </button>
         </div>
 

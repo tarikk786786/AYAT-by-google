@@ -79,7 +79,7 @@ def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
     return (
         False,
         "hinglish",
-        f'Spoken language "{candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.',
+        f'Spoken language "{candidate}" is blocked by AYAT policy. Use Hinglish or Urdu.',
     )
 
 

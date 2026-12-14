@@ -30,7 +30,7 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
 
 /**
  * Enforces the mandatory AYAT spoken-language contract:
- * Hinglish, Hindi, English and Urdu are permitted for spoken output/input.
+ * Hinglish and Urdu are permitted for spoken output/input.
  */
 export function validateSpokenLanguage(candidate: string): {
   valid: boolean;
@@ -43,7 +43,7 @@ export function validateSpokenLanguage(candidate: string): {
   }
   return {
     valid: false,
-    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish or Urdu only.`,
+    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish or Urdu.`,
   };
 }
 
@@ -660,7 +660,6 @@ export async function streamChatMessage(
   },
   signal?: AbortSignal,
 ): Promise<void> {
-  let receivedTerminalEvent = false;
   try {
     const res = await apiFetch('/api/chat/stream', {
       method: 'POST',
@@ -678,53 +677,69 @@ export async function streamChatMessage(
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    let terminal = false;
 
-    const consumeBlocks = (chunk: string, flush = false) => {
+    const consumeBlocks = (chunk: string) => {
       buffer += chunk;
-      const blocks = buffer.split('\n\n');
-      buffer = flush ? '' : (blocks.pop() ?? '');
-      const ready = flush ? blocks.filter((block) => block.trim()) : blocks;
-      for (const block of ready) {
-        const lines = block.split('\n');
-        let evtName = 'message';
-        let dataStr = '';
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        const lines = block.split(/\r?\n/);
+        let eventName = 'message';
+        const data: string[] = [];
         for (const line of lines) {
-          if (line.startsWith('event:')) evtName = line.slice(6).trim();
-          if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
         }
-        if (!dataStr) continue;
+        if (data.length === 0) continue;
+        let parsed;
         try {
-          const parsed = JSON.parse(dataStr);
-          if (evtName === 'meta') callbacks.onMeta?.(parsed);
-          else if (evtName === 'delta') callbacks.onDelta?.(parsed);
-          else if (evtName === 'done') {
-            receivedTerminalEvent = true;
-            callbacks.onDone?.(parsed);
-          } else if (evtName === 'error') {
-            receivedTerminalEvent = true;
-            callbacks.onError?.(parsed.error || 'Stream error');
-          }
+          parsed = JSON.parse(data.join('\n'));
         } catch {
-          // Ignore malformed SSE block
+          continue;
+        }
+        if (!parsed || typeof parsed !== 'object') continue;
+        if (eventName === 'meta') callbacks.onMeta?.(parsed);
+        else if (eventName === 'delta') callbacks.onDelta?.(parsed);
+        else if (eventName === 'done' && parsed.assistantMessage) {
+          terminal = true;
+          callbacks.onDone?.(parsed);
+          return;
+        } else if (eventName === 'error') {
+          terminal = true;
+          callbacks.onError?.(parsed.error || 'Stream error');
+          return;
         }
       }
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        consumeBlocks(decoder.decode(), true);
-        break;
+    try {
+      while (!terminal) {
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch (err) {
+          if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+          callbacks.onError?.('Connection lost before the reply was complete.');
+          return;
+        }
+        if (chunk.done) {
+          consumeBlocks(decoder.decode());
+          if (!terminal) {
+            if (signal?.aborted) callbacks.onCancelled?.();
+            else if (callbacks.onInterrupted) callbacks.onInterrupted('Response stream closed before completion');
+            else callbacks.onError?.('Connection closed before the reply was complete.');
+          }
+          return;
+        }
+        consumeBlocks(decoder.decode(chunk.value, { stream: true }));
       }
-      consumeBlocks(decoder.decode(value, { stream: true }));
-    }
-    if (!receivedTerminalEvent) {
-      const reason = 'Response stream closed before completion';
-      if (callbacks.onInterrupted) callbacks.onInterrupted(reason);
-      else callbacks.onError?.(reason);
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
       callbacks.onCancelled?.();
       return;
     }

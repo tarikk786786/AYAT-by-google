@@ -356,6 +356,11 @@ export default function App() {
     }
   }, []);
 
+  const updateEmbeddedConnection = useCallback((healthy: boolean) => {
+    setConnectionMode(healthy ? 'local' : 'preview');
+    setConnectionStatus(healthy ? 'connected' : 'disconnected');
+  }, []);
+
   const hydrateLiveRuntime = useCallback(
     async (targetSessionId?: string) => {
       const sessId = targetSessionId ?? activeSessionRef.current;
@@ -437,10 +442,11 @@ export default function App() {
         setLiveIntegrations(intRes.value.connectors ?? []);
       if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
         setSystemHealth(healthRes.value);
-        if (healthRes.value.runtimeEnvironment === 'local_host' && healthRes.value.pythonRuntimeOk) {
-          setConnectionMode('local');
-          setConnectionStatus('connected');
-        }
+        updateEmbeddedConnection(
+          healthRes.value.runtimeEnvironment === 'local_host' && healthRes.value.pythonRuntimeOk,
+        );
+      } else {
+        updateEmbeddedConnection(false);
       }
       if (workerRes.status === 'fulfilled' && workerRes.value.ok)
         setWorkerStatus(workerRes.value);
@@ -475,7 +481,7 @@ export default function App() {
       if (cpRes.status === 'fulfilled' && cpRes.value.ok)
         setControlPlane(cpRes.value);
     },
-    [setCapabilities, setSystemMetrics],
+    [setCapabilities, setSystemMetrics, updateEmbeddedConnection],
   );
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
@@ -534,10 +540,6 @@ export default function App() {
         setRuntimeNotice(h.notice);
         setLocalUrl(h.localAyatUrl);
         setLastSyncAt(h.lastCheckedAt);
-        if (h.runtimeEnvironment === 'local_host' && (h.embeddedPythonDaemonHealthy || h.localAyatReachable)) {
-          setConnectionMode('local');
-          setConnectionStatus('connected');
-        }
       })
       .catch(() => {
         if (!active) return;
@@ -588,15 +590,9 @@ export default function App() {
       if (lowPowerRef.current && document.visibilityState !== 'visible') return;
       void Promise.allSettled([
         fetchSystemHealth().then((h) => {
-          if (!h.ok) return;
-          setSystemHealth(h);
-          // Preserve user's selected connectionMode during health polling; update reachability only.
-          if (h.pythonRuntimeOk) {
-            setConnectionStatus('connected');
-          } else {
-            setConnectionStatus('disconnected');
-            setRuntimeNotice('AYAT host reachable, but Python runtime is offline.');
-          }
+          if (!active) return;
+          if (h.ok) setSystemHealth(h);
+          updateEmbeddedConnection(h.ok && h.runtimeEnvironment === 'local_host' && h.pythonRuntimeOk);
         }),
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
         fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
@@ -607,7 +603,7 @@ export default function App() {
         if (!active) return;
         const health = results[0];
         if (health.status === 'rejected') {
-          setConnectionStatus('disconnected');
+          updateEmbeddedConnection(false);
           setRealtimeTransport('sse_fallback');
         }
       });
@@ -759,7 +755,7 @@ export default function App() {
       }
       stopSseFallback();
     };
-  }, [hydrateLiveRuntime, setRealtimeTransport, setSystemMetrics]);
+  }, [hydrateLiveRuntime, setRealtimeTransport, setSystemMetrics, updateEmbeddedConnection]);
 
   // Forward voice state updates over live WebSocket when connected
   useEffect(() => {
@@ -928,6 +924,23 @@ export default function App() {
     setVoiceState('thinking');
 
     let accumulated = '';
+    const reportChatError = (errMsg: string) => {
+      setLiveMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempAsstId
+            ? {
+                ...m,
+                role: 'system',
+                content: accumulated
+                  ? `${accumulated}\n\n[${errMsg}]`
+                  : `Live inference error: ${errMsg}`,
+                providerUsed: 'Gateway Error',
+              }
+            : m,
+        ),
+      );
+      if (isCurrentRequest()) setVoiceState('error');
+    };
     try {
       await streamChatMessage(
         {
@@ -990,21 +1003,7 @@ export default function App() {
               if (cp.ok) setControlPlane(cp);
             });
           },
-          onError: (errMsg) => {
-            setLiveMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempAsstId
-                  ? {
-                      ...m,
-                      role: 'system',
-                      content: `Live inference error: ${errMsg}`,
-                      providerUsed: 'Gateway Error',
-                    }
-                  : m,
-              ),
-            );
-            if (isCurrentRequest()) setVoiceState('error');
-          },
+          onError: reportChatError,
           onCancelled: () => {
             setLiveMessages((prev) =>
               prev.map((m) =>
@@ -1046,6 +1045,8 @@ export default function App() {
         },
         controller.signal,
       );
+    } catch {
+      reportChatError('Chat connection failed. Please try again.');
     } finally {
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
@@ -1956,13 +1957,7 @@ export default function App() {
         localUrl={localUrl}
         pairedUrl={pairedUrl}
         runtimeNotice={runtimeNotice}
-        onUpdateConnection={(upd) => {
-          setConnectionMode(upd.mode);
-          setConnectionStatus(upd.status);
-          if (upd.localUrl !== undefined) setLocalUrl(upd.localUrl);
-          if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
-          pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
-        }}
+        onRefreshGateway={() => void hydrateLiveRuntime()}
       />
 
       <ToastCenter

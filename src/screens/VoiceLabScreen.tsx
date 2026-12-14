@@ -690,7 +690,7 @@ export function VoiceLabScreen({
       recognitionWindow.SpeechRecognition ?? recognitionWindow.webkitSpeechRecognition;
     if (!useLocalStt && !Recognition) {
       setMicError(
-        'Local Faster-Whisper is not ready, and browser speech recognition is not supported here. Configure the local Whisper model or open AYAT in current Chrome or Edge.',
+        'Local Faster-Whisper is not ready, and this app cannot use browser speech recognition. Configure a local Whisper model to enable listening.',
       );
       setVoiceConversationStatus('Local STT unavailable · browser speech recognition unavailable.');
       return;
@@ -711,8 +711,10 @@ export function VoiceLabScreen({
         ? { deviceId: { exact: selectedMicId } }
         : true;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      streamRef.current = stream;
       await refreshDevices();
       const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
       await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -720,8 +722,6 @@ export function VoiceLabScreen({
       analyser.smoothingTimeConstant = 0.72;
       source.connect(analyser);
 
-      streamRef.current = stream;
-      audioCtxRef.current = ctx;
       setSampleRate(ctx.sampleRate);
 
       if (useLocalStt) {
@@ -935,10 +935,13 @@ export function VoiceLabScreen({
       audioCtxRef.current?.close().catch(() => {});
       audioCtxRef.current = null;
       setMicActive(false);
+      const micDenied = err instanceof DOMException && err.name === 'NotAllowedError';
       setMicError(
-        err instanceof Error
-          ? 'Browser mic/speech engine unavailable: ' + err.message
-          : 'Unable to start browser microphone and speech recognition.',
+        micDenied
+          ? 'Microphone access was denied. Allow it in AYAT and check your system microphone privacy settings, then try again.'
+          : err instanceof Error
+            ? 'Microphone or speech recognition could not start: ' + err.message
+            : 'Unable to start the microphone and speech recognition.',
       );
       setVoiceConversationStatus('Microphone or speech engine failed to start.');
       onSetVoiceState('error');
@@ -1451,8 +1454,6 @@ export function VoiceLabScreen({
                   }
                 >
                   <option value="hinglish">Hinglish (Hindi-English Code-Switching)</option>
-                  <option value="hindi">Hindi</option>
-                  <option value="english">English (Indian girl voice)</option>
                   <option value="urdu">Urdu (Script + Roman Urdu)</option>
                 </SelectInput>
               </label>
