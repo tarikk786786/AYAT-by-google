@@ -4,7 +4,11 @@ Live path launches the really-installed Chromium against a local
 data-free HTTP server on 127.0.0.1 (allowed by control-plane policy).
 Blocked-path tests prove: no approval -> no launch; blocked URL -> no launch.
 """
+import os
+import shutil
+import sys
 import tempfile
+from unittest.mock import patch
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +36,19 @@ class _Handler(BaseHTTPRequestHandler):
 class TestBrowserControl(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Exercise a real browser on Linux runners without a desktop.
+        if sys.platform == "linux" and not os.environ.get("DISPLAY"):
+            from playwright.sync_api import BrowserType
+
+            launch = BrowserType.launch
+            def launch_for_test(browser_type, **kwargs):
+                kwargs["headless"] = True
+                executable = shutil.which("chromium")
+                if executable:
+                    kwargs["executable_path"] = executable
+                return launch(browser_type, **kwargs)
+
+            cls.enterClassContext(patch.object(BrowserType, "launch", launch_for_test))
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
