@@ -6,7 +6,7 @@ import re
 
 _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 _HINDI_GREETING = re.compile(r"(namaskar|namaste|namaskaar)", re.IGNORECASE)
-ALLOWED_POLICY_LANGUAGES = ("hinglish", "hindi", "english", "urdu")
+ALLOWED_POLICY_LANGUAGES = ("hinglish", "urdu")
 
 
 def companion_reply_policy_violation(reply: str, language: str, user_text: str = "") -> str | None:

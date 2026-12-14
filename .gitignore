@@ -10,6 +10,23 @@ ayat_runtime/data/
 .venv/
 ayat_runtime/.venv/
 .local-speech/
+.local-tls/
 **/__pycache__/
 *.pyc
 
+
+# unification snapshots (local only, never commit)
+backups/unification-snapshot-*/
+
+# CC BY-NC reference tree - never commit into canonical
+Mark-LVIII/
+.vite/
+ayat_screen*.png
+caps.json
+health.json
+rt.json
+tools2.json
+tools_live.json
+
+# LangGraph checkpoint DB (runtime state, beside ayat.sqlite3)
+brain_checkpoints.sqlite3*

@@ -112,7 +112,7 @@ export function BrowserAutomationScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#C5A46D]" />
+              <Globe className="h-4 w-4 text-gold-champagne" />
               <span>Playwright MCP Browser Automation</span>
             </span>
           }
@@ -176,7 +176,7 @@ export function BrowserAutomationScreen({
                     onClick={() => setPermissionScope(scopeId)}
                     className={`rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer border ${
                       permissionScope === scopeId
-                        ? 'bg-[#103B36]/55 border-[#C5A46D]/50 text-[#F7F2E7]'
+                        ? 'bg-emerald-deep/55 border-gold-champagne/50 text-ivory-warm'
                         : 'bg-[#0E1315] border-white/[0.08] text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -216,7 +216,7 @@ export function BrowserAutomationScreen({
                     className="rounded-lg bg-[#0E1315] border border-white/[0.07] p-3 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-[#F7F2E7] truncate">{item.title}</div>
+                      <div className="text-xs font-medium text-ivory-warm truncate">{item.title}</div>
                       <div className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
                         {item.objective} · {item.checkpoint}
                       </div>
@@ -290,7 +290,7 @@ export function NotificationsSchedulerScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#C5A46D]" />
+              <Bell className="h-4 w-4 text-gold-champagne" />
               <span>Notifications &amp; Cron Routine Scheduler</span>
             </span>
           }
@@ -392,8 +392,8 @@ export function NotificationsSchedulerScreen({
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-[#F7F2E7]">{sch.name}</span>
-                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-[#C5A46D]">
+                        <span className="text-xs font-semibold text-ivory-warm">{sch.name}</span>
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-gold-champagne">
                           {sch.cronExpr}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500 uppercase">
@@ -459,7 +459,7 @@ export function MultiDisplayScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-[#C5A46D]" />
+              <Monitor className="h-4 w-4 text-gold-champagne" />
               <span>Multi-Display Spatial Topology &amp; Routing</span>
             </span>
           }
@@ -479,7 +479,7 @@ export function MultiDisplayScreen({
             />
           ) : (
             <EmptyState
-              icon={<Monitor className="h-7 w-7 text-[#C5A46D]" />}
+              icon={<Monitor className="h-7 w-7 text-gold-champagne" />}
               title="Windows host connected"
               description="Run desktop display enumeration tool via Tools & MCP or Desktop Control to inspect connected monitors."
             />
@@ -535,7 +535,7 @@ export function AuditLogsScreen({ events, onRefreshAudit }: AuditLogsScreenProps
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <FileText className="h-4 w-4 text-[#C5A46D]" />
+              <FileText className="h-4 w-4 text-gold-champagne" />
               <span>Canonical Audit &amp; Real-Time Event Log</span>
             </span>
           }
@@ -598,7 +598,7 @@ export function AuditLogsScreen({ events, onRefreshAudit }: AuditLogsScreenProps
               <div key={ev.eventId} className="p-3.5 hover:bg-white/[0.02] space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                   <div className="flex items-center gap-2">
-                    <span className="text-[#C5A46D] font-semibold">{ev.type}</span>
+                    <span className="text-gold-champagne font-semibold">{ev.type}</span>
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-300">
                       {ev.source}
                     </span>

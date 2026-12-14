@@ -140,7 +140,7 @@ export function CompanionAvatarScreen({
             </div>
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2">
               <div className="text-slate-500">Last Social Intent</div>
-              <div className="text-[#C5A46D] truncate">{companionMeta?.lastSocialIntent ?? 'neutral'}</div>
+              <div className="text-gold-champagne truncate">{companionMeta?.lastSocialIntent ?? 'neutral'}</div>
             </div>
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2">
               <div className="text-slate-500">Quiet Hours</div>
@@ -150,12 +150,12 @@ export function CompanionAvatarScreen({
             </div>
           </div>
 
-          <div className="w-full rounded-lg bg-[#0E1315] border border-[#C5A46D]/25 p-3 text-xs text-slate-300 flex items-start gap-2">
-            <Info className="h-4 w-4 text-[#C5A46D] shrink-0 mt-0.5" />
+          <div className="w-full rounded-lg bg-[#0E1315] border border-gold-champagne/25 p-3 text-xs text-slate-300 flex items-start gap-2">
+            <Info className="h-4 w-4 text-gold-champagne shrink-0 mt-0.5" />
             <span>
               <strong>Transparent AI Identity Notice:</strong> AYAT is a personal AI companion and
               operating environment with SQLite-persisted profiles, 20 emotions, and proactive check-in
-              rules via <code className="text-[#C5A46D]">PATCH /api/companion</code>.
+              rules via <code className="text-gold-champagne">PATCH /api/companion</code>.
             </span>
           </div>
         </Panel>
@@ -164,7 +164,7 @@ export function CompanionAvatarScreen({
           <PanelHeader
             title={
               <span className="inline-flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#C5A46D]" />
+                <Sparkles className="h-4 w-4 text-gold-champagne" />
                 <span>Hinglish &amp; Urdu Proactive Greeting Engine</span>
               </span>
             }
@@ -203,7 +203,7 @@ export function CompanionAvatarScreen({
                 className={`rounded-lg border p-3 ${
                   greetingResult.suppressed
                     ? 'bg-amber-500/10 border-amber-500/25 text-amber-200'
-                    : 'bg-[#0E1315] border-[#C5A46D]/30 text-[#F7F2E7]'
+                    : 'bg-[#0E1315] border-gold-champagne/30 text-ivory-warm'
                 }`}
               >
                 {greetingResult.suppressed ? (
@@ -213,7 +213,7 @@ export function CompanionAvatarScreen({
                   </span>
                 ) : (
                   <div className="space-y-1">
-                    <div className="font-mono text-[10px] uppercase text-[#C5A46D]">
+                    <div className="font-mono text-[10px] uppercase text-gold-champagne">
                       {greetingResult.language} · {greetingResult.slot}
                     </div>
                     <p className="leading-relaxed">{greetingResult.greeting}</p>
@@ -246,7 +246,7 @@ export function CompanionAvatarScreen({
           {companionProfiles.length > 0 && (
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <Heart className="h-3.5 w-3.5 text-[#C5A46D]" />
+                <Heart className="h-3.5 w-3.5 text-gold-champagne" />
                 <span>6 Companion Personality Presets</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -259,13 +259,13 @@ export function CompanionAvatarScreen({
                       onClick={() => onSelectProfile?.(prof.id)}
                       className={`rounded-lg border p-2.5 text-start transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-[#103B36]/65 border-[#C5A46D]/50 text-[#F7F2E7]'
+                          ? 'bg-emerald-deep/65 border-gold-champagne/50 text-ivory-warm'
                           : 'bg-[#0E1315] border-white/[0.08] text-slate-300 hover:border-white/20'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 text-xs font-medium">
                         <span className="truncate">{prof.label}</span>
-                        <span className="font-mono text-[10px] text-[#C5A46D] shrink-0">{prof.mood}</span>
+                        <span className="font-mono text-[10px] text-gold-champagne shrink-0">{prof.mood}</span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{prof.description}</p>
                     </button>
@@ -305,7 +305,7 @@ export function CompanionAvatarScreen({
               <label key={key} className="block space-y-1">
                 <div className="flex justify-between text-slate-300">
                   <span>{label}</span>
-                  <span className="font-mono text-[#C5A46D] tabular-nums">{persona[key]}%</span>
+                  <span className="font-mono text-gold-champagne tabular-nums">{persona[key]}%</span>
                 </div>
                 <input
                   type="range"
@@ -313,7 +313,7 @@ export function CompanionAvatarScreen({
                   max="100"
                   value={persona[key]}
                   onChange={(e) => onChangePersona({ ...persona, [key]: Number(e.target.value) })}
-                  className="w-full accent-[#C5A46D]"
+                  className="w-full accent-gold-champagne"
                 />
               </label>
             ))}
@@ -321,7 +321,7 @@ export function CompanionAvatarScreen({
             <label className="block space-y-1">
               <div className="flex justify-between text-slate-300">
                 <span>Emotional Sensibility</span>
-                <span className="font-mono text-[#C5A46D] tabular-nums">
+                <span className="font-mono text-gold-champagne tabular-nums">
                   {companionMeta?.sensibility ?? 74}%
                 </span>
               </div>
@@ -331,7 +331,7 @@ export function CompanionAvatarScreen({
                 max="100"
                 value={companionMeta?.sensibility ?? 74}
                 onChange={(e) => onUpdateTraits?.({ sensibility: Number(e.target.value) })}
-                className="w-full accent-[#C5A46D]"
+                className="w-full accent-gold-champagne"
               />
             </label>
           </div>
@@ -432,9 +432,10 @@ export function AppearanceStudioScreen({
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  ['cyan', 'Champagne Gold'],
-                  ['violet', 'Deep Emerald'],
-                  ['blue', 'Midnight Slate'],
+                  ['gold', 'Champagne Gold'],
+                  ['emerald', 'Deep Emerald'],
+                  ['ivory', 'Ivory Warm'],
+                  ['cyan', 'Cyan (preset)'],
                 ] as [AppearanceConfig['accent'], string][]
               ).map(([acc, label]) => (
                 <Button
@@ -525,7 +526,7 @@ export function AppearanceStudioScreen({
                 onChange={(e) =>
                   onChangeAppearance({ ...appearance, particlesEnabled: e.target.checked })
                 }
-                className="accent-[#C5A46D]"
+                className="accent-gold-champagne"
               />
             </label>
 
@@ -537,7 +538,7 @@ export function AppearanceStudioScreen({
                 onChange={(e) =>
                   onChangeAppearance({ ...appearance, audioReactive: e.target.checked })
                 }
-                className="accent-[#C5A46D]"
+                className="accent-gold-champagne"
               />
             </label>
 
@@ -549,7 +550,24 @@ export function AppearanceStudioScreen({
                 onChange={(e) =>
                   onChangeAppearance({ ...appearance, reducedMotion: e.target.checked })
                 }
-                className="accent-[#C5A46D]"
+                className="accent-gold-champagne"
+              />
+            </label>
+
+            <label className="flex items-center justify-between rounded-lg bg-[#0E1315] border border-white/[0.08] p-3 cursor-pointer">
+              <span className="text-slate-200">
+                Low-Power Mode
+                <span className="block text-[11px] text-slate-400">
+                  Slower status polls (60s); polling pauses while this tab is hidden.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(appearance.lowPowerMode)}
+                onChange={(e) =>
+                  onChangeAppearance({ ...appearance, lowPowerMode: e.target.checked })
+                }
+                className="accent-gold-champagne"
               />
             </label>
           </div>
@@ -594,7 +612,7 @@ export function HardwareSystemScreen({
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl bg-[#141A1D] border border-[#103B36]/80 p-4 flex items-start gap-3 text-xs">
+      <div className="rounded-xl bg-[#141A1D] border border-emerald-deep/80 p-4 flex items-start gap-3 text-xs">
         <ShieldCheck className="h-4 w-4 text-emerald-300 shrink-0 mt-0.5" />
         <div>
           <strong className="text-emerald-200">No-Ollama Launch Guarantee (Phase 76):</strong> AYAT
@@ -725,7 +743,7 @@ export function MediaDisplayScreen({
         <PanelHeader
           title={
             <span className="inline-flex items-center gap-2">
-              <Tv className="h-4 w-4 text-[#C5A46D]" />
+              <Tv className="h-4 w-4 text-gold-champagne" />
               <span>TV, Cinema &amp; Multi-Display Routing (Phase 78)</span>
             </span>
           }
@@ -744,7 +762,7 @@ export function MediaDisplayScreen({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3.5 space-y-2">
               <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                <Monitor className="h-4 w-4 text-[#C5A46D]" />
+                <Monitor className="h-4 w-4 text-gold-champagne" />
                 <span>Host Playback Target</span>
               </div>
               <div className="font-mono text-slate-400">
@@ -763,7 +781,7 @@ export function MediaDisplayScreen({
               <div className="font-semibold text-slate-100">Security &amp; IPC Policy</div>
               <p className="text-slate-400 leading-relaxed">
                 Media routing commands never expose raw network IPC sockets. Local{' '}
-                <code className="text-[#C5A46D]">mpv</code> IPC runs exclusively over an
+                <code className="text-gold-champagne">mpv</code> IPC runs exclusively over an
                 owner-scoped pipe when executing on your Windows host.
               </p>
             </div>

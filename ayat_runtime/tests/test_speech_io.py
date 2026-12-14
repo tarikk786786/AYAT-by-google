@@ -23,6 +23,13 @@ class SpeechIOServiceTests(unittest.TestCase):
             data_dir=self.root,
             db_path=self.root / "ayat.sqlite3",
             backup_dir=self.root / "backups",
+            # Force unconfigured state so this suite tests honest fallbacks,
+            # regardless of what speech runtimes happen to be installed on the host.
+            piper_executable="",
+            piper_hinglish_model_path=None,
+            piper_hindi_model_path=None,
+            piper_english_model_path=None,
+            piper_urdu_model_path=None,
         )
         self.service = SpeechIOService(self.config)
 
@@ -43,7 +50,7 @@ class SpeechIOServiceTests(unittest.TestCase):
                 "voices": [],
                 "hardwarePlaybackVerified": False,
             },
-        ):
+        ), patch("ayat.voice.speech_io.shutil.which", return_value=None):
             status = self.service.status()
         self.assertFalse(status["sttReady"])
         self.assertFalse(status["piperExecutableAvailable"])
@@ -80,6 +87,14 @@ class SpeechIOServiceTests(unittest.TestCase):
     def test_local_whisper_transcription_uses_language_and_returns_text(self) -> None:
         model_dir = self.root / "whisper"
         model_dir.mkdir()
+        import json
+        (model_dir / "model.bin").write_bytes(b"fake-model")
+        (model_dir / "config.json").write_text(
+            json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
+            encoding="utf-8",
+        )
+        (model_dir / "tokenizer.json").write_text(json.dumps({"version": "1.0", "model": {"type": "BPE", "vocab": {}, "merges": []}}), encoding="utf-8")
+        (model_dir / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
         config = AyatConfig(
             data_dir=self.root,
             db_path=self.root / "db.sqlite3",
@@ -90,7 +105,7 @@ class SpeechIOServiceTests(unittest.TestCase):
         test_case = self
 
         class FakeWhisperModel:
-            def __init__(self, path: str, device: str, compute_type: str) -> None:
+            def __init__(self, path: str, device: str, compute_type: str, local_files_only: bool) -> None:
                 self.path = path
                 self.device = device
                 self.compute_type = compute_type
@@ -174,30 +189,33 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.assertNotIn("--output_file", args)
 
     def test_hindi_and_hinglish_never_use_an_english_voice(self) -> None:
-        result = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
+        # A Hindi/Hinglish reply must never be spoken with an English voice.
+        # Local Piper/Windows Indian voice is preferred; the free edge-tts
+        # Hindi neural voice (hi-IN-SwaraNeural) is the accepted fallback.
+        # When neither is available the service must fail honestly.
+        for text, lang in [("Assalamu alaikum, kaise ho?", "hinglish"), ("السلام علیکم، کیسے ہیں؟", "urdu")]:
+            result = self.service.synthesize_base64(text, lang)
+            if result["ok"]:
+                self.assertIn(result.get("provider"), {"piper_local", "windows_local", "edge_tts"}, result)
+                self.assertNotEqual(result.get("voiceName"), "Microsoft David Desktop")
+                self.assertTrue(result.get("audioBase64"))
+            else:
+                self.assertEqual(result["status"], "not_configured")
+        hindi_blocked = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
+        self.assertFalse(hindi_blocked["ok"])
+        self.assertEqual(hindi_blocked["status"], "unsupported_language")
+
+    def test_english_is_rejected_by_spoken_language_contract(self) -> None:
+        result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
         self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "not_configured")
-        hinglish = self.service.synthesize_base64("Assalamu alaikum, kaise ho?", "hinglish")
-        self.assertFalse(hinglish["ok"])
-        self.assertEqual(hinglish["status"], "not_configured")
-
-    def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
-        from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
-
-        status = windows_voice_status()
-        selected = select_indian_female_voice("english")
-        if not status.get("englishReady") or selected is None:
-            result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["status"], "not_configured")
-            return
-        self.assertIn("heera", str(selected.get("name", "")).lower())
-        result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["provider"], "windows_local")
-        self.assertEqual(result["voiceIdentity"], "indian_girl")
-        self.assertTrue(base64.b64decode(result["audioBase64"]).startswith(b"RIFF"))
-        self.assertFalse(result["hardwarePlaybackVerified"])
+        self.assertEqual(result["status"], "unsupported_language")
+    def test_unsupported_languages_do_not_reach_speech_engines(self) -> None:
+        for language in ("hindi", "english"):
+            with self.subTest(language=language):
+                result = self.service.synthesize_base64("Example", language)
+                self.assertEqual(result["status"], "unsupported_language")
+                transcription = self.service.transcribe_base64("AA==", "audio/wav", language)
+                self.assertEqual(transcription["status"], "unsupported_language")
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"
@@ -214,7 +232,11 @@ class SpeechIOServiceTests(unittest.TestCase):
         )
         service = SpeechIOService(config)
         result = service.synthesize_base64("السلام علیکم", "urdu")
-        self.assertEqual(result["status"], "not_configured")
+        if result["ok"]:
+            # Must be the Urdu edge voice, never the Hinglish Piper model.
+            self.assertEqual(result.get("provider"), "edge_tts")
+        else:
+            self.assertEqual(result["status"], "not_configured")
 
 
 if __name__ == "__main__":

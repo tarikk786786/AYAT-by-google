@@ -12,7 +12,7 @@ import type {
   VoiceState,
 } from '../types/ayat.ts';
 
-export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'hindi', 'english', 'urdu'] as const;
+export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'urdu'] as const;
 
 export const DEFAULT_VAD_SETTINGS: VadSettings = {
   engine: 'silero_vad',
@@ -24,13 +24,13 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
   wakeWordEnabled: false,
   wakeWordPhrase: 'Hey Ayat',
   spokenLanguage: 'hinglish',
-  ttsProvider: 'piper_urdu',
+  ttsProvider: 'piper_local',
   sttProvider: 'faster_whisper',
 };
 
 /**
  * Enforces the mandatory AYAT spoken-language contract:
- * Hinglish, Hindi, English and Urdu are permitted for spoken output/input.
+ * Hinglish and Urdu are permitted for spoken output/input.
  */
 export function validateSpokenLanguage(candidate: string): {
   valid: boolean;
@@ -38,12 +38,12 @@ export function validateSpokenLanguage(candidate: string): {
   error?: string;
 } {
   const clean = candidate.trim().toLowerCase();
-  if (clean === 'hinglish' || clean === 'hindi' || clean === 'english' || clean === 'urdu') {
+  if (clean === 'hinglish' || clean === 'urdu') {
     return { valid: true, normalized: clean };
   }
   return {
     valid: false,
-    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.`,
+    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish or Urdu.`,
   };
 }
 
@@ -270,10 +270,66 @@ function ownerAuthHeaders(extra: Record<string, string> = {}): Record<string, st
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
+let activeConnectionContext: {
+  mode: import('../types/ayat.ts').ConnectionMode;
+  status: import('../types/ayat.ts').ConnectionStatus;
+  localUrl: string;
+  pairedUrl: string;
+} = {
+  mode: 'preview',
+  status: 'disconnected',
+  localUrl: 'http://127.0.0.1:8000',
+  pairedUrl: '',
+};
+
+export function setActiveConnectionContext(
+  next: Partial<typeof activeConnectionContext>,
+): typeof activeConnectionContext {
+  activeConnectionContext = { ...activeConnectionContext, ...next };
+  return activeConnectionContext;
+}
+
+export function getActiveConnectionContext(): typeof activeConnectionContext {
+  return { ...activeConnectionContext };
+}
+
+export function assertActionAllowedForMode(
+  ctx: Pick<typeof activeConnectionContext, 'mode' | 'pairedUrl'> = activeConnectionContext,
+): { ok: boolean; reason?: string } {
+  if (ctx.mode === 'preview') {
+    return {
+      ok: false,
+      reason: 'Preview mode is read-only — connect to Local or Paired AYAT runtime before sending actions.',
+    };
+  }
+  if (ctx.mode === 'paired_remote' && !ctx.pairedUrl.trim()) {
+    return {
+      ok: false,
+      reason: 'Paired remote mode requires a configured paired runtime URL.',
+    };
+  }
+  return { ok: true };
+}
+
 async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const mergedHeaders = ownerAuthHeaders(
-    (init.headers as Record<string, string> | undefined) ?? {},
-  );
+  const method = (init.method || 'GET').toUpperCase();
+  const isActionPath =
+    method !== 'GET' &&
+    !input.startsWith('/api/gateway/probe') &&
+    !input.startsWith('/api/auth/');
+  if (isActionPath) {
+    const guard = assertActionAllowedForMode();
+    if (!guard.ok && activeConnectionContext.status !== 'connected') {
+      throw new Error(guard.reason);
+    }
+  }
+  const mergedHeaders = ownerAuthHeaders({
+    ...(init.headers as Record<string, string> | undefined),
+    'X-AYAT-Connection-Mode': activeConnectionContext.mode,
+    ...(activeConnectionContext.mode === 'paired_remote' && activeConnectionContext.pairedUrl
+      ? { 'X-AYAT-Target-Host': activeConnectionContext.pairedUrl }
+      : {}),
+  });
   const res = await fetch(input, { ...init, headers: mergedHeaders });
   if (res.status === 401) {
     for (const cb of authRequiredListeners) {
@@ -288,21 +344,74 @@ async function apiFetch(input: string, init: RequestInit = {}): Promise<Response
 }
 
 export function getAuthenticatedWsUrl(path: string): string {
+  // No query-string token: tokens in URLs leak into logs and history.
+  // Browser WebSocket cannot send an Authorization header, so when the
+  // owner vault is active the gateway refuses the WS upgrade and the
+  // Studio falls back to the header-authenticated fetch SSE stream.
   const proto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:3000';
-  const base = `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 export function getAuthenticatedSseUrl(path: string): string {
-  const base = path.startsWith('/') ? path : `/${path}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+export interface FetchSseHandle {
+  abort: () => void;
+  done: Promise<void>;
+}
+
+/**
+ * Fetch-based SSE: sends the owner Bearer token as a header (EventSource
+ * cannot). Parses `data:` frames and dispatches each payload to onEvent.
+ * onError fires on transport failure so callers can show honest state.
+ */
+export function streamSseEvents(
+  path: string,
+  onEvent: (data: string) => void,
+  onError?: (err: Error) => void,
+): FetchSseHandle {
+  const controller = new AbortController();
+  const done = (async () => {
+    try {
+      const headers: Record<string, string> = { Accept: 'text/event-stream' };
+      const token = getOwnerSessionToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getAuthenticatedSseUrl(path), {
+        headers,
+        signal: controller.signal,
+        credentials: 'same-origin',
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`SSE stream failed (${res.status})`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { value, done: streamDone } = await reader.read();
+        if (streamDone) throw new Error('Event stream closed');
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf('\n\n');
+        while (idx >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLines = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim());
+          if (dataLines.length > 0) onEvent(dataLines.join('\n'));
+          idx = buffer.indexOf('\n\n');
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  })();
+  return { abort: () => controller.abort(), done };
 }
 
 /**
@@ -330,6 +439,7 @@ export async function fetchGatewayHealth(): Promise<GatewayHealthPayload> {
 
 export async function probeAyatRuntime(url: string, mode: 'local' | 'paired_remote'): Promise<{
   reachable: boolean;
+  authenticated?: boolean;
   status: 'connected' | 'disconnected' | 'error';
   message: string;
   checkedAt: string;
@@ -339,7 +449,44 @@ export async function probeAyatRuntime(url: string, mode: 'local' | 'paired_remo
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, mode }),
   });
-  return res.json();
+  const probe = (await res.json()) as {
+    reachable: boolean;
+    status: 'connected' | 'disconnected' | 'error';
+    message: string;
+    checkedAt: string;
+  };
+  if (!probe.reachable) {
+    return { ...probe, authenticated: false, status: probe.status === 'error' ? 'error' : 'disconnected' };
+  }
+  // Probe alone establishes reachability; confirm authenticated AYAT capability handshake.
+  try {
+    const capRes = await apiFetch('/api/runtime/capabilities');
+    if (capRes.status === 401 || capRes.status === 403 || !capRes.ok) {
+      return {
+        ...probe,
+        authenticated: false,
+        status: 'disconnected',
+        message: 'Host is reachable, but AYAT capability handshake requires owner authentication.',
+      };
+    }
+    const caps = (await capRes.json()) as { ok?: boolean };
+    if (!caps.ok) {
+      return {
+        ...probe,
+        authenticated: false,
+        status: 'disconnected',
+        message: 'Host reachable, capability handshake did not confirm AYAT authority.',
+      };
+    }
+    return { ...probe, authenticated: true, status: 'connected' };
+  } catch {
+    return {
+      ...probe,
+      authenticated: false,
+      status: 'disconnected',
+      message: 'Host reachable, capability handshake failed.',
+    };
+  }
 }
 
 export async function fetchServerProviders(): Promise<{
@@ -509,6 +656,7 @@ export async function streamChatMessage(
     }) => void;
     onError?: (error: string) => void;
     onCancelled?: () => void;
+    onInterrupted?: (reason: string) => void;
   },
   signal?: AbortSignal,
 ): Promise<void> {
@@ -529,43 +677,69 @@ export async function streamChatMessage(
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    let terminal = false;
 
-    const consumeBlocks = (chunk: string, flush = false) => {
+    const consumeBlocks = (chunk: string) => {
       buffer += chunk;
-      const blocks = buffer.split('\n\n');
-      buffer = flush ? '' : (blocks.pop() ?? '');
-      const ready = flush ? blocks.filter((block) => block.trim()) : blocks;
-      for (const block of ready) {
-        const lines = block.split('\n');
-        let evtName = 'message';
-        let dataStr = '';
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        const lines = block.split(/\r?\n/);
+        let eventName = 'message';
+        const data: string[] = [];
         for (const line of lines) {
-          if (line.startsWith('event:')) evtName = line.slice(6).trim();
-          if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
         }
-        if (!dataStr) continue;
+        if (data.length === 0) continue;
+        let parsed;
         try {
-          const parsed = JSON.parse(dataStr);
-          if (evtName === 'meta') callbacks.onMeta?.(parsed);
-          else if (evtName === 'delta') callbacks.onDelta?.(parsed);
-          else if (evtName === 'done') callbacks.onDone?.(parsed);
-          else if (evtName === 'error') callbacks.onError?.(parsed.error || 'Stream error');
+          parsed = JSON.parse(data.join('\n'));
         } catch {
-          // Ignore malformed SSE block
+          continue;
+        }
+        if (!parsed || typeof parsed !== 'object') continue;
+        if (eventName === 'meta') callbacks.onMeta?.(parsed);
+        else if (eventName === 'delta') callbacks.onDelta?.(parsed);
+        else if (eventName === 'done' && parsed.assistantMessage) {
+          terminal = true;
+          callbacks.onDone?.(parsed);
+          return;
+        } else if (eventName === 'error') {
+          terminal = true;
+          callbacks.onError?.(parsed.error || 'Stream error');
+          return;
         }
       }
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        consumeBlocks(decoder.decode(), true);
-        break;
+    try {
+      while (!terminal) {
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch (err) {
+          if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+          callbacks.onError?.('Connection lost before the reply was complete.');
+          return;
+        }
+        if (chunk.done) {
+          consumeBlocks(decoder.decode());
+          if (!terminal) {
+            if (signal?.aborted) callbacks.onCancelled?.();
+            else if (callbacks.onInterrupted) callbacks.onInterrupted('Response stream closed before completion');
+            else callbacks.onError?.('Connection closed before the reply was complete.');
+          }
+          return;
+        }
+        consumeBlocks(decoder.decode(chunk.value, { stream: true }));
       }
-      consumeBlocks(decoder.decode(value, { stream: true }));
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
       callbacks.onCancelled?.();
       return;
     }
@@ -763,7 +937,14 @@ export async function fetchAuditEvents(limit = 120): Promise<{
 
 export async function triggerVoiceBargeIn(reason = 'studio_barge_in_trigger'): Promise<{
   ok: boolean;
-  result?: { flushedChunks: number; ttsCancelled: boolean; state: string };
+  result?: {
+    interrupted?: boolean;
+    status?: string;
+    flushedChunks: number;
+    ttsCancelled: boolean;
+    state: string;
+    simulated?: boolean;
+  };
 }> {
   const res = await apiFetch('/api/voice/interrupt', {
     method: 'POST',
@@ -954,6 +1135,61 @@ export async function synthesizeSarvamTts(
   return res.json();
 }
 
+export interface LocalSpeechResult {
+  ok: boolean;
+  status?: string;
+  provider?: string;
+  language?: SpokenLanguage;
+  recognitionLanguage?: string;
+  transcript?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  audioBytes?: number;
+  textCharacters?: number;
+  error?: string;
+}
+
+export async function transcribeLocalSpeech(
+  audio: Blob,
+  language: SpokenLanguage = 'hinglish',
+  signal?: AbortSignal,
+): Promise<LocalSpeechResult> {
+  if (!audio.size) {
+    return { ok: false, status: 'invalid_audio', error: 'The microphone recording was empty.' };
+  }
+  const mimeType = audio.type.split(';', 1)[0] || 'audio/webm';
+  const res = await apiFetch(
+    `/api/voice/transcribe?language=${encodeURIComponent(language)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': mimeType },
+      body: audio,
+      signal,
+    },
+  );
+  const result = (await res.json()) as LocalSpeechResult;
+  if (!res.ok && !result.error) {
+    return { ...result, ok: false, error: `Local transcription failed (HTTP ${res.status}).` };
+  }
+  return result;
+}
+
+export async function synthesizeLocalSpeech(
+  text: string,
+  language: SpokenLanguage = 'hinglish',
+): Promise<LocalSpeechResult> {
+  const res = await apiFetch('/api/voice/synthesize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, language }),
+  });
+  const result = (await res.json()) as LocalSpeechResult;
+  if (!res.ok && !result.error) {
+    return { ...result, ok: false, error: `Local synthesis failed (HTTP ${res.status}).` };
+  }
+  return result;
+}
+
 export async function validateGatewayConfig(vad: VadSettings): Promise<{
   valid: boolean;
   errors: string[];
@@ -1045,6 +1281,75 @@ export async function resumeComputerControl(): Promise<{
   error?: string;
 }> {
   const res = await apiFetch('/api/computer/resume', { method: 'POST' });
+  return res.json();
+}
+
+export interface ComputerControlDiagnosticsPayload {
+  ok: boolean;
+  computerControl?: {
+    platform: string;
+    windowsHost: boolean;
+    emergencyStopped: boolean;
+    libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+    status: string;
+    historyCount: number;
+  };
+}
+
+export async function fetchComputerControlDiagnostics(): Promise<ComputerControlDiagnosticsPayload> {
+  const res = await apiFetch('/api/computer_control/diagnostics');
+  return res.json();
+}
+
+export interface ComputerControlListWindowsPayload {
+  ok?: boolean;
+  windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+  count?: number;
+  error?: string;
+}
+
+export async function listComputerControlWindows(): Promise<ComputerControlListWindowsPayload> {
+  const res = await apiFetch('/api/computer_control/list_windows', { method: 'POST' });
+  return res.json();
+}
+
+export interface ComputerControlExecutePayload {
+  actionId: string;
+  targetSurface: string;
+  operation: string;
+  parameters?: Record<string, unknown>;
+  approvalToken?: string;
+}
+
+export async function executeComputerControlAction(
+  payload: ComputerControlExecutePayload,
+): Promise<{ ok?: boolean; status?: string; error?: string; [key: string]: unknown }> {
+  const res = await apiFetch('/api/computer_control/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export interface SearchWebPayload {
+  query: string;
+}
+
+export interface SearchWebResult {
+  ok?: boolean;
+  query?: string;
+  results?: unknown[];
+  count?: number;
+  error?: string;
+}
+
+export async function searchWeb(payload: SearchWebPayload): Promise<SearchWebResult> {
+  const res = await apiFetch('/api/research/search_web', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
   return res.json();
 }
 
@@ -1245,6 +1550,67 @@ export async function rollbackEngineeringRun(runId: string): Promise<{
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ runId }),
+  });
+  return res.json();
+}
+
+export async function runEvolveOoda(payload: {
+  topic?: string;
+  trigger?: string;
+  requireContainerSandbox?: boolean;
+}): Promise<{
+  ok: boolean;
+  status?: string;
+  message?: string;
+  error?: string;
+  selectedCandidate?: { id: string; title: string; license: string; sourceUrl: string; score: number };
+  rejectedCandidates?: Array<{ title: string; sourceUrl: string; license: string; reason: string }>;
+  deduplicatedCount?: number;
+  releaseCandidate?: import('../types/ayat.ts').ReleaseCandidateItem;
+  run?: import('../types/ayat.ts').EngineeringRunItem;
+}> {
+  const res = await apiFetch('/api/evolve/ooda', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function configureEvolveSchedule(payload: {
+  weeklyEnabled?: boolean;
+  paused?: boolean;
+  intervalHours?: number;
+  cancelActive?: boolean;
+}): Promise<{
+  ok: boolean;
+  pipeline?: import('../types/ayat.ts').EvolutionOverviewPayload['pipeline'];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function activateEvolveReleaseCandidate(
+  rcId: string,
+  ownerApproved: boolean,
+): Promise<{
+  ok: boolean;
+  status?: string;
+  rolledBack?: boolean;
+  healthError?: string;
+  versionTag?: string;
+  message?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/evolve/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rcId, ownerApproved }),
   });
   return res.json();
 }
@@ -1816,6 +2182,94 @@ export async function decideFactoryRelease(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision, note }),
   });
+  return res.json();
+}
+
+export async function fetchAgentsSummary(): Promise<{
+  ok: boolean;
+  timestamp?: string;
+  agents: import('../types/ayat.ts').AgentPanelSummary[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/agents');
+  return res.json();
+}
+
+export async function fetchAgentEvents(limit = 40): Promise<{
+  ok: boolean;
+  events: import('../types/ayat.ts').AgentTraceEvent[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/agents/events?limit=${encodeURIComponent(String(limit))}`);
+  return res.json();
+}
+
+export async function fetchMemoryStats(): Promise<{
+  ok: boolean;
+  totalCount?: number;
+  categories?: Record<string, number>;
+  backend?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/memory/stats');
+  return res.json();
+}
+
+export async function fetchModelsOverview(): Promise<{
+  ok: boolean;
+  activeBrain?: string;
+  providers?: unknown[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/models');
+  return res.json();
+}
+
+export async function fetchWorkflows(): Promise<{
+  ok: boolean;
+  workflows: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows');
+  return res.json();
+}
+
+export async function saveWorkflow(
+  workflow: Partial<import('../types/ayat.ts').WorkflowDefinition>,
+): Promise<{
+  ok: boolean;
+  workflow?: import('../types/ayat.ts').WorkflowDefinition;
+  workflows?: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(workflow),
+  });
+  return res.json();
+}
+
+export async function executeWorkflow(id: string): Promise<{
+  ok: boolean;
+  workflowId?: string;
+  task?: Record<string, unknown>;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/workflows/${encodeURIComponent(id)}/run`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  return res.json();
+}
+
+export async function fetchNotifications(limit = 30): Promise<{
+  ok: boolean;
+  notifications: import('../types/ayat.ts').AyatNotificationItem[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/notifications?limit=${encodeURIComponent(String(limit))}`);
   return res.json();
 }
 

@@ -17,9 +17,9 @@ export type VoiceState =
 
 /**
  * AYAT spoken-language contract:
- * Hinglish, Hindi, English, and Urdu (Urdu script + Roman Urdu).
+ * Hinglish and Urdu (Urdu script + Roman Urdu) only.
  */
-export type SpokenLanguage = 'hinglish' | 'hindi' | 'english' | 'urdu';
+export type SpokenLanguage = 'hinglish' | 'urdu';
 
 /**
  * Written text display & input languages supported by AYAT Studio.
@@ -60,7 +60,66 @@ export type ScreenId =
   | 'mission-recorder'
   | 'verification-centre'
   | 'recovery-centre'
-  | 'phase-tracker';
+  | 'phase-tracker'
+  | 'agents-observability'
+  | 'automation-workflows';
+
+export interface AgentPanelSummary {
+  id: 'NOVA' | 'ORIN' | 'VESK' | 'LUMA' | 'KIRA' | 'DASH' | 'LOOP' | string;
+  role: string;
+  status: string;
+  currentOperation: string;
+  activeTask: string | null;
+  assignedTools: string[];
+  executionCount: number;
+  lastDurationMs: number;
+  lastError: string | null;
+  events: Array<{ id: string; summary: string; status: string; timestamp: string }>;
+}
+
+export interface AgentTraceEvent {
+  event_id: string;
+  event_type: string;
+  timestamp: string;
+  source: string;
+  status: string;
+  task_id: string | null;
+  payload: Record<string, unknown>;
+  correlation_id: string;
+}
+
+export interface WorkflowNodeSpec {
+  id: string;
+  type: 'trigger' | 'condition' | 'agent' | 'tool' | 'approval' | 'delay';
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface WorkflowEdgeSpec {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  updatedAt: string;
+  nodes: WorkflowNodeSpec[];
+  edges: WorkflowEdgeSpec[];
+}
+
+export interface AyatNotificationItem {
+  id: string;
+  kind: 'approval' | 'error' | 'info' | string;
+  title: string;
+  message: string;
+  timestamp: string;
+  read: boolean;
+}
 
 interface SampleMetadata {
   /** True only for seeded preview/demo fixtures, never for live runtime records. */
@@ -169,7 +228,7 @@ export interface VadSettings {
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
   spokenLanguage: SpokenLanguage;
-  ttsProvider: 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
+  ttsProvider: 'piper_local' | 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
   sttProvider: 'faster_whisper' | 'groq_whisper' | 'sarvam_saarika';
 }
 
@@ -273,7 +332,7 @@ export interface IntegrationConnector extends SampleMetadata {
   id: string;
   name: string;
   protocol: string;
-  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected';
+  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected' | 'configured_unverified';
   scopes: string[];
   policyNotice: string;
   writeRequiresConfirmation: boolean;
@@ -484,7 +543,10 @@ export interface SupervisorDiagnosticsPayload {
 }
 
 export interface AppearanceConfig {
-  accent: 'cyan' | 'violet' | 'blue';
+  // Brand-first accents. 'gold' is the AYAT default (Champagne Gold #C5A46D);
+  // the rest are Appearance presets. NOTE: legacy values 'cyan'|'violet'|'blue'
+  // existed with mismatched colors (cyan rendered gold) — migrated in App.tsx.
+  accent: 'gold' | 'emerald' | 'ivory' | 'cyan' | 'violet' | 'blue';
   orbLayout: 'core_3d' | 'command_hud' | 'compact_orb' | 'avatar_core' | 'minimal';
   glowIntensity: 'low' | 'balanced' | 'high';
   particlesEnabled: boolean;
@@ -492,6 +554,9 @@ export interface AppearanceConfig {
   density: 'comfortable' | 'dense';
   reducedMotion: boolean;
   uiDirection: 'ltr' | 'rtl' | 'auto';
+  // Low-power mode: slower telemetry polls, hidden-tab polling paused.
+  // Persisted with the rest of appearance; defaults off (full fidelity).
+  lowPowerMode?: boolean;
 }
 
 export interface PersonaConfig {
@@ -842,6 +907,16 @@ export interface EvolutionOverviewPayload {
   runs: EngineeringRunItem[];
   lessons: EngineeringLessonItem[];
   releaseCandidates: ReleaseCandidateItem[];
+  pipeline?: {
+    paused: boolean;
+    weeklyEnabled: boolean;
+    intervalHours: number;
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+    activeRunId: string | null;
+    installedVersion: string;
+    lastOutcome: string | null;
+  };
   lastBackgroundScanAt: string | null;
 }
 

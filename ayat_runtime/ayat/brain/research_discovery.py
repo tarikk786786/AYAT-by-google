@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ayat.db.database import AyatDatabase
 from ayat.security.permissions import redact_secrets
 
-ALLOWED_RESEARCH_HOSTS = ("api.github.com", "hn.algolia.com")
+ALLOWED_RESEARCH_HOSTS = ("api.github.com", "hn.algolia.com", "duckduckgo.com")
 ALLOWED_OSS_LICENSES = {
     "MIT",
     "Apache-2.0",
@@ -29,6 +29,15 @@ ALLOWED_OSS_LICENSES = {
 }
 PAID_OR_PROPRIETARY_MARKERS = ("paid only", "enterprise license", "commercial subscription", "saas pricing")
 VALID_DECISIONS = ("pending", "approved_for_review", "deferred", "rejected")
+
+# Free, no-API-key web search endpoints for general research (RESEARCH-01/02).
+# DuckDuckGo HTML is used because it requires no key and returns source URLs for citations.
+WEB_SEARCH_ENDPOINTS = (
+    "https://duckduckgo.com/html/?q={query}",
+)
+
+_MAX_SEARCH_RESULTS = 8
+_MAX_SNIPPET_CHARS = 300
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -117,24 +126,38 @@ class ResearchDiscoveryService:
         finally:
             conn.close()
 
-    def _score_and_filter_repo(self, repo: Dict[str, Any], topic: str) -> Optional[Dict[str, Any]]:
+    def _evaluate_repo(
+        self, repo: Dict[str, Any], topic: str
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, str]]]:
+        full_name = str(repo.get("full_name") or repo.get("name") or "unknown/repo")
+        html_url = str(repo.get("html_url") or "")
         license_info = repo.get("license") or {}
         spdx = str(license_info.get("spdx_id") or "").strip()
+
+        def _reject(reason: str) -> Tuple[None, Dict[str, str]]:
+            return None, {
+                "id": f"disc-gh-{repo.get('id', uuid.uuid4().hex[:8])}",
+                "title": full_name,
+                "sourceUrl": html_url,
+                "license": spdx or "UNKNOWN",
+                "reason": reason,
+            }
+
         if spdx not in ALLOWED_OSS_LICENSES:
-            return None
+            return _reject(f"Unsupported or missing SPDX license: {spdx or 'NONE'}")
         if bool(repo.get("archived")) or bool(repo.get("private")):
-            return None
+            return _reject("Repository is archived or private")
 
         desc = str(repo.get("description") or "").strip()
         lower_desc = desc.lower()
-        if any(marker in lower_desc for marker in PAID_OR_PROPRIETARY_MARKERS):
-            return None
+        for marker in PAID_OR_PROPRIETARY_MARKERS:
+            if marker in lower_desc:
+                return _reject(f"Rejected paid/proprietary dependency marker: '{marker}'")
 
-        html_url = str(repo.get("html_url") or "")
         try:
             parsed_url = urllib.parse.urlparse(html_url)
         except ValueError:
-            return None
+            return _reject("Malformed repository URL")
         if (
             parsed_url.scheme != "https"
             or parsed_url.hostname != "github.com"
@@ -143,7 +166,7 @@ class ResearchDiscoveryService:
             or parsed_url.query
             or parsed_url.fragment
         ):
-            return None
+            return _reject("Blocked non-GitHub or untrusted HTTPS URL")
 
         stars = int(repo.get("stargazers_count") or 0)
         activity_bonus = 0
@@ -197,14 +220,24 @@ class ResearchDiscoveryService:
             "topic": topic,
             "createdAt": now,
             "updatedAt": now,
-        }
+        }, None
+
+    def _score_and_filter_repo(self, repo: Dict[str, Any], topic: str) -> Optional[Dict[str, Any]]:
+        accepted, _ = self._evaluate_repo(repo, topic)
+        return accepted
 
     def discover(self, topic: str = "silero vad piper tts fast mcp python") -> Dict[str, Any]:
-        """Queries GitHub Search & HN Algolia, applies OSS license & free-cost filters, persists in SQLite."""
+        """Queries GitHub Search & HN Algolia, applies OSS license & free-cost filters, deduplicates, and persists in SQLite."""
         clean_topic = topic.strip()[:140] or "local voice assistant python mcp"
         now = datetime.now(timezone.utc).isoformat()
         items: List[Dict[str, Any]] = []
+        rejected: List[Dict[str, str]] = []
         source_errors: List[str] = []
+        seen_urls: set[str] = set()
+        deduplicated_count = 0
+
+        existing_rows = self.list_discoveries(limit=100)
+        existing_urls = {str(r.get("sourceUrl") or "").rstrip("/").lower() for r in existing_rows if r.get("sourceUrl")}
 
         gh_headers: Dict[str, str] = {
             "Accept": "application/vnd.github+json",
@@ -222,9 +255,17 @@ class ResearchDiscoveryService:
             )
             for repo in gh_data.get("items") or []:
                 if isinstance(repo, dict):
-                    filtered = self._score_and_filter_repo(repo, clean_topic)
-                    if filtered:
-                        items.append(filtered)
+                    norm_url = str(repo.get("html_url") or "").rstrip("/").lower()
+                    if norm_url and (norm_url in seen_urls or norm_url in existing_urls):
+                        deduplicated_count += 1
+                        continue
+                    accepted, rej = self._evaluate_repo(repo, clean_topic)
+                    if accepted:
+                        if norm_url:
+                            seen_urls.add(norm_url)
+                        items.append(accepted)
+                    elif rej:
+                        rejected.append(rej)
         except Exception as exc:  # noqa: BLE001
             source_errors.append(f"GitHub Search: {redact_secrets(str(exc))}")
 
@@ -351,6 +392,22 @@ class ResearchDiscoveryService:
                 "status": "unavailable",
                 "error": "; ".join(source_errors),
                 "newDiscoveries": [],
+                "rejectedCandidates": rejected,
+                "deduplicatedCount": deduplicated_count,
+                "discoveries": persisted,
+            }
+
+        if not items:
+            return {
+                "ok": True,
+                "status": "no_upgrade_needed",
+                "topic": clean_topic,
+                "discoveredCount": 0,
+                "deduplicatedCount": deduplicated_count,
+                "rejectedCandidates": rejected,
+                "warnings": source_errors,
+                "message": "No upgrade needed: no new eligible OSS candidate outperformed existing baseline.",
+                "newDiscoveries": [],
                 "discoveries": persisted,
             }
 
@@ -359,7 +416,101 @@ class ResearchDiscoveryService:
             "status": "completed",
             "topic": clean_topic,
             "discoveredCount": len(items),
+            "deduplicatedCount": deduplicated_count,
+            "rejectedCandidates": rejected,
             "warnings": source_errors,
             "newDiscoveries": items,
             "discoveries": persisted,
+        }
+
+    # --- RESEARCH-01/02: general web search + citations --------------------
+
+    def _fetch_text(self, url: str, timeout_s: float = 10.0) -> Optional[str]:
+        """Fetch raw text from a URL with SSRF allowlist + no-redirect policy."""
+        ok, clean = validate_research_url(url)
+        if not ok:
+            return None
+        try:
+            req = urllib.request.Request(clean, headers={"User-Agent": "AYAT-Research/1.0"})
+            with self._opener.open(req, timeout=timeout_s) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _strip_html(html: str) -> str:
+        """Crude HTML-to-text stripper (no bs4 dependency — keeps AYAT dependency-light)."""
+        text = re.sub(r"<script.*?</script>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+        text = re.sub(r"<style.*?</style>", " ", text, flags=re.DOTALL | re.IGNORECASE)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = re.sub(r"&[a-z]+;", " ", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text
+
+    def search_web(self, query: str) -> Dict[str, Any]:
+        """Free general web search via DuckDuckGo HTML (no API key).
+
+        Returns result entries with title, url, and snippet — suitable for
+        grounding answers with citations. All hosts pass validate_research_url
+        (SSRF allowlist). Honestly reports unavailable when offline/blocked.
+        """
+        clean_query = query.strip()[:200] or "AYAT"
+        encoded = urllib.parse.quote(clean_query)
+        results: List[Dict[str, Any]] = []
+        errors: List[str] = []
+
+        url = WEB_SEARCH_ENDPOINTS[0].format(query=encoded)
+        html = self._fetch_text(url)
+        if html is None:
+            return {
+                "ok": False,
+                "status": "unavailable",
+                "error": "Web search unreachable (network blocked or DDG HTML changed).",
+                "results": [],
+                "citations": [],
+            }
+
+        # DuckDuckGo HTML result blocks: <a class="result__a" href="...">title</a>
+        # followed by <a class="result__snippet">...</a>
+        for m in re.finditer(
+            r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        ):
+            if len(results) >= _MAX_SEARCH_RESULTS:
+                break
+            raw_url = m.group(1)
+            title = self._strip_html(m.group(2))
+            snippet = self._strip_html(m.group(3))[:_MAX_SNIPPET_CHARS]
+            if not title or not raw_url:
+                continue
+            ok_url, clean_url = validate_research_url(raw_url)
+            if not ok_url:
+                continue
+            results.append(
+                {
+                    "title": redact_secrets(title),
+                    "url": clean_url,
+                    "snippet": redact_secrets(snippet),
+                }
+            )
+
+        citations = [f"[{i+1}] {r['title']} — {r['url']}" for i, r in enumerate(results)]
+        if not results:
+            return {
+                "ok": False,
+                "status": "unavailable",
+                "error": "Web search returned no usable results (search provider challenged or no results).",
+                "results": [],
+                "citations": [],
+                "warnings": errors,
+            }
+        return {
+            "ok": True,
+            "status": "completed",
+            "query": clean_query,
+            "results": results,
+            "citations": citations,
+            "warnings": errors,
+            "note": "Free DuckDuckGo HTML search; no API key; results may vary.",
         }

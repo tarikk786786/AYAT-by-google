@@ -152,13 +152,13 @@ export function CopilotDrawer({
             role="dialog"
             aria-modal="true"
             aria-label="AYAT Live Copilot & Runtime Inspector"
-            className="relative z-10 w-full max-w-md h-full bg-[#0B1012] border-s border-[#F7F2E7]/[0.1] flex flex-col shadow-2xl"
+            className="relative z-10 w-full max-w-md h-full bg-obsidian border-s border-ivory-warm/[0.1] flex flex-col shadow-2xl"
           >
-            <div className="h-14 px-4 border-b border-[#F7F2E7]/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <div className="h-14 px-4 border-b border-ivory-warm/[0.08] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="h-4 w-4 text-[#C5A46D] shrink-0" />
+                <Sparkles className="h-4 w-4 text-gold-champagne shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#F7F2E7] truncate">
+                  <div className="text-sm font-semibold text-ivory-warm truncate">
                     Copilot inspector
                   </div>
                   <div className="text-[11px] text-[#7E8B97] truncate">
@@ -186,10 +186,10 @@ export function CopilotDrawer({
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-2.5">
                   <div className="text-[10px] font-mono text-slate-500 uppercase flex items-center gap-1">
-                    <Cpu className="h-3 w-3 text-[#C5A46D]" />
+                    <Cpu className="h-3 w-3 text-gold-champagne" />
                     <span>Python PID</span>
                   </div>
-                  <div className="mt-1 font-mono text-[#F7F2E7] tabular-nums">
+                  <div className="mt-1 font-mono text-ivory-warm tabular-nums">
                     {systemHealth?.components?.pythonRuntime?.pid ?? '--'}
                   </div>
                   <StatusToneText tone={systemHealth?.pythonRuntimeOk ? 'healthy' : 'warning'}>
@@ -199,10 +199,10 @@ export function CopilotDrawer({
 
                 <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-2.5">
                   <div className="text-[10px] font-mono text-slate-500 uppercase flex items-center gap-1">
-                    <Activity className="h-3 w-3 text-[#C5A46D]" />
+                    <Activity className="h-3 w-3 text-gold-champagne" />
                     <span>Worker</span>
                   </div>
-                  <div className="mt-1 font-mono text-[#F7F2E7] tabular-nums">
+                  <div className="mt-1 font-mono text-ivory-warm tabular-nums">
                     {worker?.ticks ?? 0} ticks
                   </div>
                   <StatusToneText tone={worker?.running ? 'healthy' : 'muted'}>
@@ -215,7 +215,7 @@ export function CopilotDrawer({
                     <Database className="h-3 w-3 text-emerald-400" />
                     <span>SQLite DB</span>
                   </div>
-                  <div className="mt-1 font-mono text-[#F7F2E7] tabular-nums">
+                  <div className="mt-1 font-mono text-ivory-warm tabular-nums">
                     v{systemHealth?.schemaVersion ?? '--'}
                   </div>
                   <StatusToneText
@@ -264,13 +264,13 @@ export function CopilotDrawer({
             <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
               {turns.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-2">
-                  <Bot className="h-7 w-7 text-[#C5A46D]/80" />
-                  <div className="text-xs font-medium text-[#F7F2E7]">
+                  <Bot className="h-7 w-7 text-gold-champagne/80" />
+                  <div className="text-xs font-medium text-ivory-warm">
                     Contextual AYAT Runtime Copilot
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     Streams directly from the Python AI Brain with SQLite FTS5 memory context on the{' '}
-                    <span className="text-[#C5A46D] font-mono">copilot</span> session thread.
+                    <span className="text-gold-champagne font-mono">copilot</span> session thread.
                   </p>
                 </div>
               ) : (
@@ -279,7 +279,7 @@ export function CopilotDrawer({
                     key={turn.id}
                     className={`rounded-lg p-3 text-xs border ${
                       turn.role === 'user'
-                        ? 'bg-[#103B36]/45 border-[#C5A46D]/35 text-[#F7F2E7] ms-6'
+                        ? 'bg-emerald-deep/45 border-gold-champagne/35 text-ivory-warm ms-6'
                         : turn.role === 'system'
                           ? 'bg-amber-500/10 border-amber-400/25 text-amber-200'
                           : 'bg-[#141A1D] border-white/[0.08] text-slate-200 me-6'
@@ -313,7 +313,7 @@ export function CopilotDrawer({
                       onClick={() => setLanguage(l)}
                       className={`px-2 py-0.5 rounded font-mono uppercase cursor-pointer ${
                         language === l
-                          ? 'bg-[#103B36] text-[#F7F2E7]'
+                          ? 'bg-emerald-deep text-ivory-warm'
                           : 'text-slate-500 hover:text-slate-300'
                       }`}
                     >

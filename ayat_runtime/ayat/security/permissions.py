@@ -26,6 +26,9 @@ SECRET_PATTERNS = [
     re.compile(r"\bgsk_[A-Za-z0-9]{16,}\b"),
     re.compile(r"\bvcp_[A-Za-z0-9]{16,}\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b", re.IGNORECASE),
+    re.compile(r"\b(?:password|passwd|pwd|api[_-]?key|secret(?:[_-]?key)?)\b\s*[:=]\s*\S+", re.IGNORECASE),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 ]
 
 CONSEQUENTIAL_TIERS = {"external", "irreversible", "admin"}

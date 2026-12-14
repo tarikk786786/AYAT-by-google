@@ -25,9 +25,12 @@ const STATE_COLOR: Record<VoiceState, string> = {
 };
 
 const ACCENT_HEX: Record<AppearanceConfig['accent'], string> = {
-  cyan: '#C5A46D',
-  violet: '#34d399',
-  blue: '#E5C98B',
+  gold: '#C5A46D', // Champagne Gold — AYAT brand default
+  emerald: '#2D8C78',
+  ivory: '#F7F2E7',
+  cyan: '#C5A46D', // legacy persisted value (rendered gold)
+  violet: '#34d399', // legacy persisted value
+  blue: '#E5C98B', // legacy persisted value
 };
 
 export function VoiceVisualizer({

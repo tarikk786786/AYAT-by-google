@@ -49,6 +49,7 @@ interface VoiceLabScreenProps {
   onAudioLevelChange: (level: number) => void;
   appearance: AppearanceConfig;
   voiceStatus: VoiceStatusPayload | null;
+  activeSessionId?: string;
   runtimeConfig?: DynamicAppConfig | null;
   onTriggerBargeIn: () => Promise<void>;
   onRefreshVoiceStatus: () => Promise<void>;
@@ -126,6 +127,7 @@ export function VoiceLabScreen({
   onAudioLevelChange,
   appearance,
   voiceStatus,
+  activeSessionId = 'primary',
   runtimeConfig,
   onTriggerBargeIn,
   onRefreshVoiceStatus,
@@ -313,8 +315,6 @@ export function VoiceLabScreen({
   const localTtsReadyFor = (language: SpokenLanguage) => {
     const tts = voiceStatus?.speech?.tts;
     if (language === 'urdu') return Boolean(tts?.urduReady);
-    if (language === 'english') return Boolean(tts?.englishReady);
-    if (language === 'hindi') return Boolean(tts?.hindiReady);
     return Boolean(tts?.hinglishReady);
   };
 
@@ -480,69 +480,16 @@ export function VoiceLabScreen({
       return;
     }
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setVoiceConversationStatus('Speech output is not supported in this browser.');
-      setMicError('Local Piper is not ready, and this browser does not provide speech synthesis.');
-      processingVoiceRef.current = false;
-      onSetVoiceState('error');
-      scheduleRecognitionRestart();
-      return;
-    }
-
-    const synth = window.speechSynthesis;
-    synth.cancel();
-    const utterance = new SpeechSynthesisUtterance(cleanText);
     const language = spokenLanguageRef.current;
-    const targetPrefix = language === 'urdu' ? 'ur' : 'hi';
-    const voices = synth.getVoices();
-    const preferredVoice =
-      voices.find((voice) => voice.lang.toLowerCase().startsWith(targetPrefix)) ??
-      (language === 'hinglish'
-        ? voices.find((voice) => voice.lang.toLowerCase().startsWith('en-in'))
-        : undefined);
-    utterance.lang = language === 'urdu' ? 'ur-PK' : 'hi-IN';
-    if (preferredVoice) utterance.voice = preferredVoice;
-    utterance.rate = 0.96;
-    utterance.pitch = 1.04;
-
-    utterance.onstart = () => {
-      speakingRef.current = true;
-      setSpeakingPreview(true);
-      setVoiceConversationStatus(
-        preferredVoice
-          ? 'Speaking · browser fallback · ' + preferredVoice.name
-          : 'Speaking · browser fallback voice, not local Piper',
-      );
-      onSetVoiceState('speaking');
-    };
-    utterance.onend = () => {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setSpeakingPreview(false);
-      onSetVoiceState(micActiveRef.current ? 'completed' : 'idle');
-      setVoiceConversationStatus('Reply spoken · listening again');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    };
-    utterance.onerror = (event) => {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setSpeakingPreview(false);
-      setVoiceConversationStatus('Speech output failed: ' + (event.error || 'unknown error'));
-      setMicError('AYAT received a reply but the browser could not play it. Check speaker output and browser audio permissions.');
-      onSetVoiceState('error');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    };
-
-    try {
-      synth.speak(utterance);
-      setVoiceConversationStatus('Preparing speech output…');
-    } catch (err) {
-      speakingRef.current = false;
-      processingVoiceRef.current = false;
-      setVoiceConversationStatus('Speech output failed: ' + (err instanceof Error ? err.message : String(err)));
-      onSetVoiceState('error');
-      if (micActiveRef.current) scheduleRecognitionRestart();
-    }
+    const missingLabel =
+      language === 'urdu'
+        ? 'Local Urdu feminine Piper voice (ur_PK-aegis_female-medium.onnx) is not configured/ready.'
+        : 'Local Hinglish feminine Piper voice (hi_IN-priyamvada-medium.onnx) is not configured/ready.';
+    setVoiceConversationStatus(`${missingLabel} Browser speech fallback is disabled on the normal local conversation path.`);
+    setMicError(`${missingLabel} Install/enable the approved local Piper voice model in Voice Lab instead of browser speech.`);
+    processingVoiceRef.current = false;
+    onSetVoiceState('error');
+    if (micActiveRef.current) resumeListeningAfterReply();
   };
 
   const sendTranscriptToBrain = async (transcript: string) => {
@@ -574,7 +521,7 @@ export function VoiceLabScreen({
         {
           message: cleanTranscript,
           language: spokenLanguageRef.current,
-          sessionId: 'primary',
+          sessionId: activeSessionId,
         },
         {
           onDelta: (delta) => {
@@ -743,7 +690,7 @@ export function VoiceLabScreen({
       recognitionWindow.SpeechRecognition ?? recognitionWindow.webkitSpeechRecognition;
     if (!useLocalStt && !Recognition) {
       setMicError(
-        'Local Faster-Whisper is not ready, and browser speech recognition is not supported here. Configure the local Whisper model or open AYAT in current Chrome or Edge.',
+        'Local Faster-Whisper is not ready, and this app cannot use browser speech recognition. Configure a local Whisper model to enable listening.',
       );
       setVoiceConversationStatus('Local STT unavailable · browser speech recognition unavailable.');
       return;
@@ -764,8 +711,10 @@ export function VoiceLabScreen({
         ? { deviceId: { exact: selectedMicId } }
         : true;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      streamRef.current = stream;
       await refreshDevices();
       const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
       await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -773,8 +722,6 @@ export function VoiceLabScreen({
       analyser.smoothingTimeConstant = 0.72;
       source.connect(analyser);
 
-      streamRef.current = stream;
-      audioCtxRef.current = ctx;
       setSampleRate(ctx.sampleRate);
 
       if (useLocalStt) {
@@ -988,10 +935,13 @@ export function VoiceLabScreen({
       audioCtxRef.current?.close().catch(() => {});
       audioCtxRef.current = null;
       setMicActive(false);
+      const micDenied = err instanceof DOMException && err.name === 'NotAllowedError';
       setMicError(
-        err instanceof Error
-          ? 'Browser mic/speech engine unavailable: ' + err.message
-          : 'Unable to start browser microphone and speech recognition.',
+        micDenied
+          ? 'Microphone access was denied. Allow it in AYAT and check your system microphone privacy settings, then try again.'
+          : err instanceof Error
+            ? 'Microphone or speech recognition could not start: ' + err.message
+            : 'Unable to start the microphone and speech recognition.',
       );
       setVoiceConversationStatus('Microphone or speech engine failed to start.');
       onSetVoiceState('error');
@@ -1504,8 +1454,6 @@ export function VoiceLabScreen({
                   }
                 >
                   <option value="hinglish">Hinglish (Hindi-English Code-Switching)</option>
-                  <option value="hindi">Hindi</option>
-                  <option value="english">English (Indian girl voice)</option>
                   <option value="urdu">Urdu (Script + Roman Urdu)</option>
                 </SelectInput>
               </label>
@@ -1518,7 +1466,7 @@ export function VoiceLabScreen({
                     setVad({ ...vad, ttsProvider: e.target.value as VadSettings['ttsProvider'] })
                   }
                 >
-                  <option value="piper_urdu">
+                  <option value="piper_local">
                     Piper local · {voiceStatus?.speech?.tts?.urduReady || voiceStatus?.speech?.tts?.hinglishReady ? 'voice ready' : 'voice not configured'}
                   </option>
                   <option value="edge_tts">Edge TTS · cloud network voice, not local Piper</option>

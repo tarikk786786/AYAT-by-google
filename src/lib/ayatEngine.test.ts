@@ -5,10 +5,13 @@ import { DEFAULT_PROVIDER_CATALOG } from '../data/registryCatalog.ts';
 import { computeRms } from './audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
+  assertActionAllowedForMode,
   mergeCanonicalEvents,
   redactSecrets,
   requiresExplicitApproval,
   selectProviderForCapability,
+  setActiveConnectionContext,
+  streamChatMessage,
   transitionVoiceState,
   validateSpokenLanguage,
   validateVadSettings,
@@ -48,11 +51,11 @@ test('92-phase tracker preserves exact numbering 1..92 with Phase 91 optional an
   assert.equal(phase92?.buildTimeOnly, true);
 });
 
-test('Spoken-language contract permits Hinglish, Hindi, English and Urdu', () => {
+test('Spoken-language contract permits Hinglish and Urdu only', () => {
   assert.equal(validateSpokenLanguage('hinglish').valid, true);
   assert.equal(validateSpokenLanguage('Urdu').valid, true);
-  assert.equal(validateSpokenLanguage('hindi').valid, true);
-  assert.equal(validateSpokenLanguage('english').valid, true);
+  assert.equal(validateSpokenLanguage('hindi').valid, false);
+  assert.equal(validateSpokenLanguage('english').valid, false);
   assert.equal(validateSpokenLanguage('arabic').valid, false);
   assert.equal(validateSpokenLanguage('odia').valid, false);
 });
@@ -301,7 +304,7 @@ test('Dynamic app config and 24-variable accountability matrix hydrate cleanly w
     OPENROUTER_API_KEY: 'sk-or-v1-synthetic-secret-value-never-leak',
   };
   const cfg = loadDynamicAppConfig(fakeEnv);
-  assert.equal(loadDynamicAppConfig({}).defaultTtsProvider, 'piper_urdu');
+  assert.equal(loadDynamicAppConfig({}).defaultTtsProvider, 'piper_local');
   assert.equal(cfg.assistantName, 'AYAT');
   assert.equal(resolveAssistantIdentity('DAZY'), 'AYAT');
   assert.equal(resolveWakeWordPhrase('Hey Dazy'), 'Hey Ayat');
@@ -353,8 +356,11 @@ test('Registry catalog loads cleanly with zero sample/mock studio artifacts and 
 
   setOwnerSessionToken('test-owner-token-123');
   assert.equal(getOwnerSessionToken(), 'test-owner-token-123');
-  assert.ok(getAuthenticatedSseUrl('/api/gateway/events').includes('token=test-owner-token-123'));
-  assert.ok(getAuthenticatedWsUrl('/api/gateway/ws').includes('token=test-owner-token-123'));
+  // Tokens must never travel in URLs (logs/history leak). Auth rides the
+  // Authorization header on fetch-based SSE; WS upgrade is refused when
+  // the vault is active and the Studio falls back to fetch SSE.
+  assert.ok(!getAuthenticatedSseUrl('/api/gateway/events').includes('test-owner-token-123'));
+  assert.ok(!getAuthenticatedWsUrl('/api/gateway/ws').includes('test-owner-token-123'));
   setOwnerSessionToken(null);
   assert.equal(getOwnerSessionToken(), null);
 });
@@ -403,4 +409,107 @@ test('Emotion expression engine maps known moods, persona states, and unknown ID
   assert.equal(avatarModeHonestyLabel('rigged').includes('not present'), true);
 });
 
+test('Connection mode routing blocks preview and unconfigured paired_remote actions', () => {
+  assert.equal(assertActionAllowedForMode({ mode: 'preview', pairedUrl: '' }).ok, false);
+  assert.equal(assertActionAllowedForMode({ mode: 'paired_remote', pairedUrl: '' }).ok, false);
+  assert.equal(
+    assertActionAllowedForMode({ mode: 'paired_remote', pairedUrl: 'https://ayat.example.ts.net' }).ok,
+    true,
+  );
+  assert.equal(assertActionAllowedForMode({ mode: 'local', pairedUrl: '' }).ok, true);
+});
 
+test('streamChatMessage preserves partial text on premature close and separates cancellation', async () => {
+  const originalFetch = globalThis.fetch;
+  setActiveConnectionContext({ mode: 'local', status: 'connected' });
+  try {
+    globalThis.fetch = (async () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: delta\ndata: {"text":"Assalamu ","providerId":"gemini","model":"gemini-2.5-flash"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+
+    let partial = '';
+    let interruptedReason = '';
+    await streamChatMessage(
+      { message: 'hi', language: 'hinglish' },
+      {
+        onDelta: (d) => {
+          partial += d.text;
+        },
+        onInterrupted: (r) => {
+          interruptedReason = r;
+        },
+      },
+    );
+    assert.equal(partial, 'Assalamu ');
+    assert.equal(interruptedReason.includes('closed before completion'), true);
+
+    const ac = new AbortController();
+    globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      })) as typeof fetch;
+
+    let cancelled = false;
+    const pending = streamChatMessage(
+      { message: 'hi', language: 'hinglish' },
+      {
+        onCancelled: () => {
+          cancelled = true;
+        },
+      },
+      ac.signal,
+    );
+    ac.abort();
+    await pending;
+    assert.equal(cancelled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+
+
+test('chat streams report exactly one terminal outcome and preserve streamed text', async (t) => {
+  const scenarios = [
+    {
+      name: 'partial stream closes',
+      ending: '',
+      expected: ['delta:partial', 'error:Connection closed before the reply was complete.'],
+    },
+    {
+      name: 'terminal reply uses CRLF framing',
+      ending: 'event: done\r\ndata: {"assistantMessage":{"content":"complete"}}\r\n\r\n',
+      expected: ['delta:partial', 'done:complete'],
+    },
+    {
+      name: 'server sends a terminal error',
+      ending: 'event: error\ndata: {"error":"runtime unavailable"}\n\n',
+      expected: ['delta:partial', 'error:runtime unavailable'],
+    },
+  ];
+  for (const { name, ending, expected } of scenarios) {
+    await t.test(name, async (subtest) => {
+      subtest.mock.method(globalThis, 'fetch', async () =>
+        new Response('event: delta\ndata: {"text":"partial"}\n\n' + ending),
+      );
+      const events: string[] = [];
+      await streamChatMessage({ message: 'hello', language: 'hinglish' }, {
+        onDelta: ({ text }) => events.push('delta:' + text),
+        onDone: ({ assistantMessage }) => events.push('done:' + assistantMessage.content),
+        onError: (message) => events.push('error:' + message),
+        onCancelled: () => events.push('cancelled'),
+      });
+      assert.deepEqual(events, expected);
+    });
+  }
+});

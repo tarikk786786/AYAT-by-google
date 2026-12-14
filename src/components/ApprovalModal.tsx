@@ -20,7 +20,7 @@ export function ApprovalModal({ request, onApprove, onReject, onClose }: Approva
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-[#12181B] border border-amber-400/30 shadow-2xl p-5 space-y-4"
+        className="w-full max-w-lg rounded-2xl bg-surface border border-amber-400/30 shadow-2xl p-5 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -29,7 +29,7 @@ export function ApprovalModal({ request, onApprove, onReject, onClose }: Approva
               <ShieldAlert className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-[#F7F2E7]">
+              <h2 className="text-base font-semibold text-ivory-warm">
                 Approval required
               </h2>
               <p className="text-xs text-amber-300">
@@ -41,14 +41,14 @@ export function ApprovalModal({ request, onApprove, onReject, onClose }: Approva
             type="button"
             onClick={onClose}
             aria-label="Close approval modal"
-            className="p-1 text-slate-400 hover:text-[#F7F2E7] cursor-pointer"
+            className="p-1 text-slate-400 hover:text-ivory-warm cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="rounded-lg bg-[#0E1315] border border-white/[0.08] p-3.5 space-y-2 text-sm">
-          <div className="font-medium text-[#F7F2E7]">{request.title}</div>
+          <div className="font-medium text-ivory-warm">{request.title}</div>
           <p className="text-slate-400 text-xs leading-relaxed">{request.description}</p>
           <div className="pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-2 text-xs">
             <div>
@@ -74,7 +74,7 @@ export function ApprovalModal({ request, onApprove, onReject, onClose }: Approva
           <button
             type="button"
             onClick={() => onApprove(request.id)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold bg-[#C5A46D] text-[#0E1315] hover:bg-[#D4B47D] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold bg-gold-champagne text-[#0E1315] hover:bg-[#D4B47D] cursor-pointer"
           >
             <Check className="h-3.5 w-3.5" />
             <span>Approve action</span>

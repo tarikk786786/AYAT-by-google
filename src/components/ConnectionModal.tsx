@@ -11,13 +11,7 @@ interface ConnectionModalProps {
   localUrl: string;
   pairedUrl: string;
   runtimeNotice: string;
-  onUpdateConnection: (update: {
-    mode: ConnectionMode;
-    status: ConnectionStatus;
-    localUrl?: string;
-    pairedUrl?: string;
-    message?: string;
-  }) => void;
+  onRefreshGateway: () => void;
 }
 
 export function ConnectionModal({
@@ -28,7 +22,7 @@ export function ConnectionModal({
   localUrl,
   pairedUrl,
   runtimeNotice,
-  onUpdateConnection,
+  onRefreshGateway,
 }: ConnectionModalProps) {
   const [draftLocalUrl, setDraftLocalUrl] = useState(localUrl);
   const [draftPairedUrl, setDraftPairedUrl] = useState(pairedUrl);
@@ -44,13 +38,7 @@ export function ConnectionModal({
       const target = mode === 'local' ? draftLocalUrl : draftPairedUrl;
       const result = await probeAyatRuntime(target, mode);
       setProbeFeedback(result.message);
-      onUpdateConnection({
-        mode,
-        status: result.status,
-        localUrl: draftLocalUrl,
-        pairedUrl: draftPairedUrl,
-        message: result.message,
-      });
+
     } catch (err) {
       setProbeFeedback(err instanceof Error ? err.message : 'Probe failed');
     } finally {
@@ -72,40 +60,40 @@ export function ConnectionModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-[#F7F2E7]">
+            <h2 className="text-base font-semibold text-ivory-warm">
               AYAT Runtime Connection Modes
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              AYAT Python remains the single authoritative engine. Choose how Studio connects.
+              Studio runs actions through its current gateway. Use probes to check other endpoints.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close connection settings"
-            className="p-1 text-slate-400 hover:text-[#F7F2E7] cursor-pointer"
+            className="p-1 text-slate-400 hover:text-ivory-warm cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="rounded-lg bg-[#0E1315] border border-white/[0.08] p-3 text-xs text-slate-300 leading-relaxed">
-          <span className="font-mono text-[#C5A46D]">GATEWAY NOTICE:</span> {runtimeNotice}
+          <span className="font-mono text-gold-champagne">GATEWAY NOTICE:</span> {runtimeNotice}
         </div>
 
         {/* Mode A */}
         <div className="rounded-lg bg-[#0E1315] border border-white/[0.08] p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Laptop className="h-4 w-4 text-[#C5A46D]" />
-              <span className="text-sm font-medium text-[#F7F2E7]">
+              <Laptop className="h-4 w-4 text-gold-champagne" />
+              <span className="text-sm font-medium text-ivory-warm">
                 Mode A — Local AYAT (Loopback Primary)
               </span>
             </div>
             <span className="text-[11px] font-mono text-slate-400">127.0.0.1 only</span>
           </div>
           <p className="text-xs text-slate-400">
-            Authenticated loopback bridge to your running Windows/desktop AYAT Python daemon.
+            Check the health endpoint of a separate AYAT runtime on this computer.
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -113,13 +101,13 @@ export function ConnectionModal({
               value={draftLocalUrl}
               onChange={(e) => setDraftLocalUrl(e.target.value)}
               aria-label="Local AYAT Loopback URL"
-              className="flex-1 rounded-md bg-[#141A1D] border border-white/[0.1] px-3 py-1.5 text-xs font-mono text-[#F7F2E7] focus:outline-none focus:border-[#C5A46D]"
+              className="flex-1 rounded-md bg-[#141A1D] border border-white/[0.1] px-3 py-1.5 text-xs font-mono text-ivory-warm focus:outline-none focus:border-gold-champagne"
             />
             <button
               type="button"
               disabled={probing}
               onClick={() => handleProbe('local')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#C5A46D] px-3.5 py-1.5 text-xs font-semibold text-[#0E1315] hover:bg-[#D4B47D] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-gold-champagne px-3.5 py-1.5 text-xs font-semibold text-[#0E1315] hover:bg-[#D4B47D] disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${probing ? 'animate-spin' : ''}`} />
               <span>Probe Local Host</span>
@@ -132,15 +120,14 @@ export function ConnectionModal({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-emerald-400" />
-              <span className="text-sm font-medium text-[#F7F2E7]">
+              <span className="text-sm font-medium text-ivory-warm">
                 Mode B — Secure Paired Remote Access
               </span>
             </div>
             <span className="text-[11px] font-mono text-slate-400">HTTPS/WSS Relay</span>
           </div>
           <p className="text-xs text-slate-400">
-            Outbound paired relay with short-lived tokens, device revocation, and audit logging.
-            Never expose raw desktop control directly on the public internet.
+            Check whether the configured relay is reachable. Remote execution from Studio is unavailable.
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -149,13 +136,13 @@ export function ConnectionModal({
               onChange={(e) => setDraftPairedUrl(e.target.value)}
               placeholder="https://relay.your-ayat-domain.example"
               aria-label="Paired Remote Relay URL"
-              className="flex-1 rounded-md bg-[#141A1D] border border-white/[0.1] px-3 py-1.5 text-xs font-mono text-[#F7F2E7] placeholder:text-slate-600 focus:outline-none focus:border-[#C5A46D]"
+              className="flex-1 rounded-md bg-[#141A1D] border border-white/[0.1] px-3 py-1.5 text-xs font-mono text-ivory-warm placeholder:text-slate-600 focus:outline-none focus:border-gold-champagne"
             />
             <button
               type="button"
               disabled={probing || !draftPairedUrl.trim()}
               onClick={() => handleProbe('paired_remote')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-[#F7F2E7] hover:bg-white/[0.14] disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-ivory-warm hover:bg-white/[0.14] disabled:opacity-40 cursor-pointer"
             >
               <span>Probe Relay</span>
             </button>
@@ -168,25 +155,20 @@ export function ConnectionModal({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               <span className="text-sm font-medium text-slate-100">
-                Mode C — Cloud Gateway + Python Daemon
+                Current Gateway and Python Runtime
               </span>
             </div>
             <p className="text-xs text-slate-400">
               AI chat, SQLite FTS5 memory, task orchestration, schedules, and backups run live in
-              the Express + Python daemon. Windows OS automation activates when Mode A is paired.
+              the current Express gateway and its Python daemon.
             </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              onUpdateConnection({
-                mode: 'preview',
-                status: 'disconnected',
-              })
-            }
+            onClick={onRefreshGateway}
             className="shrink-0 rounded-md px-3 py-1.5 text-xs font-mono bg-white/[0.07] text-slate-200 ring-1 ring-white/[0.1] hover:bg-white/[0.12] cursor-pointer"
           >
-            Use Gateway Mode
+            Refresh Gateway Status
           </button>
         </div>
 

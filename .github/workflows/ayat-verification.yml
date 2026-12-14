@@ -60,11 +60,71 @@ jobs:
       - name: Compile Python runtime
         run: python -m compileall -q ayat_runtime
 
-      - name: Install NumPy for local audio decode tests
-        run: python -m pip install "numpy>=1.26.4"
+      - name: Install dependencies for graph, voice and browser tests
+        run: |
+          python -m pip install "numpy>=1.26.4" "langgraph==0.2.73" "langgraph-checkpoint-sqlite>=2,<3" onnxruntime playwright
+          python -m playwright install --with-deps chromium
 
       - name: Python backend unit and regression tests
         env:
           PYTHONPATH: ${{ github.workspace }}/ayat_runtime
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -m unittest discover -s ayat_runtime/tests -v
+
+  windows-packaging:
+    name: Windows EXE packaging, readiness, restart and clean shutdown
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Node dependencies & build Studio bundle
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Install Python runtime requirements
+        run: python -m pip install "numpy>=1.26.4"
+
+      - name: Compile Windows desktop launcher (AYAT.exe)
+        shell: powershell
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /out:AYAT.exe scripts\AyatLauncher.cs
+          if (!(Test-Path AYAT.exe)) { throw "AYAT.exe was not produced" }
+
+      - name: Verify gateway readiness, restart, and clean child shutdown
+        shell: powershell
+        run: |
+          $env:PORT = "3199"
+          $env:NODE_ENV = "production"
+          $env:AYAT_LOOPBACK_ONLY = "1"
+          $env:AYAT_PYTHON = (Get-Command python).Source
+          $proc = Start-Process -FilePath "node.exe" -ArgumentList "--import tsx server.ts" -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              if (Test-Path ".local-tls/cert.pem") {
+                $env:NODE_EXTRA_CA_CERTS = (Resolve-Path ".local-tls/cert.pem").Path
+                node -e "fetch('https://127.0.0.1:3199/api/health/ready',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok || (await r.json()).status!=='ready') process.exit(1)}).catch(()=>process.exit(1))"
+                if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) { throw "AYAT gateway did not reach /api/health/ready" }
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              taskkill /PID $proc.Id /T /F | Out-Null
+            }
+          }

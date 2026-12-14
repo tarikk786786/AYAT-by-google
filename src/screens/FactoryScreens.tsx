@@ -238,8 +238,8 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
     <div className="space-y-4 pb-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[#F7F2E7] flex items-center gap-2">
-            <Factory className="h-5 w-5 text-[#C5A46D]" />
+          <h1 className="text-xl font-semibold tracking-tight text-ivory-warm flex items-center gap-2">
+            <Factory className="h-5 w-5 text-gold-champagne" />
             {heading}
           </h1>
           <p className="mt-1 text-sm text-[#9AA5B1] max-w-3xl">
@@ -284,19 +284,19 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Panel className="p-3">
           <div className="text-[10px] uppercase tracking-[0.14em] text-[#7E8B97]">Proposals</div>
-          <div className="mt-1 text-2xl font-semibold text-[#F7F2E7]">{overview?.counts.proposals ?? '—'}</div>
+          <div className="mt-1 text-2xl font-semibold text-ivory-warm">{overview?.counts.proposals ?? '—'}</div>
         </Panel>
         <Panel className="p-3">
           <div className="text-[10px] uppercase tracking-[0.14em] text-[#7E8B97]">Capabilities</div>
-          <div className="mt-1 text-2xl font-semibold text-[#F7F2E7]">{overview?.counts.capabilities ?? '—'}</div>
+          <div className="mt-1 text-2xl font-semibold text-ivory-warm">{overview?.counts.capabilities ?? '—'}</div>
         </Panel>
         <Panel className="p-3">
           <div className="text-[10px] uppercase tracking-[0.14em] text-[#7E8B97]">Missions</div>
-          <div className="mt-1 text-2xl font-semibold text-[#F7F2E7]">{overview?.counts.missions ?? '—'}</div>
+          <div className="mt-1 text-2xl font-semibold text-ivory-warm">{overview?.counts.missions ?? '—'}</div>
         </Panel>
         <Panel className="p-3">
           <div className="text-[10px] uppercase tracking-[0.14em] text-[#7E8B97]">Sandbox</div>
-          <div className="mt-1 text-sm font-medium text-[#F7F2E7]">
+          <div className="mt-1 text-sm font-medium text-ivory-warm">
             <StatusToneText tone={overview?.sandbox.available ? 'healthy' : 'warning'}>
               {overview?.sandbox.status ?? 'unknown'}
             </StatusToneText>
@@ -462,12 +462,12 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                     key={p.id}
                     type="button"
                     onClick={() => setSelectedId(p.id)}
-                    className={`w-full text-start px-4 py-3 hover:bg-[#F7F2E7]/[0.03] ${
-                      selectedId === p.id ? 'bg-[#103B36]/35' : ''
+                    className={`w-full text-start px-4 py-3 hover:bg-ivory-warm/[0.03] ${
+                      selectedId === p.id ? 'bg-emerald-deep/35' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="font-medium text-[#F7F2E7] truncate">{p.title}</div>
+                      <div className="font-medium text-ivory-warm truncate">{p.title}</div>
                       <StatusToneText tone={toneForStatus(p.status)}>{p.status}</StatusToneText>
                     </div>
                     <div className="mt-1 text-[11px] font-mono text-[#7E8B97]">
@@ -591,7 +591,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                 executionStatus={selected.executionStatus} · executionAllowed={String(selected.executionAllowed)}
               </p>
               {selected.build && (
-                <div className="rounded-lg border border-[#F7F2E7]/10 bg-[#0E1315] p-3 space-y-1">
+                <div className="rounded-lg border border-ivory-warm/10 bg-[#0E1315] p-3 space-y-1">
                   <div className="text-xs uppercase tracking-wider text-[#7E8B97]">Build</div>
                   <div className="font-mono text-xs">{selected.build.buildId}</div>
                   <StatusToneText tone={toneForStatus(selected.build.status)}>{selected.build.status}</StatusToneText>
@@ -610,7 +610,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
               {!selected.verification ? (
                 <EmptyState title="No verification yet" description="Start a build to generate a quality-gate report." />
               ) : (
-                <div className="rounded-lg border border-[#F7F2E7]/10 bg-[#0E1315] p-3 space-y-2">
+                <div className="rounded-lg border border-ivory-warm/10 bg-[#0E1315] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-sm">
                     <span className="font-mono text-xs text-[#7E8B97]">{selected.verification.reportId}</span>
                     <StatusToneText tone={toneForStatus(selected.verification.overall)}>
@@ -631,7 +631,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                           <ShieldAlert className="h-3.5 w-3.5 text-amber-400 mt-0.5" />
                         )}
                         <span>
-                          <span className="font-medium text-[#F7F2E7]">{step.id}</span>{' '}
+                          <span className="font-medium text-ivory-warm">{step.id}</span>{' '}
                           <StatusToneText tone={toneForStatus(step.status)}>{step.status}</StatusToneText>
                         </span>
                       </li>
@@ -704,7 +704,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                   <div key={cap.id} className="px-4 py-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="font-medium text-[#F7F2E7]">{cap.name}</div>
+                        <div className="font-medium text-ivory-warm">{cap.name}</div>
                         <div className="text-[11px] font-mono text-[#7E8B97]">
                           {cap.id} · {cap.category} · live={String(cap.live)}
                         </div>
@@ -756,7 +756,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
               apps.map((app) => (
                 <div key={String(app.id)} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-medium text-[#F7F2E7]">{String(app.title ?? app.id)}</div>
+                    <div className="font-medium text-ivory-warm">{String(app.title ?? app.id)}</div>
                     <div className="text-[11px] font-mono text-[#7E8B97]">
                       {String(app.id)} · v{String(app.version ?? 1)}
                     </div>
@@ -780,7 +780,7 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                 missions.map((m) => (
                   <div key={m.id} className="px-4 py-3">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-sm font-medium text-[#F7F2E7]">{m.summary}</div>
+                      <div className="text-sm font-medium text-ivory-warm">{m.summary}</div>
                       <StatusToneText tone={toneForStatus(m.status)}>{m.status}</StatusToneText>
                     </div>
                     <div className="mt-1 text-[11px] font-mono text-[#7E8B97]">
@@ -829,10 +829,10 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
                 Compile contract
               </Button>
             </form>
-            <div className="border-t border-[#F7F2E7]/[0.06] divide-y divide-[#F7F2E7]/[0.06] max-h-64 overflow-y-auto">
+            <div className="border-t border-ivory-warm/[0.06] divide-y divide-[#F7F2E7]/[0.06] max-h-64 overflow-y-auto">
               {contracts.map((c) => (
                 <div key={c.id} className="px-4 py-2 text-xs">
-                  <div className="font-medium text-[#F7F2E7]">{c.objective}</div>
+                  <div className="font-medium text-ivory-warm">{c.objective}</div>
                   <div className="font-mono text-[#7E8B97]">
                     {c.id} · validated={String(c.validated)} · dispatchAllowed={String(c.dispatchAllowed)}
                   </div>
@@ -862,15 +862,15 @@ export function FactoryScreens({ mode, connectionStatus, onNavigate }: FactorySc
             ) : (
               <>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg border border-[#F7F2E7]/10 p-3">
+                  <div className="rounded-lg border border-ivory-warm/10 p-3">
                     <div className="text-[10px] uppercase text-[#7E8B97]">Failures</div>
                     <div className="text-xl font-semibold">{recovery.failureCount}</div>
                   </div>
-                  <div className="rounded-lg border border-[#F7F2E7]/10 p-3">
+                  <div className="rounded-lg border border-ivory-warm/10 p-3">
                     <div className="text-[10px] uppercase text-[#7E8B97]">Blocked proposals</div>
                     <div className="text-xl font-semibold">{recovery.blockedProposalCount}</div>
                   </div>
-                  <div className="rounded-lg border border-[#F7F2E7]/10 p-3">
+                  <div className="rounded-lg border border-ivory-warm/10 p-3">
                     <div className="text-[10px] uppercase text-[#7E8B97]">Escalation</div>
                     <div className="text-sm font-medium">{recovery.escalation}</div>
                   </div>

@@ -1,13 +1,20 @@
 import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
+import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
+import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
+import { HUDNav } from './components/hud/HUDNav.tsx';
+import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
+
+const HUDStage = lazy(() =>
+  import('./components/hud/HUDStage.tsx').then((m) => ({ default: m.HUDStage })),
+);
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
-import { NAV_ITEMS, Sidebar } from './components/Sidebar.tsx';
-import { TopBar } from './components/TopBar.tsx';
+import { NAV_ITEMS } from './components/Sidebar.tsx';
 import {
   DEFAULT_PERMISSION_RULES,
   DEFAULT_PROVIDER_CATALOG,
@@ -25,6 +32,7 @@ import {
   deleteMemoryRecord,
   deleteScheduleRecord,
   disconnectMcpServer,
+  executeComputerControlAction,
   executeRuntimeTool,
   exportMemoriesJson,
   fetchApprovals,
@@ -33,11 +41,13 @@ import {
   fetchBackups,
   fetchCompanionProfiles,
   fetchCompanionState,
+  fetchComputerControlDiagnostics,
   fetchComputerDiagnostics,
   fetchControlPlaneStatus,
   fetchConversationHistory,
   fetchGatewayHealth,
   fetchLiveIntegrations,
+  listComputerControlWindows,
   fetchMcpServers,
   fetchMemories,
   fetchRuntimeCapabilities,
@@ -51,8 +61,9 @@ import {
   fetchToolHistory,
   fetchVoiceStatus,
   fetchWorkerStatus,
-  getAuthenticatedSseUrl,
   getAuthenticatedWsUrl,
+  streamSseEvents,
+  type FetchSseHandle,
   mergeCanonicalEvents,
   onOwnerAuthRequired,
   onOwnerTokenChange,
@@ -62,6 +73,7 @@ import {
   resumeComputerControl,
   resumeControlPlane,
   selectPreferredProvider,
+  setActiveConnectionContext,
   setAutonomyMode,
   setControlPolicy,
   storeMemoryRecord,
@@ -93,14 +105,30 @@ import {
   MultiDisplayScreen,
   NotificationsSchedulerScreen,
 } from './screens/NewFeatureScreens.tsx';
-import {
-  BackupRecoveryScreen,
-  DailyIntelligenceScreen,
-  DeveloperWorkforceScreen,
-  UpdatesReliabilityScreen,
-} from './screens/OperationsScreens.tsx';
-import { FactoryScreens } from './screens/FactoryScreens.tsx';
-import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
+const BackupRecoveryScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.BackupRecoveryScreen })),
+);
+const DailyIntelligenceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DailyIntelligenceScreen })),
+);
+const DeveloperWorkforceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DeveloperWorkforceScreen })),
+);
+const UpdatesReliabilityScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.UpdatesReliabilityScreen })),
+);
+const FactoryScreens = lazy(() =>
+  import('./screens/FactoryScreens.tsx').then((m) => ({ default: m.FactoryScreens })),
+);
+const PhaseTrackerScreen = lazy(() =>
+  import('./screens/PhaseTrackerScreen.tsx').then((m) => ({ default: m.PhaseTrackerScreen })),
+);
+const AgentsObservabilityScreen = lazy(() =>
+  import('./screens/AgentsObservabilityScreen.tsx').then((m) => ({ default: m.AgentsObservabilityScreen })),
+);
+const AutomationWorkflowScreen = lazy(() =>
+  import('./screens/AutomationWorkflowScreen.tsx').then((m) => ({ default: m.AutomationWorkflowScreen })),
+);
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
   IntegrationsScreen,
@@ -145,14 +173,18 @@ import type {
 
 const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
+const POLL_INTERVAL_MS = 15_000;
+const LOW_POWER_POLL_INTERVAL_MS = 60_000;
+
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: 'cyan',
+  accent: 'gold', // Champagne Gold — AYAT brand default (was mislabeled 'cyan')
   orbLayout: 'avatar_core',
   glowIntensity: 'balanced',
   particlesEnabled: true,
   audioReactive: true,
   density: 'comfortable',
   reducedMotion: false,
+  lowPowerMode: false,
   uiDirection: 'ltr',
 };
 
@@ -178,6 +210,7 @@ export default function App() {
   const [connectionModalOpen, setConnectionModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
@@ -185,6 +218,15 @@ export default function App() {
   const [pairedUrl, setPairedUrl] = useState('');
   const [runtimeNotice, setRuntimeNotice] = useState('Checking AYAT Integration Gateway status...');
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveConnectionContext({
+      mode: connectionMode,
+      status: connectionStatus,
+      localUrl,
+      pairedUrl,
+    });
+  }, [connectionMode, connectionStatus, localUrl, pairedUrl]);
 
   const {
     voiceState,
@@ -203,7 +245,16 @@ export default function App() {
     try {
       const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
       if (!raw) return DEFAULT_APPEARANCE;
-      return { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) };
+      const parsed = { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) } as AppearanceConfig;
+      // Migrate legacy mislabeled accents to honest brand equivalents:
+      // old 'cyan' rendered gold, old 'violet' rendered emerald, old 'blue' rendered mint.
+      const legacyAccentMap: Record<string, AppearanceConfig['accent']> = {
+        cyan: 'gold',
+        violet: 'emerald',
+        blue: 'cyan',
+      };
+      if (legacyAccentMap[parsed.accent]) parsed.accent = legacyAccentMap[parsed.accent];
+      return parsed;
     } catch {
       return DEFAULT_APPEARANCE;
     }
@@ -234,6 +285,12 @@ export default function App() {
   const [verifyingAll, setVerifyingAll] = useState(false);
   const [isStreamingChat, setIsStreamingChat] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  // Mirrors of appearance for the long-lived bootstrap effect (poll cadence
+  // + hidden-tab skip without restarting the whole effect on toggle).
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
+  const lowPowerRef = useRef(Boolean(appearance.lowPowerMode));
+  lowPowerRef.current = Boolean(appearance.lowPowerMode);
 
   // Multi-session conversations
   const [sessionIds, setSessionIds] = useState<string[]>(['primary', 'research', 'coding']);
@@ -262,6 +319,23 @@ export default function App() {
   const [workerStatus, setWorkerStatus] = useState<WorkerStatusPayload | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
   const [computerDiag, setComputerDiag] = useState<ComputerDiagnosticsPayload | null>(null);
+  const [computerControlDiagnostics, setComputerControlDiagnostics] = useState<{
+    ok?: boolean;
+    computerControl?: {
+      platform: string;
+      windowsHost: boolean;
+      emergencyStopped: boolean;
+      libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+      status: string;
+      historyCount: number;
+    } | null;
+  } | null>(null);
+  const [computerControlWindows, setComputerControlWindows] = useState<{
+    ok?: boolean;
+    windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+    count?: number;
+    error?: string;
+  } | null>(null);
   const [authStatus, setAuthStatus] = useState<OwnerAuthStatusPayload | null>(null);
   const [controlPlane, setControlPlane] = useState<ControlPlaneStatusPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
@@ -280,6 +354,11 @@ export default function App() {
         text: `Auth status check unavailable: ${err instanceof Error ? err.message : 'gateway unreachable'}`,
       });
     }
+  }, []);
+
+  const updateEmbeddedConnection = useCallback((healthy: boolean) => {
+    setConnectionMode(healthy ? 'local' : 'preview');
+    setConnectionStatus(healthy ? 'connected' : 'disconnected');
   }, []);
 
   const hydrateLiveRuntime = useCallback(
@@ -303,6 +382,8 @@ export default function App() {
         workerRes,
         voiceRes,
         compRes,
+        ccRes,
+        winRes,
         aprRes,
         companionRes,
         profilesRes,
@@ -325,6 +406,8 @@ export default function App() {
         fetchWorkerStatus(),
         fetchVoiceStatus(),
         fetchComputerDiagnostics(),
+        fetchComputerControlDiagnostics(),
+        listComputerControlWindows(),
         fetchApprovals(),
         fetchCompanionState(),
         fetchCompanionProfiles(),
@@ -359,10 +442,11 @@ export default function App() {
         setLiveIntegrations(intRes.value.connectors ?? []);
       if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
         setSystemHealth(healthRes.value);
-        if (healthRes.value.runtimeEnvironment === 'local_host' && healthRes.value.pythonRuntimeOk) {
-          setConnectionMode('local');
-          setConnectionStatus('connected');
-        }
+        updateEmbeddedConnection(
+          healthRes.value.runtimeEnvironment === 'local_host' && healthRes.value.pythonRuntimeOk,
+        );
+      } else {
+        updateEmbeddedConnection(false);
       }
       if (workerRes.status === 'fulfilled' && workerRes.value.ok)
         setWorkerStatus(workerRes.value);
@@ -370,6 +454,10 @@ export default function App() {
         setVoiceStatus(voiceRes.value);
       if (compRes.status === 'fulfilled' && compRes.value.ok)
         setComputerDiag(compRes.value);
+      if (ccRes.status === 'fulfilled')
+        setComputerControlDiagnostics(ccRes.value ?? null);
+      if (winRes.status === 'fulfilled')
+        setComputerControlWindows(winRes.value ?? null);
       if (aprRes.status === 'fulfilled' && aprRes.value.ok)
         setApprovals(aprRes.value.approvals ?? []);
       if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
@@ -393,7 +481,7 @@ export default function App() {
       if (cpRes.status === 'fulfilled' && cpRes.value.ok)
         setControlPlane(cpRes.value);
     },
-    [setCapabilities, setSystemMetrics],
+    [setCapabilities, setSystemMetrics, updateEmbeddedConnection],
   );
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
@@ -404,6 +492,7 @@ export default function App() {
       // Ignore storage quota errors
     }
     document.documentElement.dataset.reducedMotion = String(appearance.reducedMotion);
+    document.documentElement.dataset.lowPowerMode = String(Boolean(appearance.lowPowerMode));
     document.documentElement.dir = appearance.uiDirection === 'rtl' ? 'rtl' : 'ltr';
     document.documentElement.dataset.uiDirection = appearance.uiDirection;
   }, [appearance]);
@@ -451,10 +540,6 @@ export default function App() {
         setRuntimeNotice(h.notice);
         setLocalUrl(h.localAyatUrl);
         setLastSyncAt(h.lastCheckedAt);
-        if (h.runtimeEnvironment === 'local_host' && (h.embeddedPythonDaemonHealthy || h.localAyatReachable)) {
-          setConnectionMode('local');
-          setConnectionStatus('connected');
-        }
       })
       .catch(() => {
         if (!active) return;
@@ -501,44 +586,69 @@ export default function App() {
 
     const pollInterval = setInterval(() => {
       if (!active) return;
+      // Low-power: skip polling entirely while the tab is hidden.
+      if (lowPowerRef.current && document.visibilityState !== 'visible') return;
       void Promise.allSettled([
         fetchSystemHealth().then((h) => {
-          if (!h.ok) return;
-          setSystemHealth(h);
-          if (h.runtimeEnvironment === 'local_host' && h.pythonRuntimeOk) {
-            setConnectionMode('local');
-            setConnectionStatus('connected');
-          }
+          if (!active) return;
+          if (h.ok) setSystemHealth(h);
+          updateEmbeddedConnection(h.ok && h.runtimeEnvironment === 'local_host' && h.pythonRuntimeOk);
         }),
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
         fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
         fetchControlPlaneStatus().then((cp) => cp.ok && setControlPlane(cp)),
-      ]);
-    }, 15_000);
+      ]).then((results) => {
+        // Honest pill: if the health probe itself failed this tick, the
+        // host is no longer reachable — clear the latched "connected".
+        if (!active) return;
+        const health = results[0];
+        if (health.status === 'rejected') {
+          updateEmbeddedConnection(false);
+          setRealtimeTransport('disconnected');
+        }
+      });
+    }, appearanceRef.current.lowPowerMode ? LOW_POWER_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
 
-    let sse: EventSource | null = null;
+    let sse: FetchSseHandle | null = null;
 
     const stopSseFallback = () => {
       if (sse) {
-        sse.close();
+        sse.abort();
         sse = null;
       }
     };
 
     const startSseFallback = () => {
       if (!active || sse) return;
-      sse = new EventSource(getAuthenticatedSseUrl('/api/gateway/events'));
-      sse.onmessage = (evt) => {
-        try {
-          const envelope = JSON.parse(evt.data) as CanonicalEventEnvelope;
-          if (envelope?.eventId) {
-            setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
-            setLastSyncAt(envelope.timestamp);
+      // Fetch-based SSE so the owner Bearer token travels as a header,
+      // never in the URL (server rejects query tokens).
+      sse = streamSseEvents(
+        '/api/gateway/events',
+        (data) => {
+          if (!active) return;
+          setConnectionStatus('connected');
+          try {
+            const envelope = JSON.parse(data) as CanonicalEventEnvelope;
+            if (envelope?.eventId) {
+              setRealtimeTransport('sse_connected');
+              setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
+              setLastSyncAt(envelope.timestamp);
+            }
+          } catch {
+            // Ignore malformed SSE frame
           }
-        } catch {
-          // Ignore malformed SSE frame
-        }
-      };
+        },
+        () => {
+          if (!active) return;
+          sse = null;
+          setRealtimeTransport('disconnected');
+          setConnectionStatus('disconnected');
+          // Retry after a beat (WS reconnect loop is also running).
+          reconnectTimer = setTimeout(() => {
+            if (active) startSseFallback();
+          }, 5_000);
+        },
+      );
     };
 
     const connectRealtime = () => {
@@ -564,6 +674,7 @@ export default function App() {
             if (!active) return;
             reconnectAttempt = 0;
             stopSseFallback();
+            setConnectionStatus('connected');
             setRealtimeTransport('ws_connected');
             ws.send(JSON.stringify({ type: 'ping' }));
           };
@@ -597,7 +708,10 @@ export default function App() {
           ws.onclose = () => {
             if (!active) return;
             wsRef.current = null;
-            setRealtimeTransport('sse_fallback');
+            // Socket is gone: the pill must not keep claiming "connected"
+            // while only the SSE fallback (if it opens) proves liveness.
+            setConnectionStatus('reconnecting');
+            setRealtimeTransport('reconnecting');
             startSseFallback();
             reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
             const delayMs = Math.min(1000 * 2 ** reconnectAttempt, 10_000);
@@ -606,11 +720,12 @@ export default function App() {
 
           ws.onerror = () => {
             if (!active) return;
-            setRealtimeTransport('sse_fallback');
+            setConnectionStatus('reconnecting');
+            setRealtimeTransport('reconnecting');
             startSseFallback();
           };
         } catch {
-          setRealtimeTransport('sse_fallback');
+          setRealtimeTransport('reconnecting');
           startSseFallback();
         }
       };
@@ -642,7 +757,7 @@ export default function App() {
       }
       stopSseFallback();
     };
-  }, [hydrateLiveRuntime, setRealtimeTransport, setSystemMetrics]);
+  }, [hydrateLiveRuntime, setRealtimeTransport, setSystemMetrics, updateEmbeddedConnection]);
 
   // Forward voice state updates over live WebSocket when connected
   useEffect(() => {
@@ -782,6 +897,7 @@ export default function App() {
     chatAbortRef.current = controller;
 
     const targetSession = activeSessionId;
+    const isCurrentRequest = () => chatAbortRef.current === controller;
     const tempUserId = `msg-u-${Date.now()}`;
     const tempAsstId = `msg-a-${Date.now() + 1}`;
     const now = new Date().toISOString();
@@ -810,6 +926,23 @@ export default function App() {
     setVoiceState('thinking');
 
     let accumulated = '';
+    const reportChatError = (errMsg: string) => {
+      setLiveMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempAsstId
+            ? {
+                ...m,
+                role: 'system',
+                content: accumulated
+                  ? `${accumulated}\n\n[${errMsg}]`
+                  : `Live inference error: ${errMsg}`,
+                providerUsed: 'Gateway Error',
+              }
+            : m,
+        ),
+      );
+      if (isCurrentRequest()) setVoiceState('error');
+    };
     try {
       await streamChatMessage(
         {
@@ -827,6 +960,7 @@ export default function App() {
             }
           },
           onDelta: (delta) => {
+            if (!isCurrentRequest()) return;
             setVoiceState('speaking');
             accumulated += delta.text;
             const providerLabel = delta.providerId
@@ -851,6 +985,7 @@ export default function App() {
                   : m,
               ),
             );
+            if (!isCurrentRequest()) return;
             if (done.languagePolicy?.ok === false) {
               setStatusBanner({
                 tone: 'warning',
@@ -870,21 +1005,7 @@ export default function App() {
               if (cp.ok) setControlPlane(cp);
             });
           },
-          onError: (errMsg) => {
-            setLiveMessages((prev) =>
-              prev.map((m) =>
-                m.id === tempAsstId
-                  ? {
-                      ...m,
-                      role: 'system',
-                      content: `Live inference error: ${errMsg}`,
-                      providerUsed: 'Gateway Error',
-                    }
-                  : m,
-              ),
-            );
-            setVoiceState('error');
-          },
+          onError: reportChatError,
           onCancelled: () => {
             setLiveMessages((prev) =>
               prev.map((m) =>
@@ -899,16 +1020,40 @@ export default function App() {
                   : m,
               ),
             );
-            setVoiceState('idle');
+            if (isCurrentRequest()) setVoiceState('idle');
+          },
+          onInterrupted: (reason) => {
+            setLiveMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstId
+                  ? {
+                      ...m,
+                      content: accumulated
+                        ? `${accumulated}\n\n[Response interrupted: ${reason}]`
+                        : `[Response interrupted: ${reason}]`,
+                      providerUsed: 'Interrupted',
+                    }
+                  : m,
+              ),
+            );
+            if (isCurrentRequest()) {
+              setStatusBanner({
+                tone: 'warning',
+                text: `Chat stream interrupted before completion (${reason}). Partial text preserved.`,
+              });
+              setVoiceState('idle');
+            }
           },
         },
         controller.signal,
       );
+    } catch {
+      reportChatError('Chat connection failed. Please try again.');
     } finally {
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
+        setIsStreamingChat(false);
       }
-      setIsStreamingChat(false);
     }
   };
 
@@ -923,9 +1068,12 @@ export default function App() {
       const out = await triggerVoiceBargeIn('studio_barge_in');
       const v = await fetchVoiceStatus();
       if (v.ok) setVoiceStatus(v);
-      pushAuditEvent('voice.barge_in_verified', {
+      pushAuditEvent('voice.barge_in_requested', {
+        interrupted: out.result?.interrupted ?? false,
+        status: out.result?.status ?? 'unknown',
         flushedChunks: out.result?.flushedChunks ?? 0,
         ttsCancelled: out.result?.ttsCancelled ?? false,
+        simulated: false,
       });
     } catch (err) {
       setStatusBanner({
@@ -1087,6 +1235,7 @@ export default function App() {
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingApprovalCount = pendingApprovals.length;
+  const [bootComplete, setBootComplete] = useState(false);
   const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
 
   const navigate = (screen: ScreenId, phase?: number) => {
@@ -1097,38 +1246,31 @@ export default function App() {
   return (
     <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
       <a className="ayat-skip" href="#main-content">Skip to content</a>
-      <Sidebar
-        activeScreen={activeScreen}
-        onSelect={(id) => navigate(id)}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-        pendingApprovalCount={pendingApprovalCount}
-      />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar
+      {!bootComplete && (
+        <BootSequence onComplete={() => setBootComplete(true)} reducedMotion={appearance.reducedMotion} />
+      )}
+
+      <div className="relative flex-1 min-w-0 flex flex-col">
+        <Suspense fallback={null}>
+          <HUDStage
+            voiceState={voiceState}
+            audioLevel={audioLevel}
+            companionMood={companionMeta?.mood}
+          />
+        </Suspense>
+        <HUDNav
           activeScreen={activeScreen}
-          connectionMode={connectionMode}
-          connectionStatus={connectionStatus}
-          realtimeTransport={realtimeTransport}
-          uiDirection={appearance.uiDirection}
-          onCycleUiDirection={handleCycleUiDirection}
-          authStatus={authStatus}
-          onOpenAuthModal={() => setAuthModalOpen(true)}
-          copilotOpen={copilotOpen}
-          onToggleCopilot={() => setCopilotOpen((v) => !v)}
-          onOpenConnectionModal={() => setConnectionModalOpen(true)}
-          onOpenCommandPalette={() => setPaletteOpen(true)}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onTriggerEmergencyLock={triggerEmergencyLockModal}
-          onNavigate={(id) => navigate(id)}
+          onSelect={(id) => navigate(id)}
           pendingApprovalCount={pendingApprovalCount}
-          lastSyncAt={lastSyncAt}
+          onEmergencyStop={() => {
+            void handleTriggerBargeIn();
+            void triggerEmergencyStopAll('HUD Emergency Stop');
+          }}
         />
 
-        <main id="main-content" className="ayat-main flex-1 min-w-0 p-4 sm:p-5 lg:p-7 max-w-[1520px] w-full mx-auto overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+          <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div
               role="status"
@@ -1225,6 +1367,7 @@ export default function App() {
                   onAudioLevelChange={setAudioLevel}
                   appearance={appearance}
                   voiceStatus={voiceStatus}
+                  activeSessionId={activeSessionId}
                   runtimeConfig={runtimeConfig}
                   onTriggerBargeIn={handleTriggerBargeIn}
                   onRefreshVoiceStatus={async () => {
@@ -1336,8 +1479,31 @@ export default function App() {
               {activeScreen === 'desktop-control' && (
                 <DesktopControlScreen
                   computerDiag={computerDiag}
+                  computerControlDiagnostics={computerControlDiagnostics}
+                  computerControlWindows={computerControlWindows}
                   onTriggerApproval={(req) => void handleOpenApprovalRequest(req)}
                   onEmergencyStop={triggerEmergencyLockModal}
+                  onExecuteAction={async (payload) => {
+                    try {
+                      const res = await executeComputerControlAction(payload);
+                      pushAuditEvent('computer_control.execute', {
+                        actionId: payload.actionId,
+                        operation: payload.operation,
+                        ok: res.ok,
+                        status: res.status,
+                      });
+                      void listComputerControlWindows().then((w) => {
+                        if (w.ok) setComputerControlWindows(w ?? null);
+                      });
+                      const diag = await fetchComputerControlDiagnostics();
+                      if (diag.ok) setComputerControlDiagnostics(diag);
+                      return res;
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Execute action failed';
+                      setStatusBanner({ tone: 'error', text: msg });
+                      return { ok: false, error: msg };
+                    }
+                  }}
                   onResumeControl={async () => {
                     try {
                       const res = await resumeComputerControl();
@@ -1736,8 +1902,20 @@ export default function App() {
               {activeScreen === 'phase-tracker' && (
                 <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />
               )}
+
+              {activeScreen === 'agents-observability' && <AgentsObservabilityScreen />}
+
+              {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
+          </Suspense>
         </main>
+
+        <HUDTelemetry
+          systemHealth={systemHealth}
+          workerStatus={workerStatus}
+          controlPlane={controlPlane}
+          connectionStatus={connectionStatus}
+        />
       </div>
 
       <CopilotDrawer
@@ -1784,13 +1962,12 @@ export default function App() {
         localUrl={localUrl}
         pairedUrl={pairedUrl}
         runtimeNotice={runtimeNotice}
-        onUpdateConnection={(upd) => {
-          setConnectionMode(upd.mode);
-          setConnectionStatus(upd.status);
-          if (upd.localUrl !== undefined) setLocalUrl(upd.localUrl);
-          if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
-          pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
-        }}
+        onRefreshGateway={() => void hydrateLiveRuntime()}
+      />
+
+      <ToastCenter
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

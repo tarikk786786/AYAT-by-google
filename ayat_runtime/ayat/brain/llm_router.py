@@ -247,17 +247,15 @@ class PythonLlmRouter:
         return os.environ.get("AYAT_LOCAL_ONLY_MODE", "true").strip().lower() not in ("0", "false", "no", "off")
 
     def configured_providers(self) -> List[str]:
-        local_enabled = os.environ.get("AYAT_OLLAMA_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
-        ollama_url_ok, _ = self._get_base_url(PROVIDER_SPECS["ollama"])
-        ollama_ready = local_enabled and ollama_url_ok
+        # Phase 1 no-Ollama rule (blueprint BRAIN-02): the ollama provider
+        # spec remains for validation/dialogue only and is NEVER configured,
+        # attempted, or invoked, regardless of AYAT_OLLAMA_* env vars.
         if self._local_only_mode():
-            return ["ollama"] if ollama_ready else []
-        configured: List[str] = ["ollama"] if ollama_ready else []
-        configured.extend(
+            return []
+        return [
             pid for pid, spec in PROVIDER_SPECS.items()
             if pid != "ollama" and self._get_api_key(spec)
-        )
-        return configured
+        ]
 
     def provider_summary(self) -> List[Dict[str, Any]]:
         now = time.time()
@@ -299,10 +297,10 @@ class PythonLlmRouter:
             return []
 
         intent_priority = {
-            "research": ["ollama", "gemini", "openrouter", "deepseek", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
-            "task_planning": ["ollama", "gemini", "deepseek", "openrouter", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
-            "conversation": ["ollama", "gemini", "groq", "openrouter", "deepseek", "nvidia_nim", "sarvam", "aimlapi", "huggingface"],
-        }.get(intent, ["ollama", "gemini", "openrouter", "groq", "deepseek", "nvidia_nim", "aimlapi", "huggingface", "sarvam"])
+            "research": ["gemini", "openrouter", "deepseek", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
+            "task_planning": ["gemini", "deepseek", "openrouter", "groq", "nvidia_nim", "aimlapi", "huggingface", "sarvam"],
+            "conversation": ["gemini", "groq", "openrouter", "deepseek", "nvidia_nim", "sarvam", "aimlapi", "huggingface"],
+        }.get(intent, ["gemini", "openrouter", "groq", "deepseek", "nvidia_nim", "aimlapi", "huggingface", "sarvam"])
 
         chain: List[str] = []
         if preferred_provider and preferred_provider in configured:
@@ -343,7 +341,7 @@ class PythonLlmRouter:
                 "ok": False,
                 "status": "local_provider_unavailable" if local_only else "blocked_by_external_credentials",
                 "error": (
-                    "Local-only mode is enabled but Ollama is disabled or its loopback URL is invalid."
+                    "Local-only mode is enabled, but AYAT has no local inference provider configured (Ollama is disabled by blueprint BRAIN-02). Configure an external provider or disable local-only mode."
                     if local_only
                     else "No configured LLM provider credentials were found."
                 ),

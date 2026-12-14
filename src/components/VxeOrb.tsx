@@ -11,9 +11,12 @@ interface VxeOrbProps {
 }
 
 const ACCENT_RGB: Record<AppearanceConfig['accent'], [number, number, number]> = {
-  cyan: [45, 140, 120],
-  violet: [197, 164, 109],
-  blue: [52, 211, 153],
+  gold: [197, 164, 109], // Champagne Gold #C5A46D — AYAT brand default
+  emerald: [45, 140, 120], // Deep Emerald family
+  ivory: [247, 242, 231], // Ivory Warm #F7F2E7
+  cyan: [45, 140, 120], // legacy persisted value (rendered emerald)
+  violet: [197, 164, 109], // legacy persisted value (rendered gold)
+  blue: [52, 211, 153], // legacy persisted value (rendered mint)
 };
 
 const MOOD_RGB_TINTS: Record<string, [number, number, number]> = {
@@ -223,7 +226,7 @@ export function VxeOrb({
         aria-label={`AYAT visual core status ${meta.label}${companionMood ? ` · ${companionMood}` : ''}`}
         className="block"
       />
-      <div className="mt-1 text-xs font-mono tracking-wider text-[#C5A46D]">
+      <div className="mt-1 text-xs font-mono tracking-wider text-gold-champagne">
         VXE · {meta.label}
         {companionMood ? ` · ${companionMood.toUpperCase()}` : ''}
       </div>

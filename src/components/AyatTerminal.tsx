@@ -249,8 +249,8 @@ export function AyatTerminal({ events, height = 340 }: AyatTerminalProps) {
       <PanelHeader
         title={
           <span className="inline-flex items-center gap-2">
-            <TerminalSquare className="h-4 w-4 text-[#C5A46D]" />
-            <span>AYAT Runtime Terminal (xterm.js)</span>
+            <TerminalSquare className="h-4 w-4 text-gold-champagne" />
+            <span>Runtime Console</span>
           </span>
         }
         subtitle="Interactive command shell wired directly to live Python daemon, SQLite, tools & audit stream"

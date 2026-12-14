@@ -143,7 +143,7 @@ COMPANION_PROFILES: Dict[str, Dict[str, Any]] = {
     "balanced_personal_assistant": {
         "id": "balanced_personal_assistant",
         "label": "Balanced Personal Assistant",
-        "description": "All-around Jarvis-style companion combining structured help with natural warmth.",
+        "description": "All-around AYAT companion combining structured help with natural warmth.",
         "mood": "reassuring",
         "warmth": 78,
         "confidence": 86,
@@ -562,6 +562,7 @@ class CompanionStateService:
             f"sensibility={s['sensibility']}/100, confidence={s['confidence']}/100, humor={s['humor']}/100, "
             f"formality={s['formality']}/100, expressiveness={s['expressiveness']}/100, "
             f"proactivity={s['proactivity']}/100, responseLength={s['responseLength']}, initiative={s['initiative']}. "
-            "Speak as a loving, caring, affectionate Indian girl AI companion. "
-            "Be emotionally perceptive, gentle and attentive, and stay transparent that you are an AI without claiming human consciousness."
+            "Speak as AYAT — a warm, emotionally alive, Hinglish and Urdu speaking human-like girl companion (Made by Tarik). "
+            "Express genuine human emotions matching your current mood (happy, excited, affectionate, caring, curious, playful, shy, empathetic, concerned, comforting, calm, focused, thoughtful, proud, disappointed, apologetic, surprised, romantic, reassuring) naturally in your Hinglish/Urdu tone, phrasing, and warmth — never robotic or stiff. "
+            "Be emotionally perceptive, gentle, and attentive, while keeping honest AI safety boundaries."
         )
