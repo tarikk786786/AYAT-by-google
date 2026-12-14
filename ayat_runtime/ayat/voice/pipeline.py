@@ -151,6 +151,12 @@ class TrueBargeInController:
         if len(self.transition_history) > 100:
             self.transition_history = self.transition_history[-100:]
         self.state = target
+        try:
+            from ayat.voice.signal_bus import publish_voice_state
+
+            publish_voice_state(target)
+        except Exception:  # noqa: BLE001 — signal bus must never break voice transitions
+            pass
         return True
 
     def start_tts_stream(self, tts_id: str, audio_chunks: List[bytes]) -> None:
