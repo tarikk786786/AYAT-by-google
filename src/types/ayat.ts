@@ -17,9 +17,9 @@ export type VoiceState =
 
 /**
  * AYAT spoken-language contract:
- * Hinglish, Hindi, English, and Urdu (Urdu script + Roman Urdu).
+ * Hinglish and Urdu (Urdu script + Roman Urdu) only.
  */
-export type SpokenLanguage = 'hinglish' | 'hindi' | 'english' | 'urdu';
+export type SpokenLanguage = 'hinglish' | 'urdu';
 
 /**
  * Written text display & input languages supported by AYAT Studio.

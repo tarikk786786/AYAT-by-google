@@ -12,7 +12,7 @@ import type {
   VoiceState,
 } from '../types/ayat.ts';
 
-export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'hindi', 'english', 'urdu'] as const;
+export const ALLOWED_SPOKEN_LANGUAGES: readonly SpokenLanguage[] = ['hinglish', 'urdu'] as const;
 
 export const DEFAULT_VAD_SETTINGS: VadSettings = {
   engine: 'silero_vad',
@@ -38,12 +38,12 @@ export function validateSpokenLanguage(candidate: string): {
   error?: string;
 } {
   const clean = candidate.trim().toLowerCase();
-  if (clean === 'hinglish' || clean === 'hindi' || clean === 'english' || clean === 'urdu') {
+  if (clean === 'hinglish' || clean === 'urdu') {
     return { valid: true, normalized: clean };
   }
   return {
     valid: false,
-    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish, Hindi, English, or Urdu.`,
+    error: `Spoken language "${candidate}" is blocked by AYAT policy. Use Hinglish or Urdu only.`,
   };
 }
 
@@ -270,10 +270,66 @@ function ownerAuthHeaders(extra: Record<string, string> = {}): Record<string, st
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
+let activeConnectionContext: {
+  mode: import('../types/ayat.ts').ConnectionMode;
+  status: import('../types/ayat.ts').ConnectionStatus;
+  localUrl: string;
+  pairedUrl: string;
+} = {
+  mode: 'preview',
+  status: 'disconnected',
+  localUrl: 'http://127.0.0.1:8000',
+  pairedUrl: '',
+};
+
+export function setActiveConnectionContext(
+  next: Partial<typeof activeConnectionContext>,
+): typeof activeConnectionContext {
+  activeConnectionContext = { ...activeConnectionContext, ...next };
+  return activeConnectionContext;
+}
+
+export function getActiveConnectionContext(): typeof activeConnectionContext {
+  return { ...activeConnectionContext };
+}
+
+export function assertActionAllowedForMode(
+  ctx: Pick<typeof activeConnectionContext, 'mode' | 'pairedUrl'> = activeConnectionContext,
+): { ok: boolean; reason?: string } {
+  if (ctx.mode === 'preview') {
+    return {
+      ok: false,
+      reason: 'Preview mode is read-only — connect to Local or Paired AYAT runtime before sending actions.',
+    };
+  }
+  if (ctx.mode === 'paired_remote' && !ctx.pairedUrl.trim()) {
+    return {
+      ok: false,
+      reason: 'Paired remote mode requires a configured paired runtime URL.',
+    };
+  }
+  return { ok: true };
+}
+
 async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const mergedHeaders = ownerAuthHeaders(
-    (init.headers as Record<string, string> | undefined) ?? {},
-  );
+  const method = (init.method || 'GET').toUpperCase();
+  const isActionPath =
+    method !== 'GET' &&
+    !input.startsWith('/api/gateway/probe') &&
+    !input.startsWith('/api/auth/');
+  if (isActionPath) {
+    const guard = assertActionAllowedForMode();
+    if (!guard.ok && activeConnectionContext.status !== 'connected') {
+      throw new Error(guard.reason);
+    }
+  }
+  const mergedHeaders = ownerAuthHeaders({
+    ...(init.headers as Record<string, string> | undefined),
+    'X-AYAT-Connection-Mode': activeConnectionContext.mode,
+    ...(activeConnectionContext.mode === 'paired_remote' && activeConnectionContext.pairedUrl
+      ? { 'X-AYAT-Target-Host': activeConnectionContext.pairedUrl }
+      : {}),
+  });
   const res = await fetch(input, { ...init, headers: mergedHeaders });
   if (res.status === 401) {
     for (const cb of authRequiredListeners) {
@@ -383,6 +439,7 @@ export async function fetchGatewayHealth(): Promise<GatewayHealthPayload> {
 
 export async function probeAyatRuntime(url: string, mode: 'local' | 'paired_remote'): Promise<{
   reachable: boolean;
+  authenticated?: boolean;
   status: 'connected' | 'disconnected' | 'error';
   message: string;
   checkedAt: string;
@@ -392,7 +449,44 @@ export async function probeAyatRuntime(url: string, mode: 'local' | 'paired_remo
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, mode }),
   });
-  return res.json();
+  const probe = (await res.json()) as {
+    reachable: boolean;
+    status: 'connected' | 'disconnected' | 'error';
+    message: string;
+    checkedAt: string;
+  };
+  if (!probe.reachable) {
+    return { ...probe, authenticated: false, status: probe.status === 'error' ? 'error' : 'disconnected' };
+  }
+  // Probe alone establishes reachability; confirm authenticated AYAT capability handshake.
+  try {
+    const capRes = await apiFetch('/api/runtime/capabilities');
+    if (capRes.status === 401 || capRes.status === 403 || !capRes.ok) {
+      return {
+        ...probe,
+        authenticated: false,
+        status: 'disconnected',
+        message: 'Host is reachable, but AYAT capability handshake requires owner authentication.',
+      };
+    }
+    const caps = (await capRes.json()) as { ok?: boolean };
+    if (!caps.ok) {
+      return {
+        ...probe,
+        authenticated: false,
+        status: 'disconnected',
+        message: 'Host reachable, capability handshake did not confirm AYAT authority.',
+      };
+    }
+    return { ...probe, authenticated: true, status: 'connected' };
+  } catch {
+    return {
+      ...probe,
+      authenticated: false,
+      status: 'disconnected',
+      message: 'Host reachable, capability handshake failed.',
+    };
+  }
 }
 
 export async function fetchServerProviders(): Promise<{
@@ -562,9 +656,11 @@ export async function streamChatMessage(
     }) => void;
     onError?: (error: string) => void;
     onCancelled?: () => void;
+    onInterrupted?: (reason: string) => void;
   },
   signal?: AbortSignal,
 ): Promise<void> {
+  let receivedTerminalEvent = false;
   try {
     const res = await apiFetch('/api/chat/stream', {
       method: 'POST',
@@ -601,8 +697,13 @@ export async function streamChatMessage(
           const parsed = JSON.parse(dataStr);
           if (evtName === 'meta') callbacks.onMeta?.(parsed);
           else if (evtName === 'delta') callbacks.onDelta?.(parsed);
-          else if (evtName === 'done') callbacks.onDone?.(parsed);
-          else if (evtName === 'error') callbacks.onError?.(parsed.error || 'Stream error');
+          else if (evtName === 'done') {
+            receivedTerminalEvent = true;
+            callbacks.onDone?.(parsed);
+          } else if (evtName === 'error') {
+            receivedTerminalEvent = true;
+            callbacks.onError?.(parsed.error || 'Stream error');
+          }
         } catch {
           // Ignore malformed SSE block
         }
@@ -616,6 +717,11 @@ export async function streamChatMessage(
         break;
       }
       consumeBlocks(decoder.decode(value, { stream: true }));
+    }
+    if (!receivedTerminalEvent) {
+      const reason = 'Response stream closed before completion';
+      if (callbacks.onInterrupted) callbacks.onInterrupted(reason);
+      else callbacks.onError?.(reason);
     }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

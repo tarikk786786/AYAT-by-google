@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
-ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "hindi", "english", "urdu")
+ALLOWED_SPOKEN_LANGUAGES = ("hinglish", "urdu")
 
 
 def _resolve_assistant_name(raw: Optional[str]) -> str:

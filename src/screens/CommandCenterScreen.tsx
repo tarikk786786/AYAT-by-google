@@ -175,7 +175,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       if (latest && latest.role === 'assistant' && latest.content && voiceFeedback === 'Thinking…') {
         setVoiceFeedback('Speaking…');
         onSetVoiceState('speaking');
-        void synthesizeLocalVoice({ text: latest.content, language: language === 'arabic' ? 'urdu' : language })
+        void synthesizeLocalVoice({ text: latest.content, language: language === 'urdu' || language === 'arabic' ? 'urdu' : 'hinglish' })
           .then((tts) => {
             if (tts.ok && tts.audioBase64) {
               stopTtsAudio();
@@ -258,7 +258,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
             const stt = await transcribeLocalVoice({
               audioBase64: b64,
               mimeType: (recorder.mimeType || 'audio/webm').split(';')[0],
-              language: language === 'arabic' ? 'urdu' : language,
+              language: language === 'urdu' || language === 'arabic' ? 'urdu' : 'hinglish',
             });
             const transcript = (stt.transcript || stt.text || '').trim();
             if (!stt.ok || !transcript) {

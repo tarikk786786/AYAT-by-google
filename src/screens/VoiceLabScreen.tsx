@@ -313,8 +313,6 @@ export function VoiceLabScreen({
   const localTtsReadyFor = (language: SpokenLanguage) => {
     const tts = voiceStatus?.speech?.tts;
     if (language === 'urdu') return Boolean(tts?.urduReady);
-    if (language === 'english') return Boolean(tts?.englishReady);
-    if (language === 'hindi') return Boolean(tts?.hindiReady);
     return Boolean(tts?.hinglishReady);
   };
 

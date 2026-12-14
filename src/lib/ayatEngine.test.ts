@@ -5,10 +5,13 @@ import { DEFAULT_PROVIDER_CATALOG } from '../data/registryCatalog.ts';
 import { computeRms } from './audioPcm.ts';
 import {
   DEFAULT_VAD_SETTINGS,
+  assertActionAllowedForMode,
   mergeCanonicalEvents,
   redactSecrets,
   requiresExplicitApproval,
   selectProviderForCapability,
+  setActiveConnectionContext,
+  streamChatMessage,
   transitionVoiceState,
   validateSpokenLanguage,
   validateVadSettings,
@@ -48,11 +51,11 @@ test('92-phase tracker preserves exact numbering 1..92 with Phase 91 optional an
   assert.equal(phase92?.buildTimeOnly, true);
 });
 
-test('Spoken-language contract permits Hinglish, Hindi, English and Urdu', () => {
+test('Spoken-language contract permits Hinglish and Urdu only', () => {
   assert.equal(validateSpokenLanguage('hinglish').valid, true);
   assert.equal(validateSpokenLanguage('Urdu').valid, true);
-  assert.equal(validateSpokenLanguage('hindi').valid, true);
-  assert.equal(validateSpokenLanguage('english').valid, true);
+  assert.equal(validateSpokenLanguage('hindi').valid, false);
+  assert.equal(validateSpokenLanguage('english').valid, false);
   assert.equal(validateSpokenLanguage('arabic').valid, false);
   assert.equal(validateSpokenLanguage('odia').valid, false);
 });
@@ -404,6 +407,73 @@ test('Emotion expression engine maps known moods, persona states, and unknown ID
 
   assert.equal(avatarModeHonestyLabel('portrait'), '2D portrait / expression preview');
   assert.equal(avatarModeHonestyLabel('rigged').includes('not present'), true);
+});
+
+test('Connection mode routing blocks preview and unconfigured paired_remote actions', () => {
+  assert.equal(assertActionAllowedForMode({ mode: 'preview', pairedUrl: '' }).ok, false);
+  assert.equal(assertActionAllowedForMode({ mode: 'paired_remote', pairedUrl: '' }).ok, false);
+  assert.equal(
+    assertActionAllowedForMode({ mode: 'paired_remote', pairedUrl: 'https://ayat.example.ts.net' }).ok,
+    true,
+  );
+  assert.equal(assertActionAllowedForMode({ mode: 'local', pairedUrl: '' }).ok, true);
+});
+
+test('streamChatMessage preserves partial text on premature close and separates cancellation', async () => {
+  const originalFetch = globalThis.fetch;
+  setActiveConnectionContext({ mode: 'local', status: 'connected' });
+  try {
+    globalThis.fetch = (async () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: delta\ndata: {"text":"Assalamu ","providerId":"gemini","model":"gemini-2.5-flash"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+
+    let partial = '';
+    let interruptedReason = '';
+    await streamChatMessage(
+      { message: 'hi', language: 'hinglish' },
+      {
+        onDelta: (d) => {
+          partial += d.text;
+        },
+        onInterrupted: (r) => {
+          interruptedReason = r;
+        },
+      },
+    );
+    assert.equal(partial, 'Assalamu ');
+    assert.equal(interruptedReason.includes('closed before completion'), true);
+
+    const ac = new AbortController();
+    globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      })) as typeof fetch;
+
+    let cancelled = false;
+    const pending = streamChatMessage(
+      { message: 'hi', language: 'hinglish' },
+      {
+        onCancelled: () => {
+          cancelled = true;
+        },
+      },
+      ac.signal,
+    );
+    ac.abort();
+    await pending;
+    assert.equal(cancelled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 

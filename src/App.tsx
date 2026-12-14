@@ -70,6 +70,7 @@ import {
   resumeComputerControl,
   resumeControlPlane,
   selectPreferredProvider,
+  setActiveConnectionContext,
   setAutonomyMode,
   setControlPolicy,
   storeMemoryRecord,
@@ -200,6 +201,15 @@ export default function App() {
   const [pairedUrl, setPairedUrl] = useState('');
   const [runtimeNotice, setRuntimeNotice] = useState('Checking AYAT Integration Gateway status...');
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveConnectionContext({
+      mode: connectionMode,
+      status: connectionStatus,
+      localUrl,
+      pairedUrl,
+    });
+  }, [connectionMode, connectionStatus, localUrl, pairedUrl]);
 
   const {
     voiceState,
@@ -563,9 +573,12 @@ export default function App() {
         fetchSystemHealth().then((h) => {
           if (!h.ok) return;
           setSystemHealth(h);
-          if (h.runtimeEnvironment === 'local_host' && h.pythonRuntimeOk) {
-            setConnectionMode('local');
+          // Preserve user's selected connectionMode during health polling; update reachability only.
+          if (h.pythonRuntimeOk) {
             setConnectionStatus('connected');
+          } else {
+            setConnectionStatus('disconnected');
+            setRuntimeNotice('AYAT host reachable, but Python runtime is offline.');
           }
         }),
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
@@ -986,6 +999,26 @@ export default function App() {
                   : m,
               ),
             );
+            setVoiceState('idle');
+          },
+          onInterrupted: (reason) => {
+            setLiveMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAsstId
+                  ? {
+                      ...m,
+                      content: accumulated
+                        ? `${accumulated}\n\n[Response interrupted: ${reason}]`
+                        : `[Response interrupted: ${reason}]`,
+                      providerUsed: 'Interrupted',
+                    }
+                  : m,
+              ),
+            );
+            setStatusBanner({
+              tone: 'warning',
+              text: `Chat stream interrupted before completion (${reason}). Partial text preserved.`,
+            });
             setVoiceState('idle');
           },
         },

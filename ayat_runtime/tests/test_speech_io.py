@@ -185,7 +185,7 @@ class SpeechIOServiceTests(unittest.TestCase):
         # Local Piper/Windows Indian voice is preferred; the free edge-tts
         # Hindi neural voice (hi-IN-SwaraNeural) is the accepted fallback.
         # When neither is available the service must fail honestly.
-        for text, lang in [("नमस्ते, मैं आयत हूँ।", "hindi"), ("Assalamu alaikum, kaise ho?", "hinglish")]:
+        for text, lang in [("Assalamu alaikum, kaise ho?", "hinglish"), ("السلام علیکم، کیسے ہیں؟", "urdu")]:
             result = self.service.synthesize_base64(text, lang)
             if result["ok"]:
                 self.assertIn(result.get("provider"), {"piper_local", "windows_local", "edge_tts"}, result)
@@ -193,27 +193,14 @@ class SpeechIOServiceTests(unittest.TestCase):
                 self.assertTrue(result.get("audioBase64"))
             else:
                 self.assertEqual(result["status"], "not_configured")
+        hindi_blocked = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
+        self.assertFalse(hindi_blocked["ok"])
+        self.assertEqual(hindi_blocked["status"], "unsupported_language")
 
-    def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
-        from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
-
-        status = windows_voice_status()
-        selected = select_indian_female_voice("english")
-        if not status.get("englishReady") or selected is None:
-            result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
-            if result["ok"]:
-                # edge-tts Indian neural voice is an accepted free fallback.
-                self.assertEqual(result.get("provider"), "edge_tts")
-            else:
-                self.assertEqual(result["status"], "not_configured")
-            return
-        self.assertIn("heera", str(selected.get("name", "")).lower())
-        result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["provider"], "windows_local")
-        self.assertEqual(result["voiceIdentity"], "indian_girl")
-        self.assertTrue(base64.b64decode(result["audioBase64"]).startswith(b"RIFF"))
-        self.assertFalse(result["hardwarePlaybackVerified"])
+    def test_english_is_rejected_by_spoken_language_contract(self) -> None:
+        result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "unsupported_language")
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"
