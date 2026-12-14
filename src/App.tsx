@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
+import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
@@ -108,6 +109,8 @@ import {
 } from './screens/OperationsScreens.tsx';
 import { FactoryScreens } from './screens/FactoryScreens.tsx';
 import { PhaseTrackerScreen } from './screens/PhaseTrackerScreen.tsx';
+import { AgentsObservabilityScreen } from './screens/AgentsObservabilityScreen.tsx';
+import { AutomationWorkflowScreen } from './screens/AutomationWorkflowScreen.tsx';
 import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
 import {
   IntegrationsScreen,
@@ -189,6 +192,7 @@ export default function App() {
   const [connectionModalOpen, setConnectionModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
@@ -1829,6 +1833,10 @@ export default function App() {
               {activeScreen === 'phase-tracker' && (
                 <PhaseTrackerScreen initialHighlightPhase={highlightPhase} />
               )}
+
+              {activeScreen === 'agents-observability' && <AgentsObservabilityScreen />}
+
+              {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
         </main>
 
@@ -1891,6 +1899,11 @@ export default function App() {
           if (upd.pairedUrl !== undefined) setPairedUrl(upd.pairedUrl);
           pushAuditEvent('connection.updated', { mode: upd.mode, status: upd.status });
         }}
+      />
+
+      <ToastCenter
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

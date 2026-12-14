@@ -14,7 +14,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
 import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
@@ -35,7 +35,7 @@ import { WireframeAvatar } from '../components/WireframeAvatar.tsx';
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import { PHASES_92 } from '../data/phases92.ts';
-import { fetchBackendPhases } from '../lib/ayatClient.ts';
+import { fetchBackendPhases, synthesizeLocalVoice, transcribeLocalVoice } from '../lib/ayatClient.ts';
 import type {
   AppearanceConfig,
   ApprovalRequest,
@@ -125,6 +125,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
     companionMood,
     welcomeGreeting,
     onToggle3dCore,
+    onSetVoiceState,
     connectionMode,
     connectionStatus,
     providers,
@@ -150,8 +151,140 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
   const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact'>(
-    appearance.orbLayout === 'compact_orb' ? 'compact' : appearance.orbLayout === 'core_3d' ? 'vxe3d' : 'portrait',
+    appearance.orbLayout === 'compact_orb' ? 'compact' : 'vxe3d',
   );
+  const [micRecording, setMicRecording] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<string>('');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const prevMsgCountRef = useRef<number>(messages.length);
+
+  const stopTtsAudio = () => {
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.currentTime = 0;
+      ttsAudioRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (messages.length > prevMsgCountRef.current) {
+      const latest = messages[messages.length - 1];
+      if (latest && latest.role === 'assistant' && latest.content && voiceFeedback === 'Thinking…') {
+        setVoiceFeedback('Speaking…');
+        onSetVoiceState('speaking');
+        void synthesizeLocalVoice({ text: latest.content, language: language === 'arabic' ? 'urdu' : language })
+          .then((tts) => {
+            if (tts.ok && tts.audioBase64) {
+              stopTtsAudio();
+              const audio = new Audio(`data:${tts.mimeType || 'audio/wav'};base64,${tts.audioBase64}`);
+              ttsAudioRef.current = audio;
+              audio.onended = () => {
+                setVoiceFeedback('');
+                onSetVoiceState('idle');
+              };
+              audio.onerror = () => {
+                setVoiceFeedback('Audio playback failed');
+                onSetVoiceState('idle');
+              };
+              void audio.play().catch(() => {
+                setVoiceFeedback('');
+                onSetVoiceState('idle');
+              });
+            } else {
+              setVoiceFeedback(tts.error || 'TTS unavailable');
+              onSetVoiceState('idle');
+            }
+          })
+          .catch(() => {
+            setVoiceFeedback('');
+            onSetVoiceState('idle');
+          });
+      }
+    }
+    prevMsgCountRef.current = messages.length;
+  }, [messages, language, onSetVoiceState, voiceFeedback]);
+
+  const handleToggleQuickTalk = async () => {
+    if (micRecording) {
+      setMicRecording(false);
+      setVoiceFeedback('Transcribing…');
+      onSetVoiceState('thinking');
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceFeedback('Microphone API unavailable in this window.');
+      return;
+    }
+
+    stopTtsAudio();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      chunksRef.current = [];
+      const mimeType =
+        ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) =>
+          MediaRecorder.isTypeSupported(m),
+        ) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        chunksRef.current = [];
+        if (blob.size < 800) {
+          setVoiceFeedback('Clip too short — hold/speak a bit longer.');
+          onSetVoiceState('idle');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const b64 = String(reader.result || '').split(',')[1] || '';
+          try {
+            const stt = await transcribeLocalVoice({
+              audioBase64: b64,
+              mimeType: (recorder.mimeType || 'audio/webm').split(';')[0],
+              language: language === 'arabic' ? 'urdu' : language,
+            });
+            const transcript = (stt.transcript || stt.text || '').trim();
+            if (!stt.ok || !transcript) {
+              setVoiceFeedback(stt.error || 'No speech detected.');
+              onSetVoiceState('idle');
+              return;
+            }
+            setVoiceFeedback('Thinking…');
+            await onSendMessage(transcript, language);
+          } catch (err) {
+            setVoiceFeedback(err instanceof Error ? err.message : 'Transcription failed');
+            onSetVoiceState('idle');
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start(250);
+      setMicRecording(true);
+      setVoiceFeedback('Listening… click again to send');
+      onSetVoiceState('listening');
+    } catch (err) {
+      setVoiceFeedback(err instanceof Error ? err.message : 'Microphone permission denied');
+      onSetVoiceState('idle');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -248,6 +381,14 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
             {/* Voice control row */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  size="sm"
+                  variant={micRecording ? 'danger' : 'primary'}
+                  onClick={() => void handleToggleQuickTalk()}
+                >
+                  <Mic className={`h-3.5 w-3.5 ${micRecording ? 'animate-pulse' : ''}`} />
+                  <span>{micRecording ? 'Stop & Send' : 'Talk to AYAT'}</span>
+                </Button>
                 <Button size="sm" variant="secondary" onClick={() => onNavigate('conversation')}>
                   <MessageSquare className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Open conversation</span>
@@ -256,10 +397,21 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                   <Mic className="h-3.5 w-3.5" />
                   <span>Voice laboratory</span>
                 </Button>
-                <Button size="sm" variant={isStreaming ? 'danger' : 'ghost'} onClick={onTriggerBargeIn}>
+                <Button
+                  size="sm"
+                  variant={isStreaming ? 'danger' : 'ghost'}
+                  onClick={() => {
+                    stopTtsAudio();
+                    setVoiceFeedback('');
+                    onTriggerBargeIn();
+                  }}
+                >
                   <Square className="h-3 w-3 text-amber-300" />
                   <span>{isStreaming ? 'Stop response' : 'Interrupt TTS'}</span>
                 </Button>
+                {voiceFeedback && (
+                  <span className="text-xs text-gold-champagne">{voiceFeedback}</span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(

@@ -60,7 +60,66 @@ export type ScreenId =
   | 'mission-recorder'
   | 'verification-centre'
   | 'recovery-centre'
-  | 'phase-tracker';
+  | 'phase-tracker'
+  | 'agents-observability'
+  | 'automation-workflows';
+
+export interface AgentPanelSummary {
+  id: 'NOVA' | 'ORIN' | 'VESK' | 'LUMA' | 'KIRA' | 'DASH' | 'LOOP' | string;
+  role: string;
+  status: string;
+  currentOperation: string;
+  activeTask: string | null;
+  assignedTools: string[];
+  executionCount: number;
+  lastDurationMs: number;
+  lastError: string | null;
+  events: Array<{ id: string; summary: string; status: string; timestamp: string }>;
+}
+
+export interface AgentTraceEvent {
+  event_id: string;
+  event_type: string;
+  timestamp: string;
+  source: string;
+  status: string;
+  task_id: string | null;
+  payload: Record<string, unknown>;
+  correlation_id: string;
+}
+
+export interface WorkflowNodeSpec {
+  id: string;
+  type: 'trigger' | 'condition' | 'agent' | 'tool' | 'approval' | 'delay';
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface WorkflowEdgeSpec {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  updatedAt: string;
+  nodes: WorkflowNodeSpec[];
+  edges: WorkflowEdgeSpec[];
+}
+
+export interface AyatNotificationItem {
+  id: string;
+  kind: 'approval' | 'error' | 'info' | string;
+  title: string;
+  message: string;
+  timestamp: string;
+  read: boolean;
+}
 
 interface SampleMetadata {
   /** True only for seeded preview/demo fixtures, never for live runtime records. */

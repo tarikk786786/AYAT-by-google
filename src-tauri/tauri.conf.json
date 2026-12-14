@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "identifier": "com.ayat.commandcentre",
   "build": {
-    "frontendDist": "../dashboard",
-    "devUrl": "http://127.0.0.1:8765",
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:3000",
     "beforeDevCommand": "",
     "beforeBuildCommand": ""
   },
@@ -14,13 +14,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "AYAT — Personal Intelligence",
+        "title": "AYAT — Desktop Command Environment",
+        "url": "http://127.0.0.1:3000",
         "width": 1600,
         "height": 950,
         "minWidth": 1100,
         "minHeight": 700,
         "resizable": true,
         "fullscreen": false,
+        "maximized": true,
         "decorations": true
       }
     ],

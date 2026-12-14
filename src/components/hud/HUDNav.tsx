@@ -2,8 +2,11 @@ import { useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Bell,
+  Bot,
   Cpu,
   Database,
+  GitBranch,
   LayoutDashboard,
   Mic,
   MessageSquare,
@@ -25,18 +28,22 @@ interface HUDNavProps {
 }
 
 const NAV_ITEMS: { id: ScreenId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'command-center', label: 'Companion Home', icon: LayoutDashboard },
+  { id: 'command-center', label: 'Command Center', icon: LayoutDashboard },
   { id: 'conversation', label: 'Conversation', icon: MessageSquare },
-  { id: 'voice-lab', label: 'Voice Lab', icon: Mic },
-  { id: 'companion-avatar', label: 'Companion Avatar', icon: Sparkles },
-  { id: 'provider-hub', label: 'Providers', icon: Cpu },
+  { id: 'voice-lab', label: 'Voice Center', icon: Mic },
+  { id: 'agents-observability', label: 'AI Agents (7)', icon: Bot },
+  { id: 'desktop-control', label: 'Live Workspace', icon: Monitor },
+  { id: 'hardware-system', label: 'System Monitor', icon: Radio },
   { id: 'memory-center', label: 'Memory Center', icon: Database },
-  { id: 'phase-tracker', label: 'Phase Tracker', icon: Activity },
+  { id: 'provider-hub', label: 'AI Brain & Models', icon: Cpu },
   { id: 'tools-mcp', label: 'Tools & MCP', icon: Wrench },
-  { id: 'desktop-control', label: 'Desktop Control', icon: Monitor },
-  { id: 'permissions-security', label: 'Permissions', icon: ShieldCheck },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'hardware-system', label: 'Hardware', icon: Radio },
+  { id: 'automation-workflows', label: 'Automation Center', icon: GitBranch },
+  { id: 'research-center', label: 'Research Center', icon: Search },
+  { id: 'permissions-security', label: 'Security & Perms', icon: ShieldCheck },
+  { id: 'notifications-scheduler', label: 'Notifications', icon: Bell },
+  { id: 'appearance', label: 'Settings & UI', icon: Palette },
+  { id: 'companion-avatar', label: 'Companion State', icon: Sparkles },
+  { id: 'phase-tracker', label: 'Capability Map', icon: Activity },
 ];
 
 export function HUDNav({ activeScreen, onSelect, pendingApprovalCount }: HUDNavProps) {

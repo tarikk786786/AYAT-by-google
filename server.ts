@@ -2563,6 +2563,404 @@ async function startServer() {
     }
   });
 
+  // 20. Unified Dashboard Contract Endpoints (7 Agents, Memory Stats, Models, Workflows, Notifications)
+  app.get('/api/agents', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const [worker, tasksRes, toolsRes, historyRes, researchRes, companionRes, evolveRes, auditRes] =
+        await Promise.all([
+          runPythonBridge('worker.status').catch(() => ({ ok: false })),
+          runPythonBridge('tasks.list', { limit: 30 }).catch(() => ({ ok: false, tasks: [] })),
+          runPythonBridge('tools.list').catch(() => ({ ok: false, tools: [] })),
+          runPythonBridge('tools.history', { limit: 40 }).catch(() => ({ ok: false, history: [] })),
+          runPythonBridge('research.list', { limit: 20 }).catch(() => ({ ok: false, discoveries: [] })),
+          runPythonBridge('companion.get').catch(() => ({ ok: false })),
+          runPythonBridge('evolve.overview').catch(() => ({ ok: false })),
+          runPythonBridge('audit.list', { limit: 40 }).catch(() => ({ ok: false, events: [] })),
+        ]);
+
+      const tasks = Array.isArray((tasksRes as { tasks?: unknown[] }).tasks)
+        ? ((tasksRes as { tasks: Array<Record<string, unknown>> }).tasks)
+        : [];
+      const tools = Array.isArray((toolsRes as { tools?: unknown[] }).tools)
+        ? ((toolsRes as { tools: Array<Record<string, unknown>> }).tools)
+        : [];
+      const history = Array.isArray((historyRes as { history?: unknown[] }).history)
+        ? ((historyRes as { history: Array<Record<string, unknown>> }).history)
+        : [];
+      const discoveries = Array.isArray((researchRes as { discoveries?: unknown[] }).discoveries)
+        ? ((researchRes as { discoveries: Array<Record<string, unknown>> }).discoveries)
+        : [];
+      const auditEvents = Array.isArray((auditRes as { events?: unknown[] }).events)
+        ? ((auditRes as { events: Array<Record<string, unknown>> }).events)
+        : [];
+
+      const activeTask = tasks.find((t) => String(t.status || '') === 'running' || String(t.status || '') === 'in_progress') || tasks[0] || null;
+      const comp = (companionRes as { companion?: Record<string, unknown> }).companion || {};
+      const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+      const freeMemMb = Math.round(os.freemem() / (1024 * 1024));
+      const ramPct = totalMemMb > 0 ? Math.round(((totalMemMb - freeMemMb) / totalMemMb) * 100) : 0;
+
+      const byToolPrefix = (prefixes: string[]) =>
+        tools
+          .map((t) => String(t.id || t.name || ''))
+          .filter((name) => prefixes.some((p) => name.toLowerCase().includes(p)));
+
+      const byHistoryPrefix = (prefixes: string[]) =>
+        history.filter((h) => prefixes.some((p) => String(h.tool_id || h.toolName || '').toLowerCase().includes(p)));
+
+      const latestError = (items: Array<Record<string, unknown>>) => {
+        const err = items.find((i) => i.error || String(i.status || '') === 'failed' || String(i.status || '') === 'error');
+        return err ? String(err.error || err.status || 'failed') : null;
+      };
+
+      const novaHist = byHistoryPrefix(['research', 'web', 'search', 'github']);
+      const veskHist = byHistoryPrefix(['computer', 'click', 'type', 'file', 'command', 'browser', 'window']);
+      const lumaHist = byHistoryPrefix(['screen', 'vision', 'image', 'screenshot']);
+
+      const agents = [
+        {
+          id: 'NOVA',
+          role: 'Research & Sources',
+          status: discoveries.length > 0 ? 'ready' : 'idle',
+          currentOperation: discoveries[0] ? `Indexed ${String(discoveries[0].name || discoveries[0].topic || 'source')}` : 'Standing by for research queries',
+          activeTask: discoveries[0] ? String(discoveries[0].topic || discoveries[0].name || '') : null,
+          assignedTools: byToolPrefix(['research', 'web', 'search', 'github']),
+          executionCount: discoveries.length + novaHist.length,
+          lastDurationMs: Number(novaHist[0]?.duration_ms ?? 0),
+          lastError: latestError(novaHist),
+          events: discoveries.slice(0, 5).map((d) => ({
+            id: String(d.id || ''),
+            summary: String(d.name || d.url || d.topic || 'Discovery'),
+            status: String(d.status || 'discovered'),
+            timestamp: String(d.created_at || new Date().toISOString()),
+          })),
+        },
+        {
+          id: 'ORIN',
+          role: 'Reasoning & Planning',
+          status: activeTask && String(activeTask.status) === 'running' ? 'working' : (worker as { ok?: boolean }).ok ? 'ready' : 'idle',
+          currentOperation: activeTask ? String(activeTask.title || activeTask.goal || 'Executing task plan') : 'AYAT Python Orchestrator idle',
+          activeTask: activeTask ? String(activeTask.id || '') : null,
+          assignedTools: ['brain.infer_bounded', 'task.plan', 'worker.run_once'],
+          executionCount: tasks.length,
+          lastDurationMs: Number(history[0]?.duration_ms ?? 0),
+          lastError: latestError(tasks),
+          events: tasks.slice(0, 5).map((t) => ({
+            id: String(t.id || ''),
+            summary: String(t.title || t.goal || 'Task'),
+            status: String(t.status || 'pending'),
+            timestamp: String(t.updated_at || t.created_at || new Date().toISOString()),
+          })),
+        },
+        {
+          id: 'VESK',
+          role: 'Computer & Tool Execution',
+          status: veskHist.length > 0 && String(veskHist[0]?.status) === 'running' ? 'working' : 'ready',
+          currentOperation: veskHist[0] ? `Last tool: ${String(veskHist[0].tool_id || veskHist[0].toolName || 'tool')}` : `${tools.length} tools registered in ToolRegistry`,
+          activeTask: veskHist[0] ? String(veskHist[0].tool_id || '') : null,
+          assignedTools: byToolPrefix(['computer', 'file', 'command', 'browser', 'mcp']),
+          executionCount: veskHist.length || history.length,
+          lastDurationMs: Number(veskHist[0]?.duration_ms ?? history[0]?.duration_ms ?? 0),
+          lastError: latestError(veskHist),
+          events: (veskHist.length > 0 ? veskHist : history).slice(0, 5).map((h, idx) => ({
+            id: String(h.id || `tool-${idx}`),
+            summary: String(h.tool_id || h.toolName || 'tool_call'),
+            status: String(h.status || 'completed'),
+            timestamp: String(h.created_at || h.timestamp || new Date().toISOString()),
+          })),
+        },
+        {
+          id: 'LUMA',
+          role: 'Vision & Image Processing',
+          status: lumaHist.length > 0 ? 'ready' : 'idle',
+          currentOperation: lumaHist[0] ? `Last vision op: ${String(lumaHist[0].tool_id || 'screenshot')}` : 'Visual capture & multimodal pipeline ready',
+          activeTask: null,
+          assignedTools: byToolPrefix(['screen', 'vision', 'image', 'screenshot']),
+          executionCount: lumaHist.length,
+          lastDurationMs: Number(lumaHist[0]?.duration_ms ?? 0),
+          lastError: latestError(lumaHist),
+          events: lumaHist.slice(0, 5).map((h, idx) => ({
+            id: String(h.id || `luma-${idx}`),
+            summary: String(h.tool_id || 'vision_op'),
+            status: String(h.status || 'completed'),
+            timestamp: String(h.created_at || new Date().toISOString()),
+          })),
+        },
+        {
+          id: 'KIRA',
+          role: 'Personal Interaction',
+          status: 'ready',
+          currentOperation: `Mood: ${String(comp.mood || 'caring')} · Profile: ${String(comp.profileId || 'caring_companion')}`,
+          activeTask: String(comp.activeActivity || 'idle'),
+          assignedTools: ['companion.get', 'companion.greeting', 'voice.synthesize', 'voice.transcribe'],
+          executionCount: 1,
+          lastDurationMs: 0,
+          lastError: null,
+          events: [
+            {
+              id: 'companion-state',
+              summary: `Warmth ${String(comp.warmth ?? 88)}/100 · Affection ${String(comp.affection ?? 76)}/100 · Hinglish/Urdu`,
+              status: String(comp.mood || 'caring'),
+              timestamp: String(comp.updatedAt || new Date().toISOString()),
+            },
+          ],
+        },
+        {
+          id: 'DASH',
+          role: 'System Monitoring',
+          status: 'ready',
+          currentOperation: `RAM ${ramPct}% (${totalMemMb - freeMemMb}/${totalMemMb} MB) · Uptime ${Math.round(os.uptime())}s`,
+          activeTask: 'system.metrics',
+          assignedTools: ['system.metrics', 'gateway.health', 'computer.diagnostics'],
+          executionCount: auditEvents.length,
+          lastDurationMs: 0,
+          lastError: null,
+          events: auditEvents.slice(0, 5).map((a, idx) => ({
+            id: String(a.id || `audit-${idx}`),
+            summary: `${String(a.event_type || a.action || 'audit')}`,
+            status: String(a.status || 'ok'),
+            timestamp: String(a.created_at || a.timestamp || new Date().toISOString()),
+          })),
+        },
+        {
+          id: 'LOOP',
+          role: 'Learning & Improvement',
+          status: (evolveRes as { ok?: boolean }).ok ? 'ready' : 'idle',
+          currentOperation: `Autonomy: ${String(((evolveRes as { overview?: Record<string, unknown> }).overview?.autonomyMode) || 'supervised')}`,
+          activeTask: null,
+          assignedTools: ['evolve.scan', 'evolve.skills', 'backups.create'],
+          executionCount: Number(((evolveRes as { overview?: Record<string, unknown> }).overview?.proposalCount) ?? 0),
+          lastDurationMs: 0,
+          lastError: null,
+          events: [],
+        },
+      ];
+
+      res.json({ ok: true, timestamp: new Date().toISOString(), agents });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)), agents: [] });
+    }
+  });
+
+  app.get('/api/agents/events', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 100);
+      const [auditRes, historyRes] = await Promise.all([
+        runPythonBridge('audit.list', { limit }).catch(() => ({ ok: false, events: [] })),
+        runPythonBridge('tools.history', { limit }).catch(() => ({ ok: false, history: [] })),
+      ]);
+      const auditEvents = Array.isArray((auditRes as { events?: unknown[] }).events)
+        ? ((auditRes as { events: Array<Record<string, unknown>> }).events)
+        : [];
+      const history = Array.isArray((historyRes as { history?: unknown[] }).history)
+        ? ((historyRes as { history: Array<Record<string, unknown>> }).history)
+        : [];
+
+      const mapSource = (name: string): string => {
+        const lower = name.toLowerCase();
+        if (lower.includes('research') || lower.includes('web')) return 'NOVA';
+        if (lower.includes('screen') || lower.includes('vision') || lower.includes('image')) return 'LUMA';
+        if (lower.includes('companion') || lower.includes('voice') || lower.includes('chat')) return 'KIRA';
+        if (lower.includes('evolve') || lower.includes('backup') || lower.includes('skill')) return 'LOOP';
+        if (lower.includes('tool') || lower.includes('computer') || lower.includes('file') || lower.includes('mcp')) return 'VESK';
+        if (lower.includes('health') || lower.includes('metric') || lower.includes('auth')) return 'DASH';
+        return 'ORIN';
+      };
+
+      const normalized = [
+        ...history.map((h, idx) => ({
+          event_id: String(h.id || `tool-evt-${idx}`),
+          event_type: 'tool.executed',
+          timestamp: String(h.created_at || h.timestamp || new Date().toISOString()),
+          source: mapSource(String(h.tool_id || h.toolName || 'tool')),
+          status: String(h.status || 'completed'),
+          task_id: h.task_id ? String(h.task_id) : null,
+          payload: { tool: h.tool_id || h.toolName, durationMs: h.duration_ms ?? 0, error: h.error ?? null },
+          correlation_id: String(h.correlation_id || h.id || `corr-${idx}`),
+        })),
+        ...auditEvents.map((a, idx) => ({
+          event_id: String(a.id || `audit-evt-${idx}`),
+          event_type: String(a.event_type || a.action || 'audit.event'),
+          timestamp: String(a.created_at || a.timestamp || new Date().toISOString()),
+          source: mapSource(String(a.event_type || a.action || 'audit')),
+          status: String(a.status || 'ok'),
+          task_id: a.task_id ? String(a.task_id) : null,
+          payload: a.details || a.payload || {},
+          correlation_id: String(a.correlation_id || a.id || `corr-a-${idx}`),
+        })),
+      ]
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+        .slice(0, limit);
+
+      res.json({ ok: true, events: normalized });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)), events: [] });
+    }
+  });
+
+  app.get('/api/memory/stats', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const memRes = await runPythonBridge<BridgeResult & { memories?: Array<Record<string, unknown>> }>('memory.list', { limit: 500 });
+      const items = Array.isArray(memRes.memories) ? memRes.memories : [];
+      const byCategory: Record<string, number> = {};
+      for (const m of items) {
+        const cat = String(m.category || m.scope || 'general');
+        byCategory[cat] = (byCategory[cat] || 0) + 1;
+      }
+      res.json({
+        ok: true,
+        totalCount: items.length,
+        categories: byCategory,
+        backend: 'sqlite-fts5',
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/models', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const [runtimeCaps, providersOut] = await Promise.all([
+        runPythonBridge('runtime.status').catch(() => ({ ok: false })),
+        runPythonBridge<BridgeResult & { providers?: ProviderRegistryItem[] }>('providers.list', {}).catch(() => ({ providers: [] })),
+      ]);
+      res.json({
+        ok: true,
+        activeBrain: 'AYAT Python Orchestrator',
+        runtime: runtimeCaps,
+        providers: providersOut.providers || [],
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  const WORKFLOWS_FILE = path.join(process.cwd(), 'ayat_runtime', 'data', 'workflows.json');
+  const readWorkflows = (): Array<Record<string, unknown>> => {
+    try {
+      if (fs.existsSync(WORKFLOWS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(WORKFLOWS_FILE, 'utf-8'));
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Fall through to default workflow template
+    }
+    return [
+      {
+        id: 'wf-ayat-daily-check',
+        name: 'AYAT Daily System & Memory Check',
+        description: 'Reads runtime health, inspects pending approvals, and summarizes active tasks via ORIN & DASH.',
+        status: 'ready',
+        updatedAt: new Date().toISOString(),
+        nodes: [
+          { id: 'n1', type: 'trigger', label: 'Manual / Schedule Trigger', x: 60, y: 120 },
+          { id: 'n2', type: 'agent', label: 'DASH · System Telemetry', x: 300, y: 60 },
+          { id: 'n3', type: 'agent', label: 'ORIN · Task & Memory Plan', x: 300, y: 200 },
+          { id: 'n4', type: 'approval', label: 'Owner Approval Gate', x: 560, y: 120 },
+          { id: 'n5', type: 'tool', label: 'KIRA · Companion Summary', x: 800, y: 120 },
+        ],
+        edges: [
+          { id: 'e1-2', source: 'n1', target: 'n2' },
+          { id: 'e1-3', source: 'n1', target: 'n3' },
+          { id: 'e2-4', source: 'n2', target: 'n4' },
+          { id: 'e3-4', source: 'n3', target: 'n4' },
+          { id: 'e4-5', source: 'n4', target: 'n5' },
+        ],
+      },
+    ];
+  };
+
+  app.get('/api/workflows', requireOwnerAuthIfEnabled(pythonRuntime), (_req, res) => {
+    res.json({ ok: true, workflows: readWorkflows() });
+  });
+
+  app.post('/api/workflows', requireOwnerAuthIfEnabled(pythonRuntime), (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const workflows = readWorkflows();
+      const id = String(body.id || `wf-${Date.now()}`);
+      const next = {
+        id,
+        name: String(body.name || 'Untitled AYAT Workflow').slice(0, 120),
+        description: String(body.description || 'Executed through AYAT Python task worker').slice(0, 300),
+        status: 'ready',
+        nodes: Array.isArray(body.nodes) ? body.nodes : [],
+        edges: Array.isArray(body.edges) ? body.edges : [],
+        updatedAt: new Date().toISOString(),
+      };
+      const idx = workflows.findIndex((w) => w.id === id);
+      if (idx >= 0) workflows[idx] = next;
+      else workflows.unshift(next);
+      fs.mkdirSync(path.dirname(WORKFLOWS_FILE), { recursive: true });
+      fs.writeFileSync(WORKFLOWS_FILE, JSON.stringify(workflows, null, 2), 'utf-8');
+      broadcastWsEvent('workflow.updated', { id, name: next.name }, 'ayat_runtime');
+      res.json({ ok: true, workflow: next, workflows });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/workflows/:id/run', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const wf = readWorkflows().find((w) => w.id === id);
+      if (!wf) {
+        res.status(404).json({ ok: false, error: `Workflow '${id}' not found` });
+        return;
+      }
+      const created = await runPythonBridge('tasks.create', {
+        title: `Workflow: ${String(wf.name || id)}`,
+        goal: `Execute workflow ${id} (${Array.isArray(wf.nodes) ? wf.nodes.length : 0} nodes)`,
+        priority: 'normal',
+      });
+      broadcastWsEvent('workflow.updated', { id, status: 'queued', task: created }, 'ayat_runtime');
+      res.json({ ok: true, workflowId: id, task: created });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/notifications', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+      const [approvalsRes, auditRes] = await Promise.all([
+        runPythonBridge('approvals.list').catch(() => ({ ok: false, approvals: [] })),
+        runPythonBridge('audit.list', { limit }).catch(() => ({ ok: false, events: [] })),
+      ]);
+      const approvals = Array.isArray((approvalsRes as { approvals?: unknown[] }).approvals)
+        ? ((approvalsRes as { approvals: Array<Record<string, unknown>> }).approvals)
+        : [];
+      const audits = Array.isArray((auditRes as { events?: unknown[] }).events)
+        ? ((auditRes as { events: Array<Record<string, unknown>> }).events)
+        : [];
+
+      const notifications = [
+        ...approvals
+          .filter((a) => String(a.status || '') === 'pending')
+          .map((a) => ({
+            id: `apr-${String(a.id || '')}`,
+            kind: 'approval',
+            title: `Approval Required: ${String(a.action || a.tool_id || 'Action')}`,
+            message: String(a.reason || a.scope || 'Owner confirmation needed'),
+            timestamp: String(a.created_at || new Date().toISOString()),
+            read: false,
+          })),
+        ...audits.slice(0, 20).map((e, idx) => ({
+          id: `aud-${String(e.id || idx)}`,
+          kind: String(e.status || '') === 'error' ? 'error' : 'info',
+          title: String(e.event_type || e.action || 'System Event'),
+          message: typeof e.details === 'string' ? e.details : JSON.stringify(e.details || {}),
+          timestamp: String(e.created_at || e.timestamp || new Date().toISOString()),
+          read: true,
+        })),
+      ].slice(0, limit);
+
+      res.json({ ok: true, notifications });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)), notifications: [] });
+    }
+  });
+
   app.get('/api/tools/history', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     try {
       const limit = Math.min(Math.max(Number(req.query.limit || 40), 1), 200);
@@ -3554,7 +3952,7 @@ async function startServer() {
       socket.destroy();
       return;
     }
-    if (url.pathname !== '/api/gateway/ws') {
+    if (url.pathname !== '/api/gateway/ws' && url.pathname !== '/ws/events') {
       return;
     }
     void (async () => {

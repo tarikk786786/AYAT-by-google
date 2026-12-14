@@ -1941,4 +1941,92 @@ export async function decideFactoryRelease(
   return res.json();
 }
 
+export async function fetchAgentsSummary(): Promise<{
+  ok: boolean;
+  timestamp?: string;
+  agents: import('../types/ayat.ts').AgentPanelSummary[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/agents');
+  return res.json();
+}
+
+export async function fetchAgentEvents(limit = 40): Promise<{
+  ok: boolean;
+  events: import('../types/ayat.ts').AgentTraceEvent[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/agents/events?limit=${encodeURIComponent(String(limit))}`);
+  return res.json();
+}
+
+export async function fetchMemoryStats(): Promise<{
+  ok: boolean;
+  totalCount?: number;
+  categories?: Record<string, number>;
+  backend?: string;
+  error?: string;
+}> {
+  const res = await apiFetch('/api/memory/stats');
+  return res.json();
+}
+
+export async function fetchModelsOverview(): Promise<{
+  ok: boolean;
+  activeBrain?: string;
+  providers?: unknown[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/models');
+  return res.json();
+}
+
+export async function fetchWorkflows(): Promise<{
+  ok: boolean;
+  workflows: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows');
+  return res.json();
+}
+
+export async function saveWorkflow(
+  workflow: Partial<import('../types/ayat.ts').WorkflowDefinition>,
+): Promise<{
+  ok: boolean;
+  workflow?: import('../types/ayat.ts').WorkflowDefinition;
+  workflows?: import('../types/ayat.ts').WorkflowDefinition[];
+  error?: string;
+}> {
+  const res = await apiFetch('/api/workflows', {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(workflow),
+  });
+  return res.json();
+}
+
+export async function executeWorkflow(id: string): Promise<{
+  ok: boolean;
+  workflowId?: string;
+  task?: Record<string, unknown>;
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/workflows/${encodeURIComponent(id)}/run`, {
+    method: 'POST',
+    headers: ownerAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  return res.json();
+}
+
+export async function fetchNotifications(limit = 30): Promise<{
+  ok: boolean;
+  notifications: import('../types/ayat.ts').AyatNotificationItem[];
+  error?: string;
+}> {
+  const res = await apiFetch(`/api/notifications?limit=${encodeURIComponent(String(limit))}`);
+  return res.json();
+}
+
 

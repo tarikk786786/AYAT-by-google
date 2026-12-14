@@ -61,6 +61,8 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'developer-workforce', label: 'Engineering Center', shortLabel: 'Engineering', group: 'Capabilities', icon: Bot },
 
   { id: 'task-center', label: 'Task Center', shortLabel: 'Tasks', group: 'Work', icon: Activity },
+  { id: 'agents-observability', label: 'AI Agents (7)', shortLabel: 'Agents', group: 'Work', icon: Bot },
+  { id: 'automation-workflows', label: 'Automation Workflows', shortLabel: 'Workflows', group: 'Work', icon: Layers },
   { id: 'notifications-scheduler', label: 'Schedules & Alerts', shortLabel: 'Schedules', group: 'Work', icon: Bell },
   { id: 'desktop-control', label: 'Desktop Control', shortLabel: 'Desktop', group: 'Work', icon: Monitor },
   { id: 'browser-automation', label: 'Browser Automation', shortLabel: 'Browser', group: 'Work', icon: Compass },
