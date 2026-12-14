@@ -1033,9 +1033,13 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     if op == "evolve.lessons.list":
         return {"ok": True, "lessons": rt.evolve.list_lessons(limit=int(payload.get("limit", 40)))}
 
-    # --- APPLICATION / CAPABILITY FACTORY (no host execution of generated code) ---
-    if op == "factory.overview":
-        return rt.factory.overview()
+    if op == "factory.capabilities.list":
+        return rt.factory.list_capabilities(
+            category=payload.get("category"),
+            status=payload.get("status"),
+            query=payload.get("q") or payload.get("query"),
+            limit=int(payload.get("limit", 50)),
+        )
 
     if op == "factory.sandbox":
         return rt.factory.sandbox_status()
@@ -1337,6 +1341,47 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             "output": str(res.get("reply") or ""),
             "latencyMs": res.get("latencyMs"),
             "estimatedTokens": int(total_tokens or 0),
+            "attemptedProviders": res.get("attemptedProviders") or [],
+        }
+
+    # --- PROVIDER REGISTRY & ROUTING (single Python authority, CORE-001) ---
+    # TS gateway delegates all provider intelligence to these bridge ops.
+
+    if op == "providers.list":
+        summary = rt.llm_router.provider_summary()
+        return {"ok": True, "providers": summary}
+
+    if op == "providers.failover_chain":
+        intent = str(payload.get("intent", "conversation"))
+        preferred = payload.get("preferredProvider")
+        chain = rt.llm_router.select_failover_chain(preferred_provider=preferred, intent=intent)
+        return {"ok": True, "intent": intent, "preferredProvider": preferred, "chain": chain}
+
+    if op == "providers.infer_bounded":
+        prompt = str(payload.get("prompt", ""))
+        system_prompt = str(payload.get("systemPrompt", ""))
+        task = str(payload.get("task", "conversation"))
+        preferred_provider = payload.get("preferredProvider")
+        preferred_model = payload.get("preferredModel")
+        timeout_s = float(payload.get("timeoutSeconds", 25.0))
+        res = rt.llm_router.generate(
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": prompt}],
+            preferred_provider=preferred_provider,
+            preferred_model=preferred_model,
+            intent=task,
+            timeout_s=timeout_s,
+        )
+        return {
+            "ok": bool(res.get("ok")),
+            "status": res.get("status"),
+            "error": res.get("error"),
+            "providerId": res.get("providerId"),
+            "providerName": res.get("providerName"),
+            "model": res.get("model"),
+            "output": str(res.get("output") or ""),
+            "latencyMs": res.get("latencyMs"),
+            "estimatedTokens": res.get("estimatedTokens"),
             "attemptedProviders": res.get("attemptedProviders") or [],
         }
 

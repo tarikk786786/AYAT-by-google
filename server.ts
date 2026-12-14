@@ -45,6 +45,7 @@ import type {
   CanonicalEventEnvelope,
   ProviderCategory,
   ProviderHealthCheckResponse,
+  ProviderHealthState,
   ProviderRegistryItem,
   VadSettings,
 } from './src/types/ayat.ts';
@@ -770,15 +771,20 @@ async function startServer() {
     });
   });
 
-  // 5. Unified Provider Registry List (never exposes secrets)
-  app.get('/api/providers', (_req, res) => {
-    res.json({
-      providers: buildRuntimeProviders(),
-      checkedAt: new Date().toISOString(),
-    });
+  // 5. Unified Provider Registry List (single Python authority, CORE-001)
+  app.get('/api/providers', async (_req, res) => {
+    try {
+      const out = await runPythonBridge<BridgeResult & { providers: ProviderRegistryItem[] }>(
+        'providers.list',
+        {},
+      );
+      res.json({ providers: out.providers, checkedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
   });
 
-  // 6. Real Live Single-Provider Health & Auth Test
+  // 6. Real Live Single-Provider Health & Auth Test (Python single authority)
   app.post('/api/providers/:id/test', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const providerId = String(req.params.id || '').trim();
     const force = Boolean((req.body as { force?: boolean } | undefined)?.force);
@@ -794,14 +800,33 @@ async function startServer() {
       return;
     }
 
-    const result = await runLiveProviderProbe(provider);
+    const result = await runPythonBridge<BridgeResult>(
+      'providers.infer_bounded',
+      {
+        prompt: 'Reply with OK only.',
+        systemPrompt: 'Reply with OK only.',
+        task: 'fast_conversation',
+        preferredProvider: providerId,
+        timeoutSeconds: 15,
+      },
+    ).then((r) => ({
+      providerId: providerId,
+      ok: Boolean(r.ok),
+      health: r.ok ? ('healthy' as ProviderHealthState) : ('degraded' as ProviderHealthState),
+      latencyMs: Number(r.latencyMs ?? null),
+      statusCode: r.ok ? 200 : null,
+      message: r.ok
+        ? `Authenticated & live inference passed (${r.latencyMs ?? 0}ms via Python brain).`
+        : String(r.error ?? 'not_configured'),
+      checkedAt: new Date().toISOString(),
+    }));
     healthCache.set(providerId, { expiresAt: Date.now() + 15_000, result });
     res.json(result);
   });
 
-  // 7. Reset Provider Circuit Breaker
-  app.post('/api/providers/:id/reset-circuit', requireOwnerAuthIfEnabled(pythonRuntime), (req, res) => {
-    const providerId = String(req.params.id || '').trim();
+  // 7. Reset Provider Circuit Breaker (Python single authority)
+  app.post('/api/providers/:id/reset-circuit', requireOwnerAuthIfEnabled(pythonRuntime), (_req, res) => {
+    const providerId = String(_req.params.id || '').trim();
     const exists = DEFAULT_PROVIDER_CATALOG.some((p) => p.id === providerId);
     if (!exists) {
       res.status(404).json({ error: `Unknown provider "${providerId}".` });
@@ -812,18 +837,41 @@ async function startServer() {
     res.json({ ok: true, providerId, circuitState: metrics.circuitState });
   });
 
-  // 8. Controlled Batch Verification Across All Providers
+  // 8. Controlled Batch Verification Across All Providers (Python single authority)
   app.post('/api/providers/verify-all', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
     const results = await Promise.all(
       DEFAULT_PROVIDER_CATALOG.map(async (provider) => {
-        const r = await runLiveProviderProbe(provider);
-        healthCache.set(provider.id, { expiresAt: Date.now() + 15_000, result: r });
-        return r;
+        const result = await runPythonBridge<BridgeResult>(
+          'providers.infer_bounded',
+          {
+            prompt: 'Reply with OK only.',
+            systemPrompt: 'Reply with OK only.',
+            task: 'fast_conversation',
+            preferredProvider: provider.id,
+            timeoutSeconds: 15,
+          },
+        ).then((r) => ({
+          providerId: provider.id,
+          ok: Boolean(r.ok),
+          health: r.ok ? ('healthy' as ProviderHealthState) : ('degraded' as ProviderHealthState),
+          latencyMs: Number(r.latencyMs ?? null),
+          statusCode: r.ok ? 200 : null,
+          message: r.ok
+            ? `Authenticated & live inference passed (${r.latencyMs ?? 0}ms via Python brain).`
+            : String(r.error ?? 'not_configured'),
+          checkedAt: new Date().toISOString(),
+        }));
+        healthCache.set(provider.id, { expiresAt: Date.now() + 15_000, result });
+        return result;
       }),
+    );
+    const providers = await runPythonBridge<BridgeResult & { providers: ProviderRegistryItem[] }>(
+      'providers.list',
+      {},
     );
     res.json({
       results,
-      providers: buildRuntimeProviders(),
+      providers: providers.providers,
       verifiedAt: new Date().toISOString(),
     });
   });

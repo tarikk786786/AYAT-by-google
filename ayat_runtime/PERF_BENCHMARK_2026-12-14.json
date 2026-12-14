@@ -1,0 +1,63 @@
+{
+  "timestamp": "2026-12-14T10:00:16.009969+00:00",
+  "machine": "Windows",
+  "turns_total": 8,
+  "concurrency": 4,
+  "ok": 6,
+  "failed": 2,
+  "wall_ms": 15877.69,
+  "peak_rss_mb": 80.9,
+  "p50_ms": 3510.88,
+  "p95_ms": 3696.87,
+  "p99_ms": 3696.87,
+  "results": [
+    {
+      "ok": true,
+      "latency_ms": 3298.7,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": true,
+      "latency_ms": 3351.05,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": true,
+      "latency_ms": 3364.87,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": true,
+      "latency_ms": 3696.87,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": true,
+      "latency_ms": 6458.1,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": true,
+      "latency_ms": 3510.88,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": false,
+      "latency_ms": 11741.6,
+      "tokens": 0,
+      "error": null
+    },
+    {
+      "ok": false,
+      "latency_ms": 12521.22,
+      "tokens": 0,
+      "error": null
+    }
+  ]
+}
