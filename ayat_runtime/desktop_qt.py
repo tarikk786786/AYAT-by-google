@@ -3,7 +3,7 @@ AYAT Native Windows Desktop Application Shell (PySide6 / Qt6 + Qt WebEngine + Sy
 
 Opens the existing AYAT Studio gateway in a desktop window. The gateway remains the
 Studio contract and supervises the single Python daemon. The shell attaches to a live
-AYAT gateway when one is already serving JSON health, otherwise it starts the local
+AYAT gateway when its Python runtime and database are ready, otherwise it starts the local
 production gateway from the AYAT project root.
 """
 
@@ -53,9 +53,20 @@ def _read_json(url: str, timeout: float = 0.8) -> Optional[dict]:
 
 
 def is_ayat_studio_live(base_url: str, timeout: float = 0.8) -> bool:
-    """Accept only AYAT Studio JSON liveness, never an unrelated HTML app on the same port."""
     payload = _read_json(f"{base_url.rstrip('/')}/api/health/live", timeout=timeout)
     return bool(payload and payload.get("ok") is True and payload.get("status") == "alive")
+
+
+def is_ayat_studio_ready(base_url: str, timeout: float = 0.8) -> bool:
+    """Open Studio once the gateway, Python runtime, and database are ready."""
+    payload = _read_json(f"{base_url.rstrip('/')}/api/health/ready", timeout=timeout)
+    return bool(
+        payload
+        and payload.get("ok") is True
+        and payload.get("status") == "ready"
+        and payload.get("pythonRuntimeHealthy") is True
+        and payload.get("dbIntegrity") == "ok"
+    )
 
 
 def find_live_studio_url() -> Optional[str]:
@@ -121,10 +132,20 @@ def _choose_gateway_port() -> int:
 
 def _node_command(root: Path) -> list[str]:
     node = os.environ.get("AYAT_NODE", "").strip() or "node"
-    tsx_cli = root / "node_modules" / "tsx" / "dist" / "cli.mjs"
-    if tsx_cli.is_file():
-        return [node, str(tsx_cli), str(root / "server.ts")]
+    # Register the loader in the gateway process. The tsx CLI needs a separate
+    # IPC listener and child process, which can prevent desktop startup.
     return [node, "--import", "tsx", str(root / "server.ts")]
+
+
+def _stop_owned_gateway(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
 
 
 def start_studio_gateway(root: Path, timeout_s: float = 40.0) -> tuple[subprocess.Popen[bytes], str]:
@@ -139,33 +160,38 @@ def start_studio_gateway(root: Path, timeout_s: float = 40.0) -> tuple[subproces
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     log_path = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AYAT" / "gateway.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_file = open(log_path, "ab")  # noqa: SIM115
-    proc = subprocess.Popen(  # noqa: S603
-        _node_command(root),
-        cwd=str(root),
-        env=env,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        creationflags=creationflags,
-    )
+    with log_path.open("ab") as log_file:
+        proc = subprocess.Popen(  # noqa: S603
+            _node_command(root),
+            cwd=str(root),
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            creationflags=creationflags,
+        )
     studio_url = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"AYAT Studio gateway exited before becoming ready. See {log_path}")
-        if is_ayat_studio_live(studio_url, timeout=0.8):
+        if is_ayat_studio_ready(studio_url, timeout=0.8):
             LOGGER.info("Started AYAT Studio gateway on %s (pid=%s)", studio_url, proc.pid)
             return proc, studio_url
         time.sleep(0.35)
-    proc.terminate()
+    _stop_owned_gateway(proc)
     raise RuntimeError(f"AYAT Studio gateway did not become ready on {studio_url}. See {log_path}")
 
 
 def resolve_or_start_studio() -> tuple[str, Optional[subprocess.Popen[bytes]]]:
     live = find_live_studio_url()
     if live:
-        LOGGER.info("Attaching desktop window to live AYAT Studio at %s", live)
-        return live, None
+        deadline = time.monotonic() + 40.0
+        while time.monotonic() < deadline:
+            if is_ayat_studio_ready(live):
+                LOGGER.info("Attaching desktop window to ready AYAT Studio at %s", live)
+                return live, None
+            time.sleep(0.35)
+        raise RuntimeError(f"AYAT Studio responded at {live}, but its Python runtime or database is not ready. Check the gateway log.")
     root = resolve_studio_root()
     if root is None:
         raise RuntimeError(
@@ -263,8 +289,11 @@ def main() -> int:
         if _quitting["flag"]:
             return
         _quitting["flag"] = True
-        if gateway_proc is not None and gateway_proc.poll() is None:
-            gateway_proc.terminate()
+        if gateway_proc is not None:
+            try:
+                _stop_owned_gateway(gateway_proc)
+            except (OSError, subprocess.TimeoutExpired):
+                LOGGER.exception("AYAT Studio gateway did not close cleanly")
         tray.hide()
         qt_app.quit()
 
