@@ -3370,6 +3370,51 @@ async function startServer() {
     }
   });
 
+  // --- COMPUTER CONTROL / WINDOWS DESKTOP (Phase 4) ---
+  app.get('/api/computer_control/diagnostics', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const out = await runPythonBridge('computer_control.diagnostics');
+      res.json({ ok: true, computerControl: out });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/computer_control/list_windows', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      const out = await runPythonBridge('computer_control.list_windows', {});
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.post('/api/computer_control/execute', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('computer_control.execute', {
+        actionId: (req.body as { actionId?: unknown })?.actionId,
+        targetSurface: (req.body as { targetSurface?: unknown })?.targetSurface,
+        operation: (req.body as { operation?: unknown })?.operation,
+        parameters: (req.body as { parameters?: unknown })?.parameters,
+        approvalToken: (req.body as { approvalToken?: unknown })?.approvalToken,
+      });
+      const status = out.ok ? 200 : out.status === 'approval_required' ? 403 : out.status === 'stopped' ? 409 : 400;
+      res.status(status).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  // --- RESEARCH WEB SEARCH (Phase 5) ---
+  app.post('/api/research/search_web', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('research.search_web', { query: (req.body as { query?: unknown })?.query });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true' || isRunningInCloudContainer();
