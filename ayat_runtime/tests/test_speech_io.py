@@ -174,12 +174,18 @@ class SpeechIOServiceTests(unittest.TestCase):
         self.assertNotIn("--output_file", args)
 
     def test_hindi_and_hinglish_never_use_an_english_voice(self) -> None:
-        result = self.service.synthesize_base64("नमस्ते, मैं आयत हूँ।", "hindi")
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "not_configured")
-        hinglish = self.service.synthesize_base64("Assalamu alaikum, kaise ho?", "hinglish")
-        self.assertFalse(hinglish["ok"])
-        self.assertEqual(hinglish["status"], "not_configured")
+        # A Hindi/Hinglish reply must never be spoken with an English voice.
+        # Local Piper/Windows Indian voice is preferred; the free edge-tts
+        # Hindi neural voice (hi-IN-SwaraNeural) is the accepted fallback.
+        # When neither is available the service must fail honestly.
+        for text, lang in [("नमस्ते, मैं आयत हूँ।", "hindi"), ("Assalamu alaikum, kaise ho?", "hinglish")]:
+            result = self.service.synthesize_base64(text, lang)
+            if result["ok"]:
+                self.assertIn(result.get("provider"), {"piper_local", "windows_local", "edge_tts"}, result)
+                self.assertNotEqual(result.get("voiceName"), "Microsoft David Desktop")
+                self.assertTrue(result.get("audioBase64"))
+            else:
+                self.assertEqual(result["status"], "not_configured")
 
     def test_english_uses_local_indian_female_voice_when_installed(self) -> None:
         from ayat.voice.windows_tts import select_indian_female_voice, windows_voice_status
@@ -188,8 +194,11 @@ class SpeechIOServiceTests(unittest.TestCase):
         selected = select_indian_female_voice("english")
         if not status.get("englishReady") or selected is None:
             result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["status"], "not_configured")
+            if result["ok"]:
+                # edge-tts Indian neural voice is an accepted free fallback.
+                self.assertEqual(result.get("provider"), "edge_tts")
+            else:
+                self.assertEqual(result["status"], "not_configured")
             return
         self.assertIn("heera", str(selected.get("name", "")).lower())
         result = self.service.synthesize_base64("Hello, I am AYAT, your AI companion.", "english")
@@ -214,7 +223,11 @@ class SpeechIOServiceTests(unittest.TestCase):
         )
         service = SpeechIOService(config)
         result = service.synthesize_base64("السلام علیکم", "urdu")
-        self.assertEqual(result["status"], "not_configured")
+        if result["ok"]:
+            # Must be the Urdu edge voice, never the Hinglish Piper model.
+            self.assertEqual(result.get("provider"), "edge_tts")
+        else:
+            self.assertEqual(result["status"], "not_configured")
 
 
 if __name__ == "__main__":

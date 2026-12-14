@@ -20,3 +20,10 @@ backups/unification-snapshot-*/
 
 # CC BY-NC reference tree - never commit into canonical
 Mark-LVIII/
+.vite/
+ayat_screen*.png
+caps.json
+health.json
+rt.json
+tools2.json
+tools_live.json

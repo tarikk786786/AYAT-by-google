@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type {
   ButtonHTMLAttributes,
   HTMLAttributes,
@@ -57,15 +58,159 @@ export function Button({
   );
 }
 
-export function Panel({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+const PANEL_LAYOUT_KEY = 'ayat_panel_layout_v1';
+
+type PanelLayoutEntry = { dx?: number; dy?: number; w?: number; h?: number; collapsed?: boolean };
+
+function readPanelLayout(): Record<string, PanelLayoutEntry> {
+  try {
+    const raw = localStorage.getItem(PANEL_LAYOUT_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PanelLayoutEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePanelLayout(id: string, patch: PanelLayoutEntry) {
+  try {
+    const all = readPanelLayout();
+    all[id] = { ...all[id], ...patch };
+    localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(all));
+  } catch {
+    // storage unavailable (private mode) — panel still works, just not persisted
+  }
+}
+
+export function Panel({
+  className,
+  id,
+  children,
+  ...props
+}: HTMLAttributes<HTMLElement> & { id?: string }) {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const dragRef = useRef<{ mode: 'move' | 'resize'; sx: number; sy: number; w0: number; h0: number } | null>(null);
+
+  // Restore saved layout for this panel id (shared storage key with drag state).
+  useEffect(() => {
+    if (!id) return;
+    const saved = readPanelLayout()[id];
+    const el = sectionRef.current;
+    if (!saved || !el) return;
+    if (saved.dx || saved.dy) el.style.transform = `translate(${saved.dx ?? 0}px, ${saved.dy ?? 0}px)`;
+    if (saved.w) el.style.width = `${saved.w}px`;
+    if (saved.h) el.style.height = `${saved.h}px`;
+    if (saved.collapsed) setCollapsed(true);
+  }, [id]);
+
+  const onHeaderPointerDown = (e: React.PointerEvent) => {
+    if (!id) return;
+    if ((e.target as HTMLElement).closest('button, input, select, a, textarea')) return;
+    const el = sectionRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = { mode: 'move', sx: e.clientX, sy: e.clientY, w0: rect.width, h0: rect.height };
+    const move = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d || d.mode !== 'move') return;
+      el.style.transform = `translate(${ev.clientX - d.sx}px, ${ev.clientY - d.sy}px)`;
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      writePanelLayout(id, { dx: ev.clientX - (dragRef.current?.sx ?? ev.clientX), dy: ev.clientY - (dragRef.current?.sy ?? ev.clientY) });
+      dragRef.current = null;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const onGripPointerDown = (e: React.PointerEvent) => {
+    if (!id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = sectionRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = { mode: 'resize', sx: e.clientX, sy: e.clientY, w0: rect.width, h0: rect.height };
+    const move = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d || d.mode !== 'resize') return;
+      el.style.width = `${Math.max(260, d.w0 + ev.clientX - d.sx)}px`;
+      el.style.height = `${Math.max(140, d.h0 + ev.clientY - d.sy)}px`;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const d = dragRef.current;
+      if (d) writePanelLayout(id, { w: Math.max(260, d.w0 + (el.getBoundingClientRect().width - d.w0)), h: Math.max(140, d.h0 + (el.getBoundingClientRect().height - d.h0)) });
+      dragRef.current = null;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const toggleCollapsed = () => {
+    setCollapsed((c) => {
+      const next = !c;
+      if (id) writePanelLayout(id, { collapsed: next });
+      return next;
+    });
+  };
+
   return (
     <section
+      ref={(el) => {
+        sectionRef.current = el;
+      }}
+      id={id}
       className={cn(
-        'min-w-0 rounded-2xl bg-surface border border-ivory-warm/[0.08] text-ivory-warm',
+        'relative min-w-0 rounded-2xl bg-surface border border-ivory-warm/[0.08] text-ivory-warm',
+        id && '[&>*:first-child]:cursor-grab [&>*:first-child]:active:cursor-grabbing',
         className,
       )}
       {...props}
-    />
+    >
+      {id && (
+        <>
+          <div
+            className="absolute inset-x-0 top-0 z-10 h-9"
+            style={{ cursor: 'grab' }}
+            onPointerDown={onHeaderPointerDown}
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className="absolute right-2 top-2 z-20 rounded-md px-2 py-0.5 text-[10px] font-medium text-mist hover:text-ivory-warm hover:bg-ivory-warm/[0.06]"
+            aria-expanded={!collapsed}
+          >
+            {collapsed ? 'Expand' : 'Collapse'}
+          </button>
+          <div
+            className="absolute bottom-1 right-1 z-20 h-4 w-4 cursor-nwse-resize opacity-40 hover:opacity-100"
+            style={{ touchAction: 'none' }}
+            onPointerDown={onGripPointerDown}
+            title="Drag to resize"
+            role="separator"
+            aria-label="Resize panel"
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14">
+              <path d="M13 5 L5 13 M13 9 L9 13" stroke="currentColor" strokeWidth="1.4" fill="none" />
+            </svg>
+          </div>
+        </>
+      )}
+      {!collapsed && children}
+      {collapsed && (
+        <div className="px-4 py-3 text-xs text-mist">
+          Panel collapsed.{' '}
+          <button type="button" onClick={toggleCollapsed} className="text-gold-champagne underline underline-offset-2">
+            Expand
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -25,6 +25,16 @@ try:
 except ImportError:  # Optional until local Faster-Whisper transcription is used.
     np = None
 
+# Free online neural voices (Microsoft Edge neural TTS via the open-source
+# edge-tts client; no API key, no paid service). Used only when no local
+# Piper voice is configured for the language. Offline -> honest failure.
+EDGE_TTS_VOICES = {
+    "hinglish": "hi-IN-SwaraNeural",
+    "hindi": "hi-IN-SwaraNeural",
+    "english": "en-IN-NeerjaNeural",
+    "urdu": "ur-PK-UzmaNeural",
+}
+
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 2_000
 MIME_EXTENSIONS = {
@@ -125,6 +135,13 @@ class SpeechIOService:
         english_ready = english_piper_ready or bool(windows_status.get("englishReady"))
         hindi_ready = hindi_ready or bool(windows_status.get("hindiReady"))
         hinglish_ready = hinglish_ready or bool(windows_status.get("hinglishReady"))
+        # Free neural voices via edge-tts need no local model files.
+        edge_ready = self._module_available("edge_tts")
+        if edge_ready:
+            urdu_ready = True
+            english_ready = True
+            hindi_ready = True
+            hinglish_ready = True
         return {
             "provider": "local",
             "whisperInstalled": whisper_installed,
@@ -159,6 +176,7 @@ class SpeechIOService:
                     or windows_status.get("hindiReady")
                 ),
                 "windows": windows_status,
+                "edge": {"provider": "edge_tts", "available": edge_ready, "voices": dict(EDGE_TTS_VOICES)},
             },
             "allowedLanguages": list(ALLOWED_SPOKEN_LANGUAGES),
             "maxAudioBytes": MAX_AUDIO_BYTES,
@@ -340,6 +358,59 @@ class SpeechIOService:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
 
+    def _synthesize_edge(self, text: str, lang: str) -> Optional[Dict[str, Any]]:
+        """Free neural TTS via edge-tts (no key). Returns None to fall through
+        to the honest not_configured error when unavailable/offline."""
+        if not self._module_available("edge_tts"):
+            return None
+        voice = EDGE_TTS_VOICES.get(lang)
+        if not voice:
+            return None
+        try:
+            import asyncio
+
+            import edge_tts  # type: ignore[import-not-found]
+
+            async def _run() -> bytes:
+                communicate = edge_tts.Communicate(text, voice)
+                chunks: list[bytes] = []
+                async for chunk in communicate.stream():
+                    if chunk.get("type") == "audio":
+                        chunks.append(chunk["data"])
+                return b"".join(chunks)
+
+            # NOTE: the bridge daemon dispatches requests on a threadpool
+            # where a previous asyncio.run() may have left a closed loop
+            # bound to this thread; run in a FRESH thread to be safe.
+            import concurrent.futures
+
+            def _edge_worker() -> bytes:
+                return asyncio.run(_run())
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _pool:
+                audio = _pool.submit(_edge_worker).result(timeout=55)
+        except Exception as exc:
+            # Honest diagnostics: keep the failure visible in daemon logs
+            # instead of collapsing every network/codec error to None.
+            import sys as _sys
+
+            print(f"[ayat-tts] edge-tts failed lang={lang} voice={voice}: {type(exc).__name__}: {exc}", file=_sys.stderr, flush=True)
+            return None
+        if not audio:
+            return None
+        return {
+            "ok": True,
+            "status": "synthesized",
+            "audioBase64": base64.b64encode(audio).decode("ascii"),
+            "mimeType": "audio/mpeg",
+            "language": lang,
+            "textCharacters": len(text),
+            "audioBytes": len(audio),
+            "provider": "edge_tts",
+            "voiceName": voice,
+            "hardwarePlaybackVerified": False,
+        }
+
     def synthesize_base64(self, text: str, spoken_language: str = "hinglish") -> Dict[str, Any]:
         _, language_error = self._language(spoken_language)
         if language_error:
@@ -373,15 +444,24 @@ class SpeechIOService:
                         "voiceIdentity": "indian_girl",
                         "hardwarePlaybackVerified": False,
                     }
+                edge_result = self._synthesize_edge(clean_text, lang)
+                if edge_result is not None:
+                    return edge_result
                 if lang != "english" or windows_result.get("status") != "not_configured":
                     return {
                         "ok": False,
                         "status": windows_result.get("status", "not_configured"),
                         "error": windows_result.get("error") or f"No local Indian female voice is ready for {lang}.",
                     }
+            edge_result = self._synthesize_edge(clean_text, lang)
+            if edge_result is not None:
+                return edge_result
             return {"ok": False, "status": "not_configured", "error": f"Set the local Piper voice model path for {spoken_language}."}
         model = Path(model_path).expanduser()
         if not self._voice_ready(model):
+            edge_result = self._synthesize_edge(clean_text, lang)
+            if edge_result is not None:
+                return edge_result
             return {"ok": False, "status": "voice_model_missing", "error": "The configured Piper .onnx voice and its .onnx.json sidecar must both exist."}
         argv = self._piper_argv()
         if argv is None:

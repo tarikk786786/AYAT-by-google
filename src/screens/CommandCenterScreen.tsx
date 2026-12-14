@@ -456,7 +456,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       </MetricStrip>
 
       {capabilities.length > 0 && (
-        <Panel className="px-4 py-3.5">
+        <Panel id="cc-conversation" className="px-4 py-3.5">
           <div className="mb-2.5 flex items-center justify-between gap-3">
             <div className="text-sm font-medium text-ivory-warm">Runtime capabilities</div>
             <span className="text-[11px] text-[#65747B]">Live capability registry</span>
@@ -489,7 +489,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       )}
 
       <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.92fr)]">
-        <Panel className="min-w-0 overflow-hidden">
+        <Panel id="cc-health" className="min-w-0 overflow-hidden">
           <PanelHeader
             title={<span className="inline-flex items-center gap-2"><Activity className="h-4 w-4 text-emerald-300" />Your work</span>}
             subtitle="Tasks tracked by the AYAT runtime"
@@ -530,7 +530,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           </div>
         </Panel>
 
-        <Panel className="min-w-0 overflow-hidden">
+        <Panel id="cc-work" className="min-w-0 overflow-hidden">
           <PanelHeader
             title={<span className="inline-flex items-center gap-2"><ShieldAlert className="h-4 w-4 text-amber-300" />Attention</span>}
             subtitle="Actions waiting for your decision"
@@ -558,7 +558,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           </div>
         </Panel>
 
-        <Panel className="min-w-0 overflow-hidden">
+        <Panel id="cc-attention" className="min-w-0 overflow-hidden">
           <PanelHeader
             title={<span className="inline-flex items-center gap-2"><Terminal className="h-4 w-4 text-gold-champagne" />Live activity</span>}
             subtitle="Canonical gateway events"

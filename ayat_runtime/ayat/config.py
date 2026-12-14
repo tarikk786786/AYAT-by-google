@@ -42,6 +42,9 @@ def _load_repo_dotenv() -> None:
     except Exception:
         load_dotenv = None  # type: ignore[assignment]
     # ayat/config.py -> ayat/ -> ayat_runtime/ -> repo root holds .env
+    # (parents[2] from this file). The daemon cwd is the repo root, but
+    # python-dotenv silently no-ops on quoted values with spaces, so the
+    # fallback parser below must always run — see override=False + continue.
     repo_root = Path(__file__).resolve().parents[2]
     env_path = repo_root / ".env"
     if not env_path.is_file():
@@ -49,9 +52,11 @@ def _load_repo_dotenv() -> None:
     if load_dotenv is not None:
         try:
             load_dotenv(env_path, override=False)
-            return
         except Exception:
             pass
+        # Do NOT return: python-dotenv skips/mangles some quoted values
+        # (e.g. KEY="value with spaces") leaving keys unset while reporting
+        # success. Always run the fallback parser; it only fills gaps.
     try:
         for raw in env_path.read_text(encoding="utf-8-sig").splitlines():
             line = raw.strip()
