@@ -14,6 +14,7 @@ import {
   Palette,
   Radio,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -25,6 +26,7 @@ interface HUDNavProps {
   activeScreen: ScreenId;
   onSelect: (id: ScreenId) => void;
   pendingApprovalCount: number;
+  onEmergencyStop?: () => void;
 }
 
 const NAV_ITEMS: { id: ScreenId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -46,7 +48,7 @@ const NAV_ITEMS: { id: ScreenId; label: string; icon: React.ComponentType<{ clas
   { id: 'phase-tracker', label: 'Capability Map', icon: Activity },
 ];
 
-export function HUDNav({ activeScreen, onSelect, pendingApprovalCount }: HUDNavProps) {
+export function HUDNav({ activeScreen, onSelect, pendingApprovalCount, onEmergencyStop }: HUDNavProps) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
@@ -76,7 +78,7 @@ export function HUDNav({ activeScreen, onSelect, pendingApprovalCount }: HUDNavP
       </div>
 
       {collapsed ? (
-        <div className="flex-1 flex items-center justify-center">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => setCollapsed(false)}
@@ -85,6 +87,17 @@ export function HUDNav({ activeScreen, onSelect, pendingApprovalCount }: HUDNavP
           >
             <LayoutDashboard className="h-5 w-5" />
           </button>
+          {onEmergencyStop && (
+            <button
+              type="button"
+              onClick={onEmergencyStop}
+              className="h-10 w-10 rounded-full bg-rose-500/20 border border-rose-500/50 flex items-center justify-center text-rose-300 hover:bg-rose-500/35 transition-colors"
+              aria-label="Emergency Stop"
+              title="Emergency Stop (interrupt speech & cancel operations)"
+            >
+              <ShieldAlert className="h-5 w-5" />
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -122,8 +135,20 @@ export function HUDNav({ activeScreen, onSelect, pendingApprovalCount }: HUDNavP
               </button>
             )}
           </div>
-          <div className="p-4 border-t border-ivory-warm/[0.06] text-[10px] text-[#9aa5b1] font-mono uppercase tracking-wider">
-            ayat runtime · mode a
+          <div className="p-3 border-t border-ivory-warm/[0.06] space-y-2">
+            {onEmergencyStop && (
+              <button
+                type="button"
+                onClick={onEmergencyStop}
+                className="w-full min-h-9 flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/35 transition-colors cursor-pointer"
+              >
+                <ShieldAlert className="h-4 w-4 text-rose-300" />
+                <span>Emergency Stop</span>
+              </button>
+            )}
+            <div className="text-[10px] text-[#9aa5b1] font-mono uppercase tracking-wider text-center">
+              AYAT · Made by Tarik
+            </div>
           </div>
         </>
       )}

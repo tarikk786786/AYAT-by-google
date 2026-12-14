@@ -1233,6 +1233,10 @@ export default function App() {
           activeScreen={activeScreen}
           onSelect={(id) => navigate(id)}
           pendingApprovalCount={pendingApprovalCount}
+          onEmergencyStop={() => {
+            void handleTriggerBargeIn();
+            void triggerEmergencyStopAll('HUD Emergency Stop');
+          }}
         />
 
         <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
