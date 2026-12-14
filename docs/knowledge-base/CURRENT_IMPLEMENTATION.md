@@ -29,7 +29,7 @@ delegates to.
 | Task lifecycle | `PersistentTaskWorker` (`automation/task_worker.py`): lease 300s, atomic claim, cancel, checkpoint text/progress, `waiting_permission` pause; crash-requeue up to max_attempts | Started only with `start_work=True`; not LangGraph checkpointing |
 | Policy/approval | Tiers read_only/reversible/external/irreversible/admin (`permissions.py`); `AyatControlPlane.authorize_execution` (budgets, fail-closed init `emergency_locked=1` seed, HMAC approval tokens bound to exact args) | Tiers named differently than L0-L3 but equivalent semantics |
 | Tool registry | `ToolDefinition` schema/timeout/tier/`implementation_status`, arg validation, policy check, execution history + audit, in-memory idempotency cache; ~20 built-ins | Brain auto-runs only 3 hard-coded safe tools by intent |
-| Memory | `MemoryService` (`memory/service.py`): secret rejection/redaction, provenance/confidence/scope/sensitivity/retention, FTS5+LIKE, CRUD/export | **Project isolation unenforced**: `scope` string only, no projects table, search unfiltered (MEM-02 gap) |
+| Memory | `MemoryService` (`memory/service.py`): secret rejection/redaction, provenance/confidence/scope/sensitivity/retention, FTS5+LIKE, CRUD/export | **Project isolation enforced** (Phase 2): migration 13 adds `projects` table + `project_id` on `memories` with index; `add_memory`/`search`/`list_memories` thread `project_id`. `test_27` proves cross-project leakage prevented; `test_28` proves backup restores onto clean instance preserving schema v13 + seeded memory (commit d6eda1c). |
 | Providers | `PythonLlmRouter` real: capability specs, SSRF-safe allowlists, no-redirect, circuit breakers, failover, honest unavailable errors | Ollama first in every failover chain when local enabled (BRAIN-02 at risk); TS gateway duplicates provider intelligence (CORE-001/BRAIN-01 gap) |
 | Voice | `TrueBargeInController`: state machine, echo-floor gate, brain-cancellation registry | No `silero_vad.onnx`, no `hey_ayat.onnx`, no Whisper model dir, no Piper voice model → honest fallbacks only; physical voice evidence absent |
 | Windows/browser | pywinauto diagnostics/`list_windows` real; Playwright browse-read slice real (approval-gated, URL re-checked, thread-locked, read-only) | Most desktop ops `blocked_unverified_operation`; no scoped file ops / allow-listed terminal |
@@ -80,7 +80,7 @@ duplication.
 
 ## Test baseline (2026-12-14)
 
-- Python unittest: 69 tests, `python3 -m unittest discover -s ayat_runtime/tests -v` → **OK** (re-run in background at audit time; exit code 0 pending read of background output file)
+- Python unittest: 87 tests (added test_27 project isolation leakage test + test_28 restore-to-clean-instance backup drill in Phase 2), `python -m unittest discover -s ayat_runtime/tests -v` → **OK** (87 passed, 1 skipped)
 - TS tsc --noEmit: result pending (command timed out at 300s earlier; background output pending)
 - TS unit: result pending
 
