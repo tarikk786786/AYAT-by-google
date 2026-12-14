@@ -20,11 +20,27 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from ayat.config import AyatConfig
 
 LOGGER = logging.getLogger("ayat.desktop")
 STUDIO_CANDIDATE_PORTS = (3001, 3000)
+
+
+def _is_local_studio_origin(studio_url: str, requested_url: str) -> bool:
+    def origin(url: str) -> tuple[str, Optional[str], int]:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or parsed.username is not None:
+            raise ValueError("Expected an HTTP origin without credentials")
+        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+        return parsed.scheme, parsed.hostname, port
+
+    try:
+        studio = origin(studio_url)
+        return studio[1] in {"localhost", "127.0.0.1", "::1"} and studio == origin(requested_url)
+    except ValueError:
+        return False
 
 
 def _setup_logging() -> Path:
@@ -206,6 +222,7 @@ def main() -> int:
     try:
         from PySide6.QtCore import Qt, QUrl  # type: ignore[import-not-found]
         from PySide6.QtGui import QAction, QColor, QCloseEvent, QIcon, QPainter, QPixmap  # type: ignore[import-not-found]
+        from PySide6.QtWebEngineCore import QWebEnginePermission  # type: ignore[import-not-found]
         from PySide6.QtWebEngineWidgets import QWebEngineView  # type: ignore[import-not-found]
         from PySide6.QtWidgets import (  # type: ignore[import-not-found]
             QApplication,
@@ -277,6 +294,28 @@ def main() -> int:
     window.resize(1380, 880)
 
     view = QWebEngineView(window)
+
+    def request_web_permission(permission: QWebEnginePermission) -> None:
+        if (
+            permission.permissionType() != QWebEnginePermission.PermissionType.MediaAudioCapture
+            or not _is_local_studio_origin(studio_url, permission.origin().toString())
+        ):
+            permission.deny()
+            return
+
+        answer = QMessageBox.question(
+            window,
+            "AYAT microphone access",
+            "Allow this AYAT Studio session to use your microphone?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            permission.grant()
+        else:
+            permission.deny()
+
+    view.page().permissionRequested.connect(request_web_permission)
     view.setUrl(QUrl(studio_url))
     window.setCentralWidget(view)
 

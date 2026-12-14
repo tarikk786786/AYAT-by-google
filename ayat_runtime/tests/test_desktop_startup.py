@@ -7,6 +7,22 @@ import desktop_qt
 
 
 class DesktopStartupTests(unittest.TestCase):
+    def test_microphone_permission_matches_only_the_active_local_studio_origin(self) -> None:
+        studio = "http://127.0.0.1:3001"
+        self.assertTrue(desktop_qt._is_local_studio_origin(studio, studio + "/voice"))
+        self.assertTrue(desktop_qt._is_local_studio_origin("http://[::1]", "http://[::1]:80"))
+        for other in (
+            "http://127.0.0.1:3000",
+            "https://127.0.0.1:3001",
+            "http://localhost:3001",
+            "http://127.0.0.1:invalid",
+            "http://127.0.0.1:3001@example.com",
+            "https://example.com",
+        ):
+            with self.subTest(other=other):
+                self.assertFalse(desktop_qt._is_local_studio_origin(studio, other))
+        self.assertFalse(desktop_qt._is_local_studio_origin("https://example.com", "https://example.com"))
+
     def test_gateway_starts_in_one_node_process(self) -> None:
         with patch.dict(desktop_qt.os.environ, {"AYAT_NODE": "/test/node"}):
             self.assertEqual(
