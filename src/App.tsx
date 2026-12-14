@@ -5,6 +5,7 @@ import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
+import { EngineStatusStrip } from './components/EngineStatusStrip.tsx';
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
 import { NAV_ITEMS, Sidebar } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
@@ -51,8 +52,9 @@ import {
   fetchToolHistory,
   fetchVoiceStatus,
   fetchWorkerStatus,
-  getAuthenticatedSseUrl,
   getAuthenticatedWsUrl,
+  streamSseEvents,
+  type FetchSseHandle,
   mergeCanonicalEvents,
   onOwnerAuthRequired,
   onOwnerTokenChange,
@@ -145,6 +147,9 @@ import type {
 
 const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
+const POLL_INTERVAL_MS = 15_000;
+const LOW_POWER_POLL_INTERVAL_MS = 60_000;
+
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   accent: 'gold', // Champagne Gold — AYAT brand default (was mislabeled 'cyan')
   orbLayout: 'avatar_core',
@@ -153,6 +158,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   audioReactive: true,
   density: 'comfortable',
   reducedMotion: false,
+  lowPowerMode: false,
   uiDirection: 'ltr',
 };
 
@@ -243,6 +249,12 @@ export default function App() {
   const [verifyingAll, setVerifyingAll] = useState(false);
   const [isStreamingChat, setIsStreamingChat] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  // Mirrors of appearance for the long-lived bootstrap effect (poll cadence
+  // + hidden-tab skip without restarting the whole effect on toggle).
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
+  const lowPowerRef = useRef(Boolean(appearance.lowPowerMode));
+  lowPowerRef.current = Boolean(appearance.lowPowerMode);
 
   // Multi-session conversations
   const [sessionIds, setSessionIds] = useState<string[]>(['primary', 'research', 'coding']);
@@ -413,6 +425,7 @@ export default function App() {
       // Ignore storage quota errors
     }
     document.documentElement.dataset.reducedMotion = String(appearance.reducedMotion);
+    document.documentElement.dataset.lowPowerMode = String(Boolean(appearance.lowPowerMode));
     document.documentElement.dir = appearance.uiDirection === 'rtl' ? 'rtl' : 'ltr';
     document.documentElement.dataset.uiDirection = appearance.uiDirection;
   }, [appearance]);
@@ -510,6 +523,8 @@ export default function App() {
 
     const pollInterval = setInterval(() => {
       if (!active) return;
+      // Low-power: skip polling entirely while the tab is hidden.
+      if (lowPowerRef.current && document.visibilityState !== 'visible') return;
       void Promise.allSettled([
         fetchSystemHealth().then((h) => {
           if (!h.ok) return;
@@ -522,32 +537,56 @@ export default function App() {
         fetchWorkerStatus().then((w) => w.ok && setWorkerStatus(w)),
         fetchSystemMetrics().then((m) => m.ok && setSystemMetrics(m)),
         fetchControlPlaneStatus().then((cp) => cp.ok && setControlPlane(cp)),
-      ]);
-    }, 15_000);
+      ]).then((results) => {
+        // Honest pill: if the health probe itself failed this tick, the
+        // host is no longer reachable — clear the latched "connected".
+        if (!active) return;
+        const health = results[0];
+        if (health.status === 'rejected') {
+          setConnectionStatus('disconnected');
+          setRealtimeTransport('sse_fallback');
+        }
+      });
+    }, appearanceRef.current.lowPowerMode ? LOW_POWER_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
 
-    let sse: EventSource | null = null;
+    let sse: FetchSseHandle | null = null;
 
     const stopSseFallback = () => {
       if (sse) {
-        sse.close();
+        sse.abort();
         sse = null;
       }
     };
 
     const startSseFallback = () => {
       if (!active || sse) return;
-      sse = new EventSource(getAuthenticatedSseUrl('/api/gateway/events'));
-      sse.onmessage = (evt) => {
-        try {
-          const envelope = JSON.parse(evt.data) as CanonicalEventEnvelope;
-          if (envelope?.eventId) {
-            setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
-            setLastSyncAt(envelope.timestamp);
+      // Fetch-based SSE so the owner Bearer token travels as a header,
+      // never in the URL (server rejects query tokens).
+      sse = streamSseEvents(
+        '/api/gateway/events',
+        (data) => {
+          if (!active) return;
+          setConnectionStatus('connected');
+          try {
+            const envelope = JSON.parse(data) as CanonicalEventEnvelope;
+            if (envelope?.eventId) {
+              setEvents((prev) => mergeCanonicalEvents(prev, [envelope]));
+              setLastSyncAt(envelope.timestamp);
+            }
+          } catch {
+            // Ignore malformed SSE frame
           }
-        } catch {
-          // Ignore malformed SSE frame
-        }
-      };
+        },
+        () => {
+          if (!active) return;
+          sse = null;
+          setConnectionStatus('disconnected');
+          // Retry after a beat (WS reconnect loop is also running).
+          reconnectTimer = setTimeout(() => {
+            if (active) startSseFallback();
+          }, 5_000);
+        },
+      );
     };
 
     const connectRealtime = () => {
@@ -573,6 +612,7 @@ export default function App() {
             if (!active) return;
             reconnectAttempt = 0;
             stopSseFallback();
+            setConnectionStatus('connected');
             setRealtimeTransport('ws_connected');
             ws.send(JSON.stringify({ type: 'ping' }));
           };
@@ -606,6 +646,9 @@ export default function App() {
           ws.onclose = () => {
             if (!active) return;
             wsRef.current = null;
+            // Socket is gone: the pill must not keep claiming "connected"
+            // while only the SSE fallback (if it opens) proves liveness.
+            setConnectionStatus('reconnecting');
             setRealtimeTransport('sse_fallback');
             startSseFallback();
             reconnectAttempt = Math.min(reconnectAttempt + 1, 4);
@@ -615,6 +658,7 @@ export default function App() {
 
           ws.onerror = () => {
             if (!active) return;
+            setConnectionStatus('reconnecting');
             setRealtimeTransport('sse_fallback');
             startSseFallback();
           };
@@ -1747,6 +1791,14 @@ export default function App() {
               )}
           </motion.div>
         </main>
+
+        <EngineStatusStrip
+          systemHealth={systemHealth}
+          workerStatus={workerStatus}
+          controlPlane={controlPlane}
+          connectionStatus={connectionStatus}
+          lastSyncAt={lastSyncAt}
+        />
       </div>
 
       <CopilotDrawer

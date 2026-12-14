@@ -24,13 +24,17 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             backup_dir=self.tmp_dir / "backups",
         )
         self.rt = AyatRuntimeContainer(self.cfg, start_worker=False)
+        # Fail-closed by design: a fresh DB starts emergency-locked; tests
+        # perform the explicit owner resume a real first boot would need.
+        self.rt.control_plane.set_emergency_lock(False, reason="test fixture owner resume")
+        self.rt.control_plane.set_autonomy_mode("supervised")
 
     def tearDown(self) -> None:
         self.rt.shutdown()
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_01_sqlite_v5_fts5_memory_persists_arabic_urdu_hinglish_and_blocks_secrets(self) -> None:
-        self.assertEqual(self.rt.db.current_schema_version(), 11)
+        self.assertEqual(self.rt.db.current_schema_version(), 12)
         self.assertEqual(self.rt.db.check_integrity(), "ok")
 
         m_ur = self.rt.memory.add_memory(
@@ -385,7 +389,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         # 1. Continuously indexed architecture brain + defect scanner + 26 skills + 20 agents
         arch = self.rt.evolve.architecture.build_architecture_map()
-        self.assertEqual(arch["schemaVersion"], 11)
+        self.assertEqual(arch["schemaVersion"], 12)
         self.assertGreaterEqual(len(arch["frontend"]["screens"]), 5)
         self.assertGreaterEqual(arch["pythonRuntime"]["moduleCount"], 10)
         self.assertGreaterEqual(arch["gateway"]["routeCount"], 10)
@@ -525,7 +529,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(p37["output"]["language"], "urdu")
 
         # 6. Pairing challenge -> verify -> revoke lifecycle persisted in SQLite (Phases 32 & 79)
-        ch = self.rt.phases.capabilities.create_pairing_challenge({"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False})
+        ch = self.rt.phases.capabilities.create_pairing_challenge({"name": "Pixel Phone", "platform": "Android", "remoteMicGranted": False}, owner_disclosed=True)
         self.assertTrue(ch["ok"])
         dev_id = ch["device"]["id"]
         bad_ver = self.rt.phases.capabilities.verify_pairing_challenge(dev_id, "000000")

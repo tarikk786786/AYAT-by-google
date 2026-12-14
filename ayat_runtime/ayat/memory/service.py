@@ -29,10 +29,11 @@ class MemoryService:
     ) -> Dict[str, object]:
         if not consent_granted:
             raise PermissionError("Cannot store durable memory without explicit user consent.")
-        if contains_secret(summary):
+        if contains_secret(summary) or contains_secret(provenance):
             raise ValueError("Memory rejected: secrets, API keys, and credentials are strictly excluded from memory.")
         clean_cat = category if category in VALID_CATEGORIES else "fact"
         clean_summary = redact_secrets(summary.strip())
+        clean_provenance = redact_secrets(provenance.strip()) or "User confirmation"
         if not clean_summary:
             raise ValueError("Memory summary cannot be empty.")
 
@@ -51,7 +52,7 @@ class MemoryService:
                     mem_id,
                     clean_cat,
                     clean_summary,
-                    provenance.strip() or "User confirmation",
+                    clean_provenance,
                     max(0.0, min(1.0, float(confidence))),
                     1,
                     scope,
@@ -63,7 +64,7 @@ class MemoryService:
             )
             conn.execute(
                 "INSERT INTO memories_fts (id, category, summary, provenance) VALUES (?, ?, ?, ?)",
-                (mem_id, clean_cat, clean_summary, provenance),
+                (mem_id, clean_cat, clean_summary, clean_provenance),
             )
             conn.commit()
         finally:
@@ -196,8 +197,8 @@ class MemoryService:
         return {
             "id": r["id"],
             "category": r["category"],
-            "summary": r["summary"],
-            "provenance": r["provenance"],
+            "summary": redact_secrets(str(r["summary"])),
+            "provenance": redact_secrets(str(r["provenance"])),
             "confidence": r["confidence"],
             "consentGranted": bool(r["consent_granted"]),
             "scope": r["scope"],

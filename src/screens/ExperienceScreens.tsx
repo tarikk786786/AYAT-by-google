@@ -553,6 +553,23 @@ export function AppearanceStudioScreen({
                 className="accent-gold-champagne"
               />
             </label>
+
+            <label className="flex items-center justify-between rounded-lg bg-[#0E1315] border border-white/[0.08] p-3 cursor-pointer">
+              <span className="text-slate-200">
+                Low-Power Mode
+                <span className="block text-[11px] text-slate-400">
+                  Slower status polls (60s); polling pauses while this tab is hidden.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(appearance.lowPowerMode)}
+                onChange={(e) =>
+                  onChangeAppearance({ ...appearance, lowPowerMode: e.target.checked })
+                }
+                className="accent-gold-champagne"
+              />
+            </label>
           </div>
         </div>
       </Panel>

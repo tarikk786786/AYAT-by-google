@@ -288,21 +288,74 @@ async function apiFetch(input: string, init: RequestInit = {}): Promise<Response
 }
 
 export function getAuthenticatedWsUrl(path: string): string {
+  // No query-string token: tokens in URLs leak into logs and history.
+  // Browser WebSocket cannot send an Authorization header, so when the
+  // owner vault is active the gateway refuses the WS upgrade and the
+  // Studio falls back to the header-authenticated fetch SSE stream.
   const proto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:3000';
-  const base = `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return `${proto}//${host}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 export function getAuthenticatedSseUrl(path: string): string {
-  const base = path.startsWith('/') ? path : `/${path}`;
-  const token = getOwnerSessionToken();
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}token=${encodeURIComponent(token)}`;
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+export interface FetchSseHandle {
+  abort: () => void;
+  done: Promise<void>;
+}
+
+/**
+ * Fetch-based SSE: sends the owner Bearer token as a header (EventSource
+ * cannot). Parses `data:` frames and dispatches each payload to onEvent.
+ * onError fires on transport failure so callers can show honest state.
+ */
+export function streamSseEvents(
+  path: string,
+  onEvent: (data: string) => void,
+  onError?: (err: Error) => void,
+): FetchSseHandle {
+  const controller = new AbortController();
+  const done = (async () => {
+    try {
+      const headers: Record<string, string> = { Accept: 'text/event-stream' };
+      const token = getOwnerSessionToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getAuthenticatedSseUrl(path), {
+        headers,
+        signal: controller.signal,
+        credentials: 'same-origin',
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`SSE stream failed (${res.status})`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { value, done: streamDone } = await reader.read();
+        if (streamDone) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx = buffer.indexOf('\n\n');
+        while (idx >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLines = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim());
+          if (dataLines.length > 0) onEvent(dataLines.join('\n'));
+          idx = buffer.indexOf('\n\n');
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  })();
+  return { abort: () => controller.abort(), done };
 }
 
 /**

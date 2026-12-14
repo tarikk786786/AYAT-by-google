@@ -42,13 +42,15 @@ class AyatRuntimeContainer:
         self.db = AyatDatabase(self.config.db_path)
         self.permissions = PermissionEngine()
         workspace_root = Path(__file__).resolve().parents[3]
-        self.control_plane = AyatControlPlane(self.db, self.permissions, workspace_root)
+        self.control_plane = AyatControlPlane(
+            self.db, self.permissions, workspace_root, data_dir=self.config.data_dir
+        )
         self.memory = MemoryService(self.db)
         self.tools = ToolRegistry(self.db, self.permissions, control_plane=self.control_plane)
         self.llm_router = PythonLlmRouter()
         self.companion = CompanionStateService(self.db)
         self.research = ResearchDiscoveryService(self.db)
-        self.mcp = McpClientManager(self.db, self.tools)
+        self.mcp = McpClientManager(self.db, self.tools, control_plane=self.control_plane)
         self.voice = TrueBargeInController(
             VadConfig(
                 threshold=self.config.vad_threshold,
@@ -65,7 +67,7 @@ class AyatRuntimeContainer:
         self.computer_control = ComputerControlService(self.permissions, control_plane=self.control_plane)
         self.ops = BackupAndOpsService(self.db, self.config.backup_dir)
         self.evolve = AutonomousEvolutionEngine(self.db, workspace_root, self.config.data_dir)
-        self.factory = FactoryProposalRegistry(self.db)
+        self.factory = FactoryProposalRegistry(self.db, control_plane=self.control_plane)
         self.brain = AyatBrainOrchestrator(
             self.config,
             self.db,
@@ -105,6 +107,7 @@ class AyatRuntimeContainer:
             evolve=self.evolve,
             brain=self.brain,
             workspace_root=workspace_root,
+            control_plane=self.control_plane,
         )
         self._register_builtin_tools()
         if start_worker:

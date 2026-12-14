@@ -1170,7 +1170,9 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         return {"ok": True, "devices": rt.phases.capabilities.list_paired_devices()}
 
     if op == "pairing.challenge":
-        res = rt.phases.capabilities.create_pairing_challenge(payload)
+        # The gateway route is owner-authenticated (requireOwnerAuthIfEnabled),
+        # so the code may be disclosed to that caller only.
+        res = rt.phases.capabilities.create_pairing_challenge(payload, owner_disclosed=True)
         _write_audit(rt, "phase_engine", "pairing.challenge_created", {"deviceId": res.get("device", {}).get("id")})
         return res
 

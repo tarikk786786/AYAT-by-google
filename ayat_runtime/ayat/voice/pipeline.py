@@ -241,6 +241,15 @@ class TrueBargeInController:
             self.vad.wake_word_enabled = bool(payload["wakeWordEnabled"])
         if "wakeWordPhrase" in payload and str(payload["wakeWordPhrase"]).strip():
             self.vad.wake_word_phrase = resolve_wake_word_phrase(str(payload["wakeWordPhrase"]))[:60]
+            # Rebuild the audio engine for the new phrase: openWakeWord
+            # models are fixed-phrase, so a stale engine would silently
+            # keep listening for the old phrase.
+            try:
+                from ayat.voice.wake_word import WakeWordEngine
+
+                self._wake_engine = WakeWordEngine(phrase=self.vad.wake_word_phrase)
+            except Exception:  # noqa: BLE001 — voice must never crash on config
+                self._wake_engine = None
         if "bargeInEnabled" in payload:
             self.vad.barge_in_enabled = bool(payload["bargeInEnabled"])
         return self.diagnostics()

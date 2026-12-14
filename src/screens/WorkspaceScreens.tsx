@@ -225,18 +225,24 @@ export function ToolsMcpScreen({
                         {rt.description}
                       </p>
                     </button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={runningTool === rt.name}
-                      onClick={() => {
-                        selectToolPreset(rt.name);
-                        void handleRunLiveTool(rt.name);
-                      }}
-                    >
-                      <Play className="h-3 w-3 text-gold-champagne" />
-                      <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
-                    </Button>
+                    {rt.enabled === false ? (
+                      <span className="text-[11px] font-mono text-amber-300">
+                        Disabled in registry — not executable
+                      </span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={runningTool === rt.name}
+                        onClick={() => {
+                          selectToolPreset(rt.name);
+                          void handleRunLiveTool(rt.name);
+                        }}
+                      >
+                        <Play className="h-3 w-3 text-gold-champagne" />
+                        <span>{runningTool === rt.name ? 'Executing...' : 'Quick Execute'}</span>
+                      </Button>
+                    )}
                   </div>
                 );
               })}

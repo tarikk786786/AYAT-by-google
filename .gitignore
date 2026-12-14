@@ -10,6 +10,7 @@ ayat_runtime/data/
 .venv/
 ayat_runtime/.venv/
 .local-speech/
+.local-tls/
 **/__pycache__/
 *.pyc
 

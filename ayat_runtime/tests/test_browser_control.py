@@ -51,6 +51,8 @@ class TestBrowserControl(unittest.TestCase):
             tmp = Path(tempfile.mkdtemp(prefix="ayat-browser-test-"))
             db = AyatDatabase(tmp / "test.sqlite3")
             cp = AyatControlPlane(db, perms, tmp)
+            cp.set_emergency_lock(False, reason="test fixture owner resume")
+            cp.set_autonomy_mode("supervised")
         else:
             cp = None
         return ComputerControlService(perms, cp), perms

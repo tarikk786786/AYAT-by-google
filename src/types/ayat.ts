@@ -495,6 +495,9 @@ export interface AppearanceConfig {
   density: 'comfortable' | 'dense';
   reducedMotion: boolean;
   uiDirection: 'ltr' | 'rtl' | 'auto';
+  // Low-power mode: slower telemetry polls, hidden-tab polling paused.
+  // Persisted with the rest of appearance; defaults off (full fidelity).
+  lowPowerMode?: boolean;
 }
 
 export interface PersonaConfig {

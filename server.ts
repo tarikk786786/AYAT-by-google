@@ -4,6 +4,8 @@ import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -808,9 +810,11 @@ async function startServer() {
   app.get('/api/gateway/events', async (req, res) => {
     const authState = await getAuthState(pythonRuntime);
     if (authState.protectionActive) {
+      // Header-only: query tokens leak into logs/history. Browsers cannot
+      // set headers on EventSource, so the Studio uses fetch-based SSE
+      // (see ayatClient) when the owner vault is active.
       const headerTok = extractBearerToken(req);
-      const queryTok = typeof req.query.token === 'string' ? req.query.token.trim() : null;
-      if (!isValidOwnerSession(headerTok || queryTok)) {
+      if (!isValidOwnerSession(headerTok)) {
         res.status(401).json({
           ok: false,
           error: 'Owner authentication required for event stream.',
@@ -3477,7 +3481,43 @@ async function startServer() {
     });
   }
 
-  const server = http.createServer(app);
+  // HTTPS-by-default: env-provided cert, else a locally generated
+  // self-signed cert (cached under .local-tls/), else plain HTTP with a
+  // loud warning. Set AYAT_TLS=off only for trusted loopback dev.
+  const tlsMode = String(process.env.AYAT_TLS || 'on').toLowerCase();
+  const tlsDir = path.join(__dirname, '.local-tls');
+  const tlsKeyPath = process.env.AYAT_TLS_KEY || path.join(tlsDir, 'key.pem');
+  const tlsCertPath = process.env.AYAT_TLS_CERT || path.join(tlsDir, 'cert.pem');
+  let tlsOptions: { key: Buffer; cert: Buffer } | null = null;
+  let tlsNote = 'plain HTTP (AYAT_TLS=off)';
+  if (tlsMode !== 'off') {
+    try {
+      if (!fs.existsSync(tlsKeyPath) || !fs.existsSync(tlsCertPath)) {
+        fs.mkdirSync(path.dirname(tlsKeyPath), { recursive: true });
+        execFileSync(
+          'openssl',
+          [
+            'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+            '-keyout', tlsKeyPath, '-out', tlsCertPath,
+            '-days', '825', '-subj', '/CN=localhost',
+            '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+          ],
+          { stdio: 'ignore', timeout: 60_000 },
+        );
+      }
+      tlsOptions = { key: fs.readFileSync(tlsKeyPath), cert: fs.readFileSync(tlsCertPath) };
+      tlsNote = `HTTPS (self-signed; ${tlsCertPath})`;
+    } catch (err) {
+      console.warn(
+        `[AYAT TLS] WARNING: could not provision HTTPS (${redactSecrets(String(err))}). ` +
+          'Falling back to plain HTTP — owner credentials are NOT protected in transit. ' +
+          'Set AYAT_TLS_KEY/AYAT_TLS_CERT to a real cert, or install openssl.',
+      );
+      tlsOptions = null;
+      tlsNote = 'plain HTTP (TLS provisioning failed — see warning)';
+    }
+  }
+  const server: http.Server = tlsOptions ? https.createServer(tlsOptions, app) : http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
@@ -3509,10 +3549,13 @@ async function startServer() {
       }
       const authState = await getAuthState(pythonRuntime);
       if (authState.protectionActive) {
+        // Header-only auth: query-string tokens leak into logs/history.
+        // Browser WebSocket cannot set Authorization headers, so when the
+        // owner vault is active the Studio relies on the SSE event stream
+        // (fetch-based, header-capable) and the WS upgrade is refused.
         const authHeader = String(req.headers.authorization || '');
         const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : null;
-        const queryTok = url.searchParams.get('token')?.trim() || null;
-        if (!isValidOwnerSession(bearer || queryTok)) {
+        if (!isValidOwnerSession(bearer)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;
@@ -3620,8 +3663,9 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     const st = pythonRuntime.getStatus();
+    const scheme = tlsOptions ? 'https' : 'http';
     console.log(
-      `AYAT Studio Integration Gateway running on http://0.0.0.0:${PORT} (SSE + WS /api/gateway/ws | Python daemon pid=${st.pid ?? 'degraded'})`,
+      `AYAT Studio Integration Gateway running on ${scheme}://0.0.0.0:${PORT} [${tlsNote}] (SSE + WS /api/gateway/ws | Python daemon pid=${st.pid ?? 'degraded'})`,
     );
   });
 }

@@ -401,7 +401,8 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
             max_execution_timeout_s, max_concurrent_tasks, session_llm_calls,
             daily_tokens_used, emergency_locked, locked_reason, updated_at
         ) VALUES (
-            'global', 'supervised', 120, 250000, 30.0, 4, 0, 0, 0, '', datetime('now')
+            'global', 'manual', 120, 250000, 30.0, 4, 0, 0, 1,
+            'Initialised fail-closed: resume in Control Plane to operate.', datetime('now')
         );
 
         CREATE TABLE IF NOT EXISTS control_checkpoints (
@@ -454,6 +455,17 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         ALTER TABLE schedules ADD COLUMN last_error TEXT;
         CREATE INDEX IF NOT EXISTS idx_schedules_enabled_next_run
             ON schedules (enabled, next_run_at, lease_expires_at);
+        """,
+    ),
+    (
+        12,
+        "pairing_challenge_hardening",
+        """
+        ALTER TABLE paired_devices ADD COLUMN challenge_code_hash TEXT;
+        ALTER TABLE paired_devices ADD COLUMN challenge_expires_at TEXT;
+        ALTER TABLE paired_devices ADD COLUMN challenge_attempts INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE paired_devices ADD COLUMN session_token_hash TEXT;
+        ALTER TABLE paired_devices ADD COLUMN session_expires_at TEXT;
         """,
     ),
 ]

@@ -165,8 +165,9 @@ def _probe_sandbox_engine(binary: Optional[str], args: List[str]) -> bool:
 class FactoryProposalRegistry:
     """SQLite-backed factory for proposals, capabilities, apps, builds and missions."""
 
-    def __init__(self, db: AyatDatabase) -> None:
+    def __init__(self, db: AyatDatabase, control_plane: Any = None) -> None:
         self.db = db
+        self.control_plane = control_plane
 
     # --- low-level store helpers -------------------------------------------------
     def _load_list(self, conn: Any, key: str) -> List[Dict[str, Any]]:
@@ -771,6 +772,12 @@ class FactoryProposalRegistry:
         }
 
     def start_build(self, proposal_id: str, *, allow_network: bool = False) -> Dict[str, Any]:
+        if self.control_plane is not None and self.control_plane.is_emergency_locked():
+            return {
+                "ok": False,
+                "status": "stopped",
+                "error": "Emergency kill switch active: factory builds are halted until resumed in Control Plane.",
+            }
         if not isinstance(proposal_id, str) or not _ID_RE.fullmatch(proposal_id):
             return {"ok": False, "status": "not_found", "error": "Proposal not found."}
         if allow_network:
