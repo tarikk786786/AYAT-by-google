@@ -30,7 +30,7 @@ import {
   StatusToneText,
   TextInput,
 } from '../components/ui/Primitives.tsx';
-import { runBoundedInference } from '../lib/ayatClient.ts';
+import { runBoundedInference, searchWeb } from '../lib/ayatClient.ts';
 import type {
   ApprovalRequest,
   CanonicalEventEnvelope,
@@ -864,6 +864,9 @@ export function ResearchCenterScreen({
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [briefs, setBriefs] = useState<LiveResearchBrief[]>([]);
+  const [webQuery, setWebQuery] = useState('');
+  const [webResults, setWebResults] = useState<{ ok?: boolean; query?: string; results?: unknown[]; count?: number; error?: string } | null>(null);
+  const [webSearching, setWebSearching] = useState(false);
 
   const handleRunResearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -906,6 +909,27 @@ export function ResearchCenterScreen({
       setErrorMsg(err instanceof Error ? err.message : 'Research request failed.');
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleWebSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = webQuery.trim();
+    if (!q || webSearching) return;
+    setWebSearching(true);
+    setErrorMsg(null);
+    try {
+      const res = await searchWeb({ query: q });
+      setWebResults(res);
+      if (res.ok) {
+        onAuditEvent?.('research.web_search', { query: q, count: res.count ?? 0 });
+      } else {
+        setErrorMsg(res.error ?? 'Web search returned no results.');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Web search request failed.');
+    } finally {
+      setWebSearching(false);
     }
   };
 
@@ -959,6 +983,58 @@ export function ResearchCenterScreen({
         </div>
       </Panel>
 
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Search className="h-4 w-4 text-gold-champagne" />
+              <span>Live Web Search (POST /api/research/search_web)</span>
+            </span>
+          }
+          subtitle="Run a live web search through the Python daemon research bridge"
+        />
+        <div className="p-4 space-y-3">
+          <form onSubmit={handleWebSearch} className="flex flex-col sm:flex-row gap-2.5">
+            <TextInput
+              value={webQuery}
+              onChange={(e) => setWebQuery(e.target.value)}
+              placeholder="Search the live web (e.g. Silero VAD latest release)..."
+            />
+            <Button type="submit" variant="primary" disabled={webSearching || !webQuery.trim()}>
+              <Play className="h-3.5 w-3.5" />
+              <span>{webSearching ? 'Searching...' : 'Search Web'}</span>
+            </Button>
+          </form>
+
+          {webResults && (
+            <div className="rounded-lg bg-[#0E1315] border border-white/[0.06] p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                <span>Query: "{webResults.query ?? ''}"</span>
+                <span>{webResults.count ?? 0} result(s)</span>
+                <StatusToneText tone={webResults.ok ? 'healthy' : 'warning'}>
+                  {webResults.ok ? 'OK' : webResults.error ?? 'EMPTY'}
+                </StatusToneText>
+              </div>
+              {webResults.results ? (
+                <div className="space-y-2">
+                  {webResults.results.map((r, i) => (
+                    <div key={i} className="rounded bg-white/[0.04] p-2 text-xs text-slate-200">
+                      {String(r)}
+                    </div>
+                  ))}
+                </div>
+              ) : webResults.error ? (
+                <div className="rounded bg-rose-500/10 p-2 text-xs text-rose-200">
+                  {webResults.error}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 italic">No results returned.</div>
+              )}
+            </div>
+          )}
+        </div>
+      </Panel>
+
       {briefs.length === 0 ? (
         <EmptyState
           title="No live research briefs generated in this session"
@@ -999,21 +1075,53 @@ export function ResearchCenterScreen({
 // =========================================================================
 export function DesktopControlScreen({
   computerDiag,
+  computerControlDiagnostics,
+  computerControlWindows,
   onTriggerApproval,
   onEmergencyStop,
+  onExecuteAction,
   onResumeControl,
   onRefreshDiagnostics,
 }: {
   computerDiag: ComputerDiagnosticsPayload | null;
+  computerControlDiagnostics?: {
+    ok?: boolean;
+    computerControl?: {
+      platform: string;
+      windowsHost: boolean;
+      emergencyStopped: boolean;
+      libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+      status: string;
+      historyCount: number;
+    } | null;
+  } | null;
+  computerControlWindows?: {
+    ok?: boolean;
+    windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+    count?: number;
+    error?: string;
+  } | null;
   onTriggerApproval: (req: ApprovalRequest) => void;
   onEmergencyStop: () => void;
+  onExecuteAction: (payload: {
+    actionId: string;
+    targetSurface: string;
+    operation: string;
+    parameters?: Record<string, unknown>;
+    approvalToken?: string;
+  }) => Promise<{ ok?: boolean; status?: string; error?: string }>;
   onResumeControl: () => Promise<{ ok: boolean; error?: string }>;
   onRefreshDiagnostics: () => Promise<void>;
 }) {
   const [resumeMsg, setResumeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [targetApp, setTargetApp] = useState('Visual Studio Code');
+  const [execMsg, setExecMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [actionId, setActionId] = useState('desktop-focus-1');
+  const [targetSurface, setTargetSurface] = useState('windows_host');
+  const [operation, setOperation] = useState('focus_window');
+  const [executing, setExecuting] = useState(false);
 
-  const cc = computerDiag?.computerControl;
+  const cc = computerDiag?.computerControl ?? computerControlDiagnostics?.computerControl ?? null;
 
   const handleResume = async () => {
     setResumeMsg(null);
@@ -1029,6 +1137,38 @@ export function DesktopControlScreen({
     }
   };
 
+  const handleExecute = async () => {
+    setExecMsg(null);
+    setExecuting(true);
+    try {
+      const res = await onExecuteAction({
+        actionId,
+        targetSurface,
+        operation,
+        parameters: { app: targetApp },
+      });
+      if (res.ok || res.status === 'approval_required') {
+        setExecMsg({
+          ok: true,
+          text: `Action "${operation}" on "${targetApp}" → ${res.status ?? 'completed'}. Refreshing windows list...`,
+        });
+        await onRefreshDiagnostics();
+      } else {
+        setExecMsg({
+          ok: false,
+          text: res.error ?? `Action "${operation}" failed (status ${res.status ?? 'unknown'}).`,
+        });
+      }
+    } catch (err) {
+      setExecMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Execute action failed.',
+      });
+    } finally {
+      setExecuting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <Panel className="border-rose-500/25">
@@ -1039,7 +1179,7 @@ export function DesktopControlScreen({
               <span>Guarded Desktop &amp; OS Automation Diagnostics</span>
             </span>
           }
-          subtitle="Live diagnostics from GET /api/computer/diagnostics. Physical UIA mouse/keyboard execution runs strictly on authenticated Mode A Windows host."
+          subtitle="Live diagnostics from GET /api/computer/diagnostics and GET /api/computer_control/diagnostics. Physical UIA mouse/keyboard execution runs strictly on authenticated Mode A Windows host."
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" onClick={() => void onRefreshDiagnostics()}>
@@ -1070,6 +1210,17 @@ export function DesktopControlScreen({
               }`}
             >
               {resumeMsg.text}
+            </div>
+          )}
+          {execMsg && (
+            <div
+              className={`rounded-lg border px-3 py-2 text-xs font-mono ${
+                execMsg.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
+            >
+              {execMsg.text}
             </div>
           )}
 
@@ -1111,13 +1262,91 @@ export function DesktopControlScreen({
               </div>
             </div>
           </div>
+
+          {computerControlWindows?.windows?.length && (
+            <Panel>
+              <PanelHeader
+                title="Detected Windows (POST /api/computer_control/list_windows)"
+                subtitle="Live enumerated windows on the Windows host, refreshed on every host probe"
+              />
+              <div className="p-3 space-y-2">
+                {computerControlWindows.windows.map((w) => (
+                  <div
+                    key={w.id}
+                    className="rounded-lg bg-[#0E1315] border border-white/[0.06] px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100 truncate">{w.title}</div>
+                      <div className="text-[10px] text-slate-400 font-mono truncate">
+                        {w.appName} · {w.displayId} · pid {w.pid}
+                      </div>
+                    </div>
+                    <StatusToneText
+                      tone={w.state === 'focused' ? 'healthy' : w.state === 'minimized' ? 'warning' : 'info'}
+                    >
+                      {w.state}
+                    </StatusToneText>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
         </div>
       </Panel>
 
       <Panel>
         <PanelHeader
           title="Approval-Gated Window Action Dispatcher"
-          subtitle="Request an explicit approval modal before dispatching any desktop control action"
+          subtitle="Dispatch a guarded desktop control action through POST /api/computer_control/execute"
+        />
+        <div className="p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <TextInput
+              value={actionId}
+              onChange={(e) => setActionId(e.target.value)}
+              placeholder="Action ID (e.g. desktop-focus-1)"
+              className="font-mono"
+            />
+            <TextInput
+              value={targetSurface}
+              onChange={(e) => setTargetSurface(e.target.value)}
+              placeholder="targetSurface (e.g. windows_host)"
+              className="font-mono"
+            />
+            <TextInput
+              value={operation}
+              onChange={(e) => setOperation(e.target.value)}
+              placeholder="operation (e.g. focus_window)"
+              className="font-mono"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <TextInput
+              value={targetApp}
+              onChange={(e) => setTargetApp(e.target.value)}
+              placeholder="Target app / window name (passed as parameter)..."
+              className="flex-1"
+            />
+            <Button
+              variant="secondary"
+              disabled={executing || !targetApp.trim() || Boolean(cc?.emergencyStopped)}
+              onClick={handleExecute}
+            >
+              <Play className="h-3 w-3 text-gold-champagne" />
+              <span>{executing ? 'Executing...' : 'Execute Action'}</span>
+            </Button>
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1">
+            Actions are gated behind explicit owner approval and route through the live Python daemon via
+            POST /api/computer_control/execute.
+          </p>
+        </div>
+      </Panel>
+
+      <Panel>
+        <PanelHeader
+          title="Manual Approval Request"
+          subtitle="Queue an explicit approval modal before dispatching any desktop control action"
         />
         <div className="p-4 flex flex-col sm:flex-row gap-2.5 items-center">
           <TextInput

@@ -1101,6 +1101,75 @@ export async function resumeComputerControl(): Promise<{
   return res.json();
 }
 
+export interface ComputerControlDiagnosticsPayload {
+  ok: boolean;
+  computerControl?: {
+    platform: string;
+    windowsHost: boolean;
+    emergencyStopped: boolean;
+    libraries?: { pywinauto: boolean; playwright: boolean; pyautogui: boolean };
+    status: string;
+    historyCount: number;
+  };
+}
+
+export async function fetchComputerControlDiagnostics(): Promise<ComputerControlDiagnosticsPayload> {
+  const res = await apiFetch('/api/computer_control/diagnostics');
+  return res.json();
+}
+
+export interface ComputerControlListWindowsPayload {
+  ok?: boolean;
+  windows?: { id: string; appName: string; title: string; displayId: string; state: string; pid: number }[];
+  count?: number;
+  error?: string;
+}
+
+export async function listComputerControlWindows(): Promise<ComputerControlListWindowsPayload> {
+  const res = await apiFetch('/api/computer_control/list_windows', { method: 'POST' });
+  return res.json();
+}
+
+export interface ComputerControlExecutePayload {
+  actionId: string;
+  targetSurface: string;
+  operation: string;
+  parameters?: Record<string, unknown>;
+  approvalToken?: string;
+}
+
+export async function executeComputerControlAction(
+  payload: ComputerControlExecutePayload,
+): Promise<{ ok?: boolean; status?: string; error?: string; [key: string]: unknown }> {
+  const res = await apiFetch('/api/computer_control/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export interface SearchWebPayload {
+  query: string;
+}
+
+export interface SearchWebResult {
+  ok?: boolean;
+  query?: string;
+  results?: unknown[];
+  count?: number;
+  error?: string;
+}
+
+export async function searchWeb(payload: SearchWebPayload): Promise<SearchWebResult> {
+  const res = await apiFetch('/api/research/search_web', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 export async function fetchAuthStatus(): Promise<import('../types/ayat.ts').OwnerAuthStatusPayload> {
   const res = await apiFetch('/api/auth/status');
   return res.json();

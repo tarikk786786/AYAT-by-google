@@ -1,0 +1,1237 @@
+                                                           AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+AYAT
+
+PERSONAL JARVIS
+SYSTEM BLUEPRINT
+
+Product requirements, architecture, implementation phases and acceptance criteria
+
+
+
+DOCUMENT TYPE   Product requirements + technical design
+
+BASELINE DATE   13 December 2026
+
+PRIMARY TARGET  Windows-first, local-first personal AI
+
+PROJECT REPOSITORY github.com/tarikk786786/AYAT-by-google
+
+A build-oriented description of the assistant to be implemented. This is a specification baseline, not a claim that the listed capabilities already
+exist.
+
+   CORE DIRECTION
+   Build one dependable, low-resource assistant first. Add voice, memory, Windows control, research, agent roles and self-
+   improvement through modular capabilities with visible evidence, permissions and rollback.
+
+                AYAT | Internal product specification | 1
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+Document map
+
+ 1. Executive summary and product definition
+ 2. Requirements provenance and confidence
+ 3. Product principles, scope and hard constraints
+ 4. User experience and end-to-end workflows
+ 5. Functional requirements catalogue
+ 6. Architecture and component boundaries
+ 7. Brain, orchestration and agent-role design
+ 8. Voice and language subsystem
+ 9. Memory and data architecture
+ 10. Windows and browser automation
+ 11. Dashboard, desktop shell and mobile companion
+ 12. Security, privacy and operational governance
+ 13. Self-improvement, GitHub and update pipeline
+ 14. Performance, reliability and observability
+ 15. Delivery roadmap and sequencing
+ 16. Verification strategy and acceptance checklist
+ 17. Canonical 92-item backend roadmap policy
+ 18. Risks, unresolved decisions and implementation gates
+ 19. Suggested repository layout
+ 20. Research references and source register
+How to read this document: "Confirmed" means directly established by the user in prior project requirements. "Recommended" means a
+proposed engineering choice that should be validated against the real repository and hardware. "Optional" means do not add it to the first
+working baseline unless a demonstrated requirement justifies it.
+
+                                                            AYAT | Internal product specification | 2
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+1. Executive summary and product definition
+
+AYAT is intended to be a personal AI assistant that runs primarily on the owner's Windows computer and can understand
+requests, remember useful context, plan multi-step work, use approved tools, control selected parts of the computer, and
+communicate through both text and speech. Its interface should feel like a live command centre, but the real product is the
+reliable backend that performs the work.
+The JARVIS reference describes the desired experience: an always-available assistant with voice, awareness of its active
+tasks, multiple specialist capabilities, computer operations, research, memory and a polished visual presence. AYAT remains
+the project name and the existing AYAT-by-google repository remains the primary implementation target. Do not create a
+separate project or silently merge DAZY into AYAT.
+
+   NORTH-STAR OUTCOME
+   A Windows user can speak or type a request; AYAT understands it, chooses a safe plan, asks for approval when
+   required, performs real work through verified tools, shows what is happening, stores the right memory, and reports the
+   result honestly.
+
+What AYAT is
+
+ A single coherent assistant with one authoritative conversation and task-orchestration path.
+ A local-first application with offline-capable core functions and optional external model/API connectors.
+ A personal automation platform with permission-gated tools for Windows, browser, files, terminal, research and
+
+      integrations.
+ A system with persistent memory, visible activity, actionable error states, backups and safe upgrades.
+ A lightweight product that prioritises capability per unit of RAM, CPU, storage and complexity.
+
+What AYAT is not
+
+ Not a static dashboard, animated mock-up or set of buttons that do not call real backend actions.
+ Not a collection of many independent always-on LLM agents competing for resources.
+ Not dependent on Ollama or a large local model server.
+ Not dependent on a paid API, paid cloud host, subscription or credit balance to start and use its core local functions.
+ Not an uncontrolled computer-use agent with unrestricted terminal, filesystem or account access.
+
+                                                            AYAT | Internal product specification | 3
+                                                           AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+2. Requirements provenance and confidence
+
+This document combines three evidence classes. They must remain distinguishable during implementation so that a
+proposed stack choice is not mistaken for a user requirement.
+
+Evidence class  Meaning                                                     How it is used
+CONFIRMED USER
+REQUIREMENT     Repeated or explicit constraint already provided in the     Treat as a requirement. Change only with
+SHARED-CHAT     AYAT project context.                                       explicit user agreement.
+RESEARCH TRACE
+                The shared conversation is titled "Build JARVIS Plan". Its  Use as a candidate reference corpus, not
+ENGINEERING     public share endpoint exposed a large research-link index   proof that every linked project was
+RECOMMENDATION  covering voice, Windows automation, agents, memory,         selected or approved.
+                MCP, observability, deployment and UI.
+                                                                            Validate with repository inspection, current
+                A proposed architecture or implementation sequence          package versions, licenses and hardware
+                based on the requirements and source material.              benchmarks before integration.
+
+TRANSCRIPT LIMITATION
+
+The public share endpoint returned the chat title and source-link index, but did not expose the full turn-by-turn transcript
+in the retrieval available for this task. This blueprint therefore does not claim to quote every message or preserve hidden
+decisions from that transcript. It is a best-effort synthesis; exact transcript-specific additions can be reconciled when the
+text is available.
+
+Research themes visible in the shared link index
+
+ Voice pipeline: voice activity detection, wake-word detection, speech recognition, TTS, real-time streaming, interruption
+      and local assistant patterns.
+
+ Windows interaction: UI Automation, pywinauto, PyAutoGUI fallbacks, Windows app frameworks, WebView2 and
+      computer-use projects.
+
+ Agent systems: LangGraph, Pydantic AI, OpenHands, Hermes Agent, AgentScope, QwenPaw, ZeroClaw and related
+      projects.
+
+ Memory and retrieval: SQLite, FAISS/vector search, Graphiti and knowledge retrieval approaches.
+ Interoperability: MCP servers and registries, OpenAPI catalogues, Google Workspace and public API directories.
+ Operations and quality: GitHub Actions, OSV Scanner, Syft, Grype, pip-audit, Renovate/Dependabot, tests, telemetry
+
+      and self-hosting tools.
+ Experience and visualisation: Three.js, React Three Fiber, WinUI, Tauri and command-centre/dashboard references.
+
+Repository-first rule
+
+Before changing code, inspect the actual repository tree, entry points, dependency manifests, tests, current UI routes, API
+handlers, environment configuration and Git history. Record what already works, what is broken, and what is absent. This
+document describes the target; it is not permission to overwrite working implementation blindly.
+
+                AYAT | Internal product specification | 4
+                                                                        AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+3. Product principles, scope and hard constraints
+
+Principle                    Requirement
+Local-first / offline-first
+Zero mandatory spend         AYAT must launch locally and provide core functionality without requiring an internet connection.
+Low resource use             External providers and online research are opt-in adapters.
+One source of truth
+Human control                Use open-source components and genuinely free options where feasible. No mandatory paid API,
+Real features only           hosted service, premium plugin, paid model weight or subscription.
+Modular and replaceable
+Evidence-based updates       No Ollama. Avoid heavy always-on services, duplicate model runtimes, large databases, high-
+                             frequency animation and unnecessary containers. Measure before choosing.
+
+                             One Python backend owns conversation state, task state, tool execution, approval status and audit
+                             records.
+
+                             Destructive, sensitive, external or irreversible actions require approval according to risk policy.
+
+                             No fake/demo/sample metrics. Every status must be real, derived from a working service or explicitly
+                             labelled unavailable.
+
+                             Providers, STT/TTS engines, tools and role prompts are adapters behind stable interfaces.
+
+                             No silent production self-modification. Research, test, review, backup, approve, deploy and rollback are
+                             distinct stages.
+
+User-facing preferences
+
+ Desktop interface labels and normal visible UI copy: English only.
+ Spoken assistant languages: Hinglish and Urdu. Do not add Odia or English as spoken target languages unless explicitly
+
+      requested later.
+ A feminine Indian/Pakistani-style voice is preferred, but voice quality, language support, model licence and device
+
+      performance must be tested before final selection.
+ Target hardware includes an older / low-spec Windows PC and a large 55-inch TV used as a display. Layout must
+
+      remain legible from a distance and scale down gracefully.
+ Provide clear Windows launch options, including a desktop shortcut and optional launch-at-startup setting that the owner
+
+      can disable.
+
+Scope boundaries
+
+Included: conversation, memory, agent orchestration, voice, Windows automation, browser operations, research, API/MCP
+integration, permission management, observability, safe updates, backup/restore and a functional dashboard.
+
+Excluded from the initial baseline: paid hosting, mandatory cloud inference, uncontrolled remote access, autonomous public
+posting, unrestricted account actions, complex multi-node infrastructure, large always-running local models, and merging the
+separate DAZY project into AYAT.
+
+                             AYAT | Internal product specification | 5
+                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+4. User experience and end-to-end workflows
+
+Primary request lifecycle
+
+1. Capture: receive a typed request or microphone audio. Show the input state and selected device clearly.
+2. Understand: normalise transcription, identify intent, language, entities, relevant memory and risk.
+3. Plan: create a structured plan with steps, required tools, expected outputs, constraints and approval points.
+4. Approve: show the exact action and scope before any sensitive, destructive, externally visible or irreversible operation.
+5. Execute: route each step through the central tool registry and capability-specific adapters. Maintain cancellation and
+
+      timeouts.
+6. Observe: stream current step, tool name, progress, logs, resource use and errors to the UI from real backend events.
+7. Verify: check actual output (file exists, app changed state, tests passed, API returned success, etc.).
+8. Respond: provide a concise text and/or spoken summary with links, evidence, warnings and any incomplete steps.
+9. Remember: save only useful durable facts or task outcomes under user-controlled memory rules.
+
+Representative flows
+
+Flow                Expected behaviour                                             Completion evidence
+
+Voice conversation  Wake word or push-to-talk -> VAD -> STT -> planner ->          Transcript, timestamps, selected language,
+                    response -> TTS. User can interrupt playback and               STT/TTS state, interrupt event and completed
+                    generation.                                                    response.
+
+Windows task        User asks to open a program, find a file or perform a          Tool invocation record, before/after state, result
+                    workflow. AYAT inspects available UIA targets, plans, applies  path or application state, audit event.
+                    policy and acts.
+
+Research task       Search approved sources, extract facts, compare claims and     Sources, retrieval dates, claim-to-source
+                    return source-linked findings.                                 mapping and explicit uncertainty.
+
+Code/repository task Inspect repository, create a branch or worktree, plan edits,  Diff, changed-file list, tests, scan reports,
+                               run tests/security checks and produce a patch/PR.   commit/PR reference and rollback point.
+
+Memory recall       Retrieve only relevant stored facts, keep project boundaries   Retrieved memory references and traceable
+                    and respect deletion/export controls.                          source/session provenance.
+
+Remote companion    Paired phone connects to the PC over a trusted local network Pairing identity, authenticated session, device
+
+                    or secure private tunnel only after explicit setup.            revocation and connection audit.
+
+Visible state model
+
+The UI should display a small, honest set of backend states: IDLE, LISTENING, TRANSCRIBING, PLANNING,
+WAITING_FOR_APPROVAL, EXECUTING, VERIFYING, SPEAKING, INTERRUPTED, COMPLETED, FAILED and
+BLOCKED. A blocked capability must explain why (missing permission, provider not configured, unsupported device, network
+unavailable, etc.) rather than simulating activity.
+
+                                        AYAT | Internal product specification | 6
+                                                                                        AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+5. Functional requirements catalogue
+
+Priority: P0 = needed for the first dependable baseline; P1 = important capability after the core loop works; P2 =
+advanced/optional. "Acceptance evidence" describes what a tester must be able to observe.
+
+ID         Priority  Capability              Requirement                                                  Acceptance evidence
+CORE-001   P0        Single authoritative
+                     backend                 All text and voice turns enter one Python                    One backend trace for each
+CORE-002   P0                                conversation/task service. No separate front-end-only        conversation turn.
+CORE-003   P0        Typed request path      assistant logic.
+CORE-004   P0                                                                                             API and UI test for normal, empty
+CORE-005   P0        Task lifecycle          Accept user input, validate it, return structured response   and malformed requests.
+MEM-001    P0                                and task metadata.
+MEM-002    P1        Tool registry                                                                        Task state transitions and
+MEM-003    P1                                Create, update, cancel, retry and inspect tasks with stable  cancellation tests.
+MEM-004    P1        Truthful status stream  IDs.
+VOICE-001  P0                                                                                             Unknown/disabled tools are rejected;
+VOICE-002  P0        Persistent              Expose tools through typed schemas, permission levels,       valid tools execute.
+VOICE-003  P0        conversation history    availability and timeout metadata.
+VOICE-004  P1        Long-term memory                                                                     Backend event can be traced to the
+VOICE-005  P1                                Push real state/log/resource events to the UI.               matching UI status.
+VOICE-006  P1        Project isolation
+WIN-001    P0                                Persist sessions/messages and restore them after restart.    Restart test retains history.
+WIN-002    P1        Backup/export/restore
+WIN-003    P1                                Store durable preferences, facts and task learnings with     Recall test returns relevant memory
+WIN-004    P1        Microphone capture      provenance and expiry/forget controls.                       and cites its stored source.
+WIN-005    P1
+WIN-006    P1        Speech-to-text          Keep AYAT, DAZY and unrelated project contexts               Retrieval tests prove no unintended
+AGENT-001  P0                                separate unless explicitly linked.                           cross-project mixing.
+AGENT-002  P0        Text-to-speech
+AGENT-003  P1                                Export user data and restore to a clean local instance.      A documented restore test
+                     VAD and barge-in                                                                     reproduces sessions and memory.
+                                             Select device, request permission and capture real audio.
+                     Wake word                                                                            Physical mic test on target Windows
+                                             Pluggable STT with Hinglish and Urdu evaluation.             machine.
+                     Device/runtime
+                     resilience              Pluggable speech provider; support chosen voice              Recorded utterance test set with
+                     Windows app             configuration and fallback.                                  word/intent accuracy review.
+                     discovery
+                     UI Automation           Detect speech, stop TTS and cancel active generation on      Real audio output and language
+                                             interruption.                                                intelligibility test.
+                     Browser automation
+                                             Optional local wake-word detection with privacy toggle and   Repeated physical tests; false
+                     File operations         sensitivity setting.                                         positives and P95 latency recorded.
+
+                     Terminal operations     Handle mic disconnect, output change, no device and          Wake/sleep test in normal room
+                                             model missing.                                               noise.
+                     Computer-use fallback
+                                             Discover installed/visible applications and open supported   Explicit recoverable error, never
+                     Intent routing          targets.                                                     silent hang.
+
+                     Checkpoint/recovery     Use UIA/pywinauto semantic controls where possible           Open/activate/close workflow with
+                                             before coordinate automation.                                evidence.
+                     Specialist roles
+                                             Control supported browser sessions with explicit             Test on known app forms and report
+                                             domain/action limits.                                        unsupported controls.
+
+                                             Search, read, create, move and organise user-selected        Navigation, form-fill and verification
+                                             files under scoped paths.                                    tests.
+
+                                             Run approved commands in a controlled working directory      Path allow-list and before/after audit.
+                                             with timeouts and output capture.
+                                                                                                          Blocked command tests and sandbox
+                                             Use screen/coordinate interaction only when semantic         logs.
+                                             controls are inaccessible.
+                                                                                                          Fallback is logged and requires
+                                             Choose direct response, tool workflow or specialist role     appropriate risk permission.
+                                             based on task needs.
+                                                                                                          Evaluation set produces correct route
+                                             Persist graph state at safe boundaries and resume            and fallback.
+                                             approved work.
+                                                                                                          Simulated crash resumes safely
+                                             NOVA, ORIN, VESK, LUMA, KIRA, DASH and LOOP                  without duplicate side effects.
+                                             operate as logical capabilities under one orchestrator.
+                                                                                                          Role handoff is traceable; no
+                                                                                                          uncontrolled agent fan-out.
+
+                                             AYAT | Internal product specification | 7
+                                                                                           AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+ID            Priority  Capability              Requirement                                                  Acceptance evidence
+AGENT-004     P1        Human approval
+RESEARCH-001  P1        interrupts              Pause before risky action and resume only after explicit     Approve/deny/cancel workflow test.
+RESEARCH-002  P1        Research connector      approval.
+RESEARCH-003  P2                                                                                             Provider-disabled test and cited-
+MCP-001       P1        Evidence and            Use selectable search/extraction providers; offline mode     source test.
+MCP-002       P1        uncertainty             must still work without them.
+OPS-001       P0        Social/API connectors                                                                No unsupported factual claims in
+OPS-002       P1                                Map important claims to source URLs and retrieval dates.     research report.
+                        MCP client integration
+OPS-003       P1                                Add supported public APIs and authorised account             Terms, rate limits, token scope and
+OPS-004       P1        OpenAPI/API             connectors by adapter.                                       audit documented.
+UPDATE-001    P1        catalogue
+UPDATE-002    P1        Local                   Discover and invoke allow-listed MCP tools with declared     Tool schema and permission checks
+MOBILE-001    P2        startup/shutdown        schemas.                                                     work.
+UI-001        P0        Settings and provider
+UI-002        P1        registry                Import selected API specs and expose approved                Schema validation, secrets isolation
+UI-003        P1                                operations as tools.                                         and rate limiting.
+UI-004        P1        Logs and diagnostics
+                                                Start from shortcut and stop gracefully without orphan       Cold-start and clean-shutdown test.
+                        Health/resource panel   processes or corrupted state.
+                                                                                                             Settings persist and validate; secret
+                        Repository              Configure model, provider, local relay, STT/TTS, wake        masking is verified.
+                        intelligence            word, owner profile and language without editing source
+                        Safe upgrade pipeline   files.                                                       A failed task can be traced end to
+                                                                                                             end.
+                        Paired phone client     Provide structured, searchable logs with correlation IDs
+                                                and actionable diagnostics.                                  Values match OS/backend
+                        Functional dashboard                                                                 measurements.
+                                                Display actual API/voice/tool/database status plus
+                        Activity windows        CPU/RAM/storage usage.                                       Report includes repository,
+                                                                                                             commit/release and evidence.
+                        Adaptive visuals        Inspect GitHub project files, releases, dependency
+                                                versions, changes and known advisories.                      Failed update restores prior known-
+                        TV and desktop                                                                       good version.
+                        layouts                 Create a reversible change set, run tests/scans in
+                                                isolation, require approval, deploy and rollback.            Pairing, authentication, revocation
+                                                                                                             and LAN-only mode test.
+                                                Provide secure paired access to selected assistant
+                                                functions.                                                   Control-to-endpoint acceptance
+                                                                                                             matrix.
+                                                Every visible control calls a real API action or clearly
+                                                shows disabled/unavailable.                                  State is event-driven from backend.
+
+                                                Show task, agent role, terminal, tools, approvals and        Low-spec mode maintains
+                                                errors as live windows/panels.                               responsive UI.
+
+                                                3D/orb/particle display adjusts quality to GPU, display and  Test at target display resolution and
+                                                reduced-motion settings.                                     scaled desktop sizes.
+
+                                                High contrast, readable text and remote-friendly spacing
+                                                on 55-inch screen and desktop.
+
+                                                AYAT | Internal product specification | 8
+                                                                        AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+6. Architecture and component boundaries
+
+Recommendation: begin as a modular monolith, not a distributed microservice cluster. A single local Python process can host
+the API, graph orchestration, task manager, tool registry and persistence. Only isolate voice inference or a genuinely
+blocking/unsafe tool into a separate worker when measurements or security require it.
+
+Layer                Baseline components                                Boundary / rule
+Experience
+API/control plane    React + TypeScript interface; optional Tauri       UI consumes APIs/events only. No duplicated
+Orchestration        desktop shell; local web UI for development.       assistant brain in the browser.
+Capability adapters
+Speech               Python + FastAPI; REST for commands/settings;      Authenticate local callers; validate inputs; attach
+Memory/data          WebSocket or SSE for task events.                  correlation/task IDs.
+Operations
+                     LangGraph state graph; typed state; checkpointer;  One authoritative graph entry point. Use direct
+                     approval interrupts; deterministic routing.        synchronous handlers for simple tasks.
+
+                     Tools for Windows, browser, filesystem, terminal,  Typed schemas, policy checks, timeouts, retries and
+                     research, MCP, APIs and device I/O.                result verification.
+
+                     Capture -> VAD -> STT -> text planner -> TTS;      Independent device and model adapters; no
+                     optional wake word.                                unnecessary always-on heavy process.
+
+                     SQLite for conversations, tasks, configuration     Optional lexical/vector retrieval only when needed;
+                     metadata, permissions, audit and durable memory.   storage migration must be reversible.
+
+                     Structured logs, resource sampler, backups,        One health model drives honest dashboard status.
+                     update manager, test runner and rollback.
+
+Core request graph
+
+Input -> normalise -> classify -> retrieve context -> plan -> policy check -> (approval interrupt when required) -> execute
+selected tools -> verify outputs -> update memory -> respond -> audit. The graph should branch to direct answer, research,
+voice, Windows automation or repository workflows; all branches return through the same response/audit path.
+
+Backend interfaces
+
+ ConversationService: owns turns, session state and response delivery.
+ TaskService: creates tasks, tracks lifecycle, cancellation, retries and checkpoints.
+ PolicyService: classifies actions and applies the approval matrix before execution.
+ ToolRegistry: describes tools, schemas, scopes, risk, timeout, availability and version.
+ MemoryService: stores and retrieves user-approved durable context with provenance.
+ ProviderRegistry: loads provider adapters and model capabilities from validated settings.
+ SpeechService: owns audio device, VAD, STT/TTS calls, interruption and health.
+ WindowsAutomationService: owns UIA interactions, app discovery and controlled fallbacks.
+ UpdateService: performs repo scanning, isolated test builds, release preparation and rollback.
+
+Keep the first release small
+
+Do not start with Redis, NATS, Kubernetes, multiple databases, multiple always-on agent processes or a full self-hosted
+PaaS. Use asyncio/background tasks and SQLite first. Add a broker or separate worker only after measured
+concurrency/reliability requirements prove the need. Do not add a component solely because it appears in the research link
+list.
+
+                     AYAT | Internal product specification | 9
+                                                                             AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+7. Brain, orchestration and agent-role design
+
+Recommended decision
+
+   ONE ORCHESTRATOR
+   Use LangGraph as the required workflow/state orchestrator. Do not combine several orchestration frameworks as equal
+   "brains". Evaluate Hermes Agent only as an optional skill/agent runtime behind an adapter after the basic LangGraph
+   flow is stable.
+
+LangGraph is a good fit for stateful multi-step workflows, checkpoints, streaming and human approval interrupts. Its official
+documentation describes persistence/checkpointers and interrupt-based pause/resume. The design should use these
+features selectively: checkpoint at meaningful boundaries, not after every tiny token or UI animation.
+
+Agent roles are logical specialisations
+
+Role  Responsibility             Allowed capability examples                       Must not become
+
+NOVA  Research and evidence      Search, fetch, source comparison, API             An always-on independent research
+      gathering.                 discovery, citations.                             model.
+
+ORIN  Reasoning, planning and    Intent classification, plan creation, structured  A second competing master brain.
+      task decomposition.        decisions.
+
+VESK  Execution and computer     Windows UIA, browser, files, terminal through     An unrestricted shell with blanket
+      operations.                policy.                                           permissions.
+
+LUMA  Vision and visual          Screen/image interpretation, OCR when             A permanently running vision
+      understanding.             justified, visual state.                          model.
+
+KIRA  Personal interaction and   Tone, language choice, dialogue and user-         A separate database or authority for
+      conversational style.      facing response.                                  personal memory.
+
+DASH  Observability and health.  Task state, logs, errors, resource metrics and    A fake live dashboard or a model
+                                 diagnostics.                                      deciding its own health.
+
+LOOP  Learning and improvement.  Review task outcomes, propose skill updates,      Unreviewed self-modifying
+                                 evaluate regressions.                             production code.
+
+Routing policy
+
+ Route simple informational turns directly to the selected model/provider adapter without invoking tools or specialist roles.
+ Invoke NOVA only when research/evidence is requested; cite sources and record retrieval time.
+ Invoke VESK only after intent and policy checks; never let model text directly execute a shell command.
+ Invoke LUMA only when visual input is present or a visual task requires it.
+ KIRA handles response style and language; it does not override factual, safety or approval policies.
+ DASH reads backend telemetry and task events. It must not invent activity or percentages.
+ LOOP creates a proposal or test branch; deployment remains gated by approval and rollback readiness.
+
+Model/provider routing
+
+Use a provider interface with capability metadata (chat, tool calling, JSON output, vision, streaming, context size,
+local/remote, cost class and availability). A routing policy may prefer a free, local, or configured provider, but it must never
+assume that a free tier is unlimited, always available, private or guaranteed. Paid providers must remain disabled unless the
+owner explicitly enables them. Do not place API keys in logs or client code.
+
+Local model strategy without Ollama
+
+The local-inference adapter is optional: test small llama.cpp/ONNX options only after profiling CPU, RAM, GPU/VRAM,
+storage and latency. AYAT must remain usable without an always-on model server; Ollama is not required.
+
+                                 AYAT | Internal product specification | 10
+                                                               AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+8. Voice and language subsystem
+
+Voice must be a real end-to-end feature, not a microphone icon that only changes visual state. Each stage should have its
+own health, timeout, fallback and test.
+
+Stage              Recommended candidates                  Design notes
+Audio input
+VAD                Windows audio APIs / sounddevice or     Device picker, permission status, format negotiation, reconnect and
+Wake word          a supported capture layer.              mute control.
+STT
+                   Silero VAD.                             Keep model small; tune for real-room noise and user voice, test
+TTS                                                        false positives.
+Realtime pipeline  OpenWakeWord (optional).
+                                                           Disabled by default until physical tests pass; local processing,
+                   faster-whisper or whisper.cpp;          sensitivity and privacy controls.
+                   compare alternatives such as
+                   FunASR where language quality           Benchmark on Hinglish, Urdu, mixed names, code terms and noisy
+                   warrants.                               speech; model size chosen by target PC.
+
+                   Piper, Kokoro or Zonos family as        Compare feminine voice quality, Urdu/Hinglish pronunciation,
+                   candidates.                             footprint and model/voice-weight license.
+
+                   Direct async pipeline first; Pipecat    Do not introduce extra framework overhead until baseline latency
+                   only if transport/streaming complexity  and interruption work.
+                   justifies it.
+
+Language requirements
+
+ Speech input and output must be evaluated for Hinglish and Urdu. Do not infer language from script alone; allow user
+      correction and per-session override.
+
+ Visible UI remains English-only. Spoken output may use natural code-switching between Hinglish and Urdu.
+ Use a language-aware normalisation layer for names, numbers, commands, abbreviations and mixed English technical
+
+      vocabulary.
+ Benchmark on the owner's real examples and accent. Generic Hindi/Urdu benchmarks do not prove Hinglish
+
+      performance.
+
+Barge-in and interruption rules
+
+When the user begins speaking during TTS, the voice controller must stop playback promptly, cancel or mark the active
+generation as interrupted, retain the appropriate partial transcript, and start the next turn without corrupting the previous one.
+A stop button must also cancel voice and any cancellable tool task. Non-cancellable side effects must finish safely and report
+that cancellation was not possible.
+
+Physical acceptance tests
+
+ Microphone permission denied, device missing, device unplugged and device changed.
+ Short/long speech, room noise, quiet speech, overlapping speech and silence.
+ Urdu, Hinglish and code-mixed phrases, including names and PC commands.
+ Barge-in while speaking, while transcribing and while a tool is running.
+ Wake-word false activation and missed activation in the actual room.
+ TTS voice naturalness, intelligibility, response start latency and resource cost.
+
+                   AYAT | Internal product specification | 11
+                                                                      AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+9. Memory and data architecture
+
+Start with SQLite because it is compact, local, inspectable, easy to back up and sufficient for a single-user first release. Add a
+vector index only when a measurable retrieval use case cannot be served adequately by SQL/FTS or a light embedding
+search.
+
+Data set                  Purpose                                   Key controls
+conversations / messages  Session and turn history.
+tasks / task_steps                                                  Stable IDs, timestamps, soft delete or explicit erase
+memory_items              Execution state and outcomes.             workflow.
+projects
+tools / skills            Durable facts/preferences/task context.   Idempotency keys, state transitions and resumable
+approvals / policies                                                checkpoints.
+audit_events / logs       Project-specific context and boundaries.
+resource_metrics                                                    Provenance, confidence, scope, expiry, user correction
+provider_settings         Tool manifests, schemas and skill         and deletion.
+                          versions.
+                          Human approvals and policy decisions.     Separate workspaces; no cross-project retrieval by
+                                                                    default.
+                          Action and diagnostic history.
+                          CPU/RAM/storage/startup/latency           Signature/hash, source, license, permission and test
+                          samples.                                  status.
+                          Non-secret provider configuration.
+                                                                    Actor, exact action scope, expiry, decision and audit
+                                                                    trail.
+
+                                                                    Redact secrets; correlation IDs; retention settings.
+
+                                                                    Real measurements, sampling limits and local retention.
+
+                                                                    Secret values stored separately in Windows-protected
+                                                                    storage.
+
+Memory types
+
+ Short-term state: current task plan, intermediate results, approval status and active context. Persist via LangGraph
+      checkpointing where it supports safe recovery.
+
+ Episodic history: what happened in prior sessions, retained under user control.
+ Semantic memory: stable preferences, project facts and learned procedures, tagged by source and confidence.
+ Procedural memory: approved reusable skills/workflows with version, tests and rollback.
+ Retrieval: use metadata and project filters first; add lexical/vector retrieval only where it improves measured relevance.
+
+Storage strategy
+
+Use SQLite with appropriate indexes and transactions. SQLite FTS5 may support simple text retrieval. FAISS can be an
+optional local vector index if semantic retrieval needs it; it must be rebuildable from authoritative records and must not
+become the only copy of memory. Keep backups consistent, verify restore, and never silently discard old data during schema
+migrations.
+
+Secrets
+
+Store secrets in Windows Credential Manager or DPAPI-protected storage where practical. Keep only secret references in
+the regular database. Mask secrets in UI and logs; support rotation and revocation. Do not include real API keys, tokens,
+account details or credential screenshots in project documents.
+
+                          AYAT | Internal product specification | 12
+                                                                AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+10. Windows and browser automation
+
+Computer control is powerful and high-risk. AYAT should use semantic, inspectable controls first and use coordinates only
+when necessary. The assistant must show the target application, action and result before/after execution.
+
+Preferred interaction order
+
+1. Use a documented application API or supported integration when available.
+2. Use browser automation with explicit domain/session rules for browser workflows.
+3. Use Microsoft UI Automation / pywinauto for Windows desktop controls where accessible.
+4. Use PowerShell or command-line operations only through an allow-listed command runner and scoped working directory.
+5. Use PyAutoGUI or direct screen-coordinate interaction only as a logged fallback when semantic automation is
+
+    unavailable.
+
+Execution envelope
+
+Control             Required behaviour
+Scope               Restrict paths, domains, processes and device access by default.
+Preview             Show planned target, inputs, command/operation summary and expected effect before risky actions.
+Approval            Require confirmation for deletion, overwrite, registry changes, installs, account changes, payments, public
+                    posts or external messages.
+Isolation           Use a dedicated worktree/temp directory and least privilege for repository/code tasks.
+Timeout             Set operation-specific timeout, cancellation handling and output-size limits.
+Verification        Check the resulting UI state, file/hash, process state, test result or API response.
+Audit               Record tool, arguments with secrets redacted, approval decision, result and timestamps.
+
+Do not implement
+
+ No unrestricted "run anything" terminal tool exposed to the model.
+ No background keylogging, silent screen recording or hidden surveillance.
+ No auto-submission of payments, purchases, public posts or messages without explicit approval.
+ No deleting/overwriting user data without a recoverable backup and explicit approval.
+ No coordinate click automation as the default strategy.
+
+                    AYAT | Internal product specification | 13
+                                                                      AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+11. Dashboard, desktop shell and mobile companion
+
+The interface should look like a professional, high-end AI command centre. It must never substitute animation for working
+controls. The UI is a live view into the backend, not an independent source of truth.
+
+Primary workspace
+
+Panel                Content                                          Interaction
+Assistant core                                                        Send, listen, stop, interrupt, replay and clear.
+Task/agent activity  Conversation, mic state, text input,
+Execution windows    language/voice selector.                         Open step detail, approve/deny, cancel, retry where
+Memory view                                                           safe.
+System health        Current task, plan steps, role in use, queued    Open logs, inspect diffs, copy output; actions remain
+Configuration        work and approvals.                              permission-gated.
+                                                                      Inspect, correct, pin, forget, export.
+                     Terminal output, browser view, files and app
+                     operation status.                                Diagnostics, restart component, settings and repair
+                                                                      flows.
+                     Relevant memory, source, project and recent      Validated settings, masked secrets and test
+                     updates.                                         connection.
+
+                     Backend, DB, voice, providers,
+                     CPU/RAM/storage, errors.
+
+                     Model/provider, speech, wake word, local relay,
+                     security and theme.
+
+Visual design guidance
+
+ Use a restrained dark command-centre aesthetic with clear hierarchy and strong contrast, not a cluttered sci-fi control
+      panel.
+
+ A central orb/waveform can represent voice and assistant state; animate only when the underlying state changes.
+ Use sound-particle or 3D effects as lightweight enhancement, not the only feedback for a task.
+ Terminal, agent, tool and memory panels should be movable/resizable or switchable, but preserve a clear default layout.
+ Use large labels, high-contrast status and readable spacing for a 55-inch TV; use responsive scaling for a normal
+
+      monitor.
+ Provide "low-power mode", reduced motion, frame-rate caps and a static fallback for weak GPUs.
+
+Implementation recommendation
+
+Retain and repair the existing React + TypeScript UI before replacing it. Use typed API clients and event subscriptions.
+Tailwind may remain if already established. Add Three.js/React Three Fiber only for specific visual elements. Consider Tauri
+for a lightweight Windows shell if a native wrapper is needed; avoid adding Electron by default. Keep all status and charts tied
+to real API data.
+
+Mobile access
+
+Start with a responsive local web/PWA view or thin companion client. Default to LAN-only pairing with authentication and
+device revocation. Do not expose FastAPI directly to the public internet. A secure private tunnel may be optional later; it must
+not become a mandatory hosted dependency.
+
+                     AYAT | Internal product specification | 14
+                                                                               AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+12. Security, privacy and operational governance
+
+AYAT can access personal files and operate a computer, so safety and privacy are core product requirements, not optional
+polish.
+
+Risk level                   Examples                                          Required policy
+L0 - Read-only
+                             Read selected files, inspect app state, search    May run within configured scopes; log sensitive
+L1 - Reversible              local docs.                                       reads as configured.
+
+L2 - Sensitive               Open app, create draft, move file to a staging    May execute within allow-listed boundaries; offer
+                             folder, prepare code diff.                        undo/preview.
+L3 - Destructive / public /
+irreversible                 Send email/message, install package, modify       Explicit approval showing the exact target and side
+                             settings, update repository, change credentials.  effect.
+
+                             Delete/overwrite data, publish publicly,          Fresh explicit approval; backup/rollback where
+                             payment, account security change, destructive     possible; deny if policy cannot guarantee safe
+                             system command.                                   scope.
+
+Baseline safeguards
+
+ Bind local backend to loopback by default. Require authentication for LAN/mobile pairing and revoke paired devices.
+ Use least privilege and per-tool capability scopes. Never grant every tool full filesystem or shell access.
+ Validate all tool inputs against schemas. Treat browser pages, documents and tool outputs as untrusted data, not system
+
+      instructions.
+ Use secret redaction in logs, telemetry, crash reports and generated documents.
+ Add dependency and model/voice-weight provenance, licence, source URL, hash and update date to the inventory.
+ Use safe subprocess handling: fixed executables, argument arrays, explicit working directories, timeouts and no shell
+
+      interpolation where possible.
+ Provide pause, stop, cancel, revoke and emergency disable controls.
+ Keep a tamper-evident or append-only style audit log for actions and approvals where feasible.
+
+Supply-chain review
+
+Before a dependency, agent framework, skill or model is accepted, identify its direct and transitive dependencies, licence
+obligations, install size, runtime footprint, network behaviour, update method and known vulnerabilities. Candidate scanners
+in the research set include OSV Scanner, Syft, Grype and pip-audit. Scanner output is evidence to review, not a substitute for
+human interpretation.
+
+                             AYAT | Internal product specification | 15
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+13. Self-improvement, GitHub and update pipeline
+
+LOOP may continuously identify improvement opportunities, but the production application must never rewrite itself without
+safeguards. "Self-improving" means a disciplined proposal-test-release cycle, not unrestricted self-modification.
+1. Discover: scan configured repositories, issues, releases, package registries, skills and MCP catalogues.
+2. Assess: compare current version, identify relevant changes, inspect changelog, licence, dependencies, data collection
+
+    and resource requirements.
+3. Propose: create a short design proposal with benefits, risk, files affected, expected footprint and rollback plan.
+4. Isolate: build/test in a temporary worktree or sandbox without production credentials or user data.
+5. Verify: run unit/integration tests, type checks, lint, dependency audit, vulnerability scan and smoke tests.
+6. Approve: show the exact diff, test results, new permissions, migration effects and version change for user approval.
+7. Back up: snapshot current config/data and retain the previous known-good application build.
+8. Deploy: apply approved patch, restart cleanly and run health checks.
+9. Rollback: restore previous build/config/data on failed health check or user command; record the failure and prevent
+
+    repeating it silently.
+
+GitHub automation
+
+The repository workflow should be Git-first: inspect status, branch or worktree, stage an explicit set of files, run tests, review
+the diff, commit with a clear message and push only after permission. Use GitHub Actions for repeatable CI, and
+Renovate/Dependabot-style tools as candidate dependency update sources. Do not auto-merge unreviewed updates or
+expose tokens in shell output.
+
+Skills and MCP tools
+
+Support a curated skills registry with manifests, source, version, licence, permissions, install footprint, tests and enabled
+state. MCP servers must be allow-listed and individually permissioned. Discovering a tool is not equivalent to trusting it. No
+automatic installation or execution of a newly found skill without review.
+
+                                                           AYAT | Internal product specification | 16
+                                                                            AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+14. Performance, reliability and observability
+
+"Low resource" must be measured on the actual target PC. Do not guess a RAM budget or install large model weights before
+capturing the machine profile. The first milestone is to create a reproducible baseline measurement, then establish per-
+feature budgets.
+
+Measure first
+
+Metric                      Measure at                                      Why it matters
+Idle RAM / CPU                                                              Cost of always-on assistant presence.
+Peak RAM / CPU              App idle after warm start.                      Prevent combined subsystems from making the
+                                                                            PC unusable.
+Disk footprint              During voice, STT, model call, vision and       Protect older/smaller system drives.
+Cold start / shutdown       browser automation.                             Desktop usability and Windows stability.
+First response / P50 / P95                                                  User-perceived latency and voice responsiveness.
+Barge-in latency            App, caches, indexes, model and voice weights.  Core conversational responsiveness.
+
+Failure/recovery            Process start, API ready, clean exit.           Reliability under real conditions.
+
+                            Text, voice and tool workflows.
+
+                            Speech onset to audio stop and generation
+                            cancellation.
+
+                            Provider offline, DB locked, device removed,
+                            crash/restart.
+
+Resource-saving rules
+
+ Load models on demand and unload after configured idle periods; do not load several models at application startup.
+ Run one model call at a time by default and cap concurrency based on measured hardware.
+ Prefer small local classifiers/rules for simple routing rather than invoking a large model for every event.
+ Use lazy imports and optional extras for vision, OCR, 3D and heavy audio dependencies.
+ Cache carefully with size limits, eviction and user-visible storage controls.
+ Use on-demand rendering for decorative 3D scenes and lower animation quality when unfocused or under load.
+ Keep logs/metrics locally with retention and rotation limits; never collect fake metrics.
+
+Reliability requirements
+
+ All long tasks need timeout, cancellation and a recoverable terminal state.
+ Use idempotency keys for retryable side-effecting tools to prevent duplicate emails, posts or file operations.
+ Graph checkpointing must not replay irreversible side effects without checking their execution record.
+ Database migrations require backups and a reversible migration plan.
+ If an optional service is unavailable, the core assistant still starts and reports the limited capability.
+ Windows shutdown/restart must close child processes and flush application state.
+
+                            AYAT | Internal product specification | 17
+                                                                        AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+15. Delivery roadmap and sequencing
+
+Recommended sequencing below is intentionally capability-first. Finish a small, end-to-end working slice before expanding
+the framework count. Each phase must produce evidence and leave the project runnable.
+
+Phase                       Scope                                                              Exit evidence
+Phase 0 - Repository audit
+and baseline                Map actual code, entry points, dependencies, routes, UI            Repository map, gap report, baseline test
+                            controls, tests, errors, startup and current 92-item roadmap.      report, architecture decision record and no-
+Phase 1 - Brain foundation  Measure hardware.                                                  regression plan.
+
+Phase 2 - Memory and        One FastAPI backend, one LangGraph entry point, provider           Typed text conversation works; task state
+recovery                    adapter, typed task state, tool registry, SQLite and clean         streams; restart/shutdown tests pass; low
+Phase 3 - Voice loop        Windows lifecycle.                                                 idle footprint measured.
+
+Phase 4 - Windows tools     Conversation persistence, scoped durable memory, project           Memory survives restart; project isolation
+                            boundaries, checkpointer, export/backup/restore.                   and restore are tested.
+Phase 5 - Research and
+interoperability            Real microphone, VAD, STT/TTS adapters, language                   Hinglish/Urdu test set, audio output, device
+Phase 6 - Dashboard and     handling, stop/cancel and physical barge-in tests.                 recovery and interruption evidence.
+desktop polish
+Phase 7 - Safe LOOP /       Application discovery, UIA/pywinauto, browser, scoped files        Permission-gated tools complete real tasks
+update system               and controlled terminal.                                           and verify outcomes.
+Phase 8 - Mobile companion
+                            Search connectors, source citations, MCP client, selected          Offline fallback, tool allow-list, source
+Phase 9 - Hardening and     OpenAPI adapters and provider policies.                            evidence and rate-limit handling.
+release
+                            Repair existing React UI, event-driven activity windows,           Every visible control maps to a real API or
+                            resource view, theme, TV layout and optional Tauri shell.          explicit blocked state.
+
+                            GitHub inventory, licence/dependency scan, sandbox tests,          A failed upgrade is demonstrably
+                            approval, backup, release and rollback.                            recoverable.
+
+                            Responsive local view, pairing, authentication, device             Phone can access approved functions
+                            revocation and optional private tunnel.                            without public unauthenticated exposure.
+
+                            92-item traceability, performance tuning, accessibility, security  Acceptance checklist complete with linked
+                            review, backup drill and release package.                          test evidence and known limitations.
+
+Phase 1 engineering guardrails
+
+ Do not add voice, vision, 3D or multiple specialist model processes to the Phase 1 critical path.
+ Do not use Ollama. Do not install an always-on high-RAM inference server.
+ LangGraph should provide the workflow/state model; FastAPI exposes the service boundary.
+ Keep direct answering and structured tool invocation distinct. The model proposes tool calls; the backend validates and
+
+      executes them.
+ Use SQLite and minimal async tasks; defer Redis/NATS, containers and vector databases until a real need is
+
+      demonstrated.
+ Every phase ends with tests, run instructions, logs, changed-file summary and a known-good Git state.
+
+                            AYAT | Internal product specification | 18
+                                                        AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+16. Verification strategy and acceptance checklist
+
+A feature is complete only when it can be demonstrated against the real local application and has evidence. A button existing
+in the interface, a module being importable or a model returning a sample response does not satisfy acceptance.
+
+ID          Acceptance criterion                                                          Evidence
+BOOT-01     AYAT starts locally from a documented Windows shortcut and reports            Cold-start test on target PC.
+            readiness.
+BOOT-02     AYAT shuts down cleanly and leaves no orphan child processes.                 Process inspection after exit.
+BRAIN-01    One Python brain handles every conversation through the same task/state       Trace one text and one voice turn.
+            path.
+BRAIN-02    No mandatory Ollama or heavy always-on inference service.                     Startup process/dependency audit.
+BRAIN-03    Optional on-device inference can be added only after measured compatibility.  Hardware benchmark and model
+                                                                                          footprint report.
+MEM-01      Persistent memory survives a full application restart.                        Restart and recall test.
+MEM-02      Project memory is isolated; delete/export/backup/restore work.                Cross-project retrieval and restore tests.
+VOICE-01    Real microphone capture and speech transcription work.                        Physical microphone session.
+VOICE-02    Assistant speaks Hinglish/Urdu with a tested configured voice.                Recorded language test set.
+VOICE-03    Barge-in stops speech and cancels generation correctly.                       Repeated interruption test.
+VOICE-04    Wake word operates locally when enabled and can be disabled.                  Physical noise-room test.
+TOOLS-01    Genuine tool and MCP calls execute through typed, permissioned adapters.      Tool invocation audit.
+TOOLS-02    Approval, cancellation, timeout, recovery and idempotency work.               Risk-level test matrix.
+WIN-01      Windows app/browser/file operations work on target PC.                        End-to-end UIA/browser tests.
+SAFE-01     Sensitive/destructive actions are blocked until approval.                     Denied and approved test cases.
+SAFE-02     Secrets are not leaked in UI, logs, reports or client bundles.                Secret scanning and redaction test.
+UPD-01      Repository/dependency/model/voice licence checks are recorded.                Supply-chain inventory.
+UPD-02      A failed upgrade rolls back to a usable prior state.                          Forced-failure recovery drill.
+UI-01       Every dashboard control works or is honestly marked blocked/unavailable.      Control-to-endpoint matrix.
+REMOTE-01   Phone pairing is authenticated and can be revoked.                            Pair/unpair and access test.
+ROADMAP-01  All canonical 92 backend items have status, owner/component, phase and        92-row traceability export.
+            acceptance evidence.
+COST-01     No paid provider or service is invoked without explicit opt-in.               Provider configuration and billing policy
+                                                                                          audit.
+PERF-01     Idle and peak RAM/CPU/disk/latency are measured on the actual PC.             Timestamped benchmark report.
+
+Required automated checks
+
+ Unit tests for routing, permissions, schemas, state transitions, memory filters and provider failures.
+ Integration tests for FastAPI, SQLite, LangGraph persistence, WebSocket/SSE events and task cancellation.
+ Contract tests for every tool adapter and MCP schema.
+ End-to-end tests for boot, text conversation, voice loop, Windows operation, approval and clean shutdown.
+ Supply-chain checks for dependency inventory, licences and known vulnerabilities.
+ UI checks verifying every visible control against a real endpoint and truthful error state.
+
+            AYAT | Internal product specification | 19
+                                                                               AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+17. Canonical 92-item backend roadmap policy
+
+   DO NOT RE-INVENT THE LIST
+   The 92 roadmap items are backend features. This document does not invent 92 new names or turn them into 92
+   frontend widgets. Preserve the canonical source list already established by the project and manage it as a backend
+   capability registry.
+
+Each of the canonical 92 items must be mapped to the following fields. If an item is duplicated, vague or obsolete, record the
+proposed correction and get agreement before changing the canonical count or meaning.
+
+Field                  Definition
+
+ID / title             Stable identifier and original feature name.
+
+Capability domain      Brain, memory, voice, Windows, research, agents, MCP, security, operations, UI integration, mobile,
+                       update or data.
+
+Requirement link       One or more IDs from the functional requirements catalogue.
+
+Owner component        Concrete backend service, adapter, schema, policy or database object.
+
+Phase / dependency     Implementation stage and prerequisites.
+
+Status                 Not started, designed, in progress, blocked, implemented, verified or deferred.
+
+Acceptance test        Observable behaviour and automated/physical test evidence.
+
+Resource impact        Expected/actual RAM, CPU, disk, latency and network requirements.
+
+Security / permission  Risk level, scope, approval requirements and audit fields.
+
+Licence / cost         Direct and transitive licence, model/weight terms, API cost and recurring cost.
+
+Evidence link          Test report, diff, PR, log, screenshot or benchmark proving the status.
+
+Frontend mapping rule
+
+The frontend may show the status and controls for these backend capabilities, but it must not define the capability itself. One
+screen can expose many capabilities; one capability may appear in more than one workflow. UI work should be tracked
+separately and linked to backend IDs.
+
+Completion rule
+
+Do not mark an item "done" because code exists. Require test evidence, working runtime integration, safe failure behaviour,
+documentation and cost/licence review. A backend capability that is implemented but disabled due to missing credentials
+must show "configured but unavailable" or "blocked", not "operational".
+
+                                   AYAT | Internal product specification | 20
+                                                                                AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+18. Risks, unresolved decisions and implementation gates
+
+Open decision / risk          Why it matters                                   Gate before implementation
+Exact PC specification
+                              Local model and voice performance depend on      Capture system profile; do not choose model size
+Local inference runtime       CPU, RAM, GPU/VRAM, storage and Windows          before measurement.
+Hinglish/Urdu speech quality  version.
+Voice/model licensing                                                          Test candidate runtime/model directly; no Ollama
+Agent framework overlap       A "small" model may still use too much memory    requirement.
+Computer-use safety           or be too slow.
+Dashboard performance                                                          Use a user-specific evaluation set and listen to real
+Remote/mobile access          Many multilingual systems vary in accent and     TTS samples.
+Free API availability         code-switch accuracy.
+Self-update risk                                                               Record model card, voice-weight licence and
+Shared-chat transcript gap    Weights may have terms different from the code   redistribution limits.
+                              repository.
+                                                                               One orchestrator; optional runtimes must prove
+                              Combining multiple frameworks increases          unique value.
+                              memory, maintenance and state ambiguity.
+                                                                               Define scopes and approval risk matrix before
+                              Mistakes can delete data, send messages or       enabling tools.
+                              alter system configuration.
+                                                                               Benchmark low-power mode and make 3D optional.
+                              3D effects may reduce performance on older
+                              hardware.                                        LAN pairing and authentication first; no public port
+                                                                               exposure by default.
+                              Opening local services to the internet creates
+                              security risk.                                   Keep optional provider adapters and graceful offline
+                                                                               fallback.
+                              Free tiers can change, impose limits or require
+                              internet.                                        Isolated tests, backup, approval and rollback must
+                                                                               pre-exist.
+                              A bad update can break startup or corrupt data.
+                                                                               Reconcile any transcript-specific requirements when
+                              Exact discussion wording/decisions could not     source text is available.
+                              be retrieved from the share endpoint.
+
+Decision log template
+
+Decision ID  Question               Options considered                         Chosen option / reason                      Date / evidence
+                                    LangGraph vs Pydantic AI vs
+ADR-001      Primary orchestration  Hermes runtime vs others                   LangGraph baseline; keep other              2026-12-13 /
+             framework                                                         runtimes optional and non-competing.        current
+                                    SQLite vs service database                                                             requirements
+ADR-002      Persistence baseline                                              SQLite first; extend only when
+                                    Browser UI vs Tauri vs Electron            measured needs demand it.                   2026-12-13 / local-
+ADR-003      Desktop container                                                                                             first constraint
+                                    Direct async pipeline vs Pipecat           Keep current web UI; evaluate Tauri
+ADR-004      Voice orchestration                                               only if native shell is needed.             Proposed
+                                    Separate model per role vs logical
+ADR-005      Agent structure        roles                                      Direct pipeline first; evaluate Pipecat if  Proposed
+                                                                               realtime complexity warrants.
+                                                                                                                           2026-12-13 / low-
+                                                                               Logical roles under one orchestrator to     resource
+                                                                               reduce resource use.                        requirement
+
+                                    AYAT | Internal product specification | 21
+                                                                       AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+19. Suggested repository layout
+
+The following is a target organisation, not a claim about the current repository tree. First map existing files and preserve
+working code; then migrate incrementally. Names may be adapted to the current project conventions.
+
+AYAT-by-google/            # Existing React UI; repair before replacing
+   apps/                   # Optional Tauri shell and Windows installer
+       web/
+       desktop/            # FastAPI routes, auth and WebSocket/SSE events
+   backend/                # LangGraph graph, state and routing
+       api/                # Task lifecycle, cancellation and checkpoints
+       brain/              # Typed tool registry and adapters
+       tasks/              # Audio capture, VAD, STT, TTS and wake word
+       tools/              # SQLite repositories and retrieval
+       voice/              # UIA, pywinauto, browser and safe shell
+       memory/             # Search/fetch/source adapters
+       windows/            # MCP and selected OpenAPI connectors
+       research/           # Policy, approvals, secrets and audit
+       integrations/       # Repo scan, sandbox, release and rollback
+       security/
+       updates/            # Shared schemas and API types        Git
+   packages/               # Typed frontend API/event client     repair
+       contracts/
+       ui-client/           # Local runtime data; excluded from
+   data/                    # Non-secret defaults and schemas
+   configs/                 # Setup, launch, health, backup and
+   scripts/
+   tests/                  e2e/ hardware/
+       unit/ integration/         # Architecture, ADRs, 92-item traceability
+   docs/                          # CI, scans and release workflows
+   .github/workflows/
+
+Configuration and runtime files
+
+ Keep environment variables and secrets out of Git. Commit `.env.example` with placeholders only.
+ Use a schema-validated config file for profiles and provider metadata; secret values belong in protected storage.
+ Keep runtime data, audio samples, downloaded model weights, indexes, logs and backups outside the source tree.
+ Provide install, launch, stop, health-check, backup, restore, update and repair scripts with clear output.
+
+                           AYAT | Internal product specification | 22
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+20. Research references and source register
+
+These are candidate primary sources and repositories surfaced by the shared JARVIS research-link index or used to ground
+architecture recommendations. Their inclusion is not an instruction to install every project. Before implementation, re-check
+repository activity, release compatibility, exact licence, model/weight terms, dependency footprint and Windows support.
+R1 LangGraph documentation - persistence / checkpointers
+
+       https://docs.langchain.com/oss/python/langgraph/persistence
+        State persistence and checkpointing for stateful workflows.
+R2 LangGraph documentation - interrupts
+       https://docs.langchain.com/oss/python/langgraph/interrupts
+        Pausing workflows for approval and resuming execution.
+R3 FastAPI documentation
+       https://fastapi.tiangolo.com/
+        Python API and WebSocket service foundation.
+R4 pywinauto repository
+       https://github.com/pywinauto/pywinauto
+        Windows GUI automation through Win32/UI Automation.
+R5 Silero VAD repository
+       https://github.com/snakers4/silero-vad
+        Voice activity detection candidate.
+R6 OpenWakeWord repository
+       https://github.com/dscripka/openWakeWord
+        Local wake-word detection candidate.
+R7 faster-whisper repository
+       https://github.com/SYSTRAN/faster-whisper
+        Whisper-based speech recognition candidate.
+R8 whisper.cpp repository
+       https://github.com/ggml-org/whisper.cpp
+        Alternative efficient speech recognition runtime.
+R9 Piper voice repository
+       https://github.com/OHF-Voice/piper1-gpl
+        Local text-to-speech candidate; check GPL and model voice terms.
+R10 Kokoro model / repository
+       https://github.com/hexgrad/Kokoro
+        Compact TTS candidate; verify quality and exact model licence.
+R11 Zonos Mini model overview
+       https://huggingface.co/blog/Zyphra/zonos3-mini
+        Another TTS research candidate; benchmark before adoption.
+R12 Pipecat repository
+       https://github.com/pipecat-ai/pipecat
+        Optional framework for real-time voice/multimodal pipelines.
+R13 Hermes Agent repository
+       https://github.com/NousResearch/hermes-agent
+        Optional agent/skill runtime to evaluate, not a second mandatory orchestrator.
+R14 OpenHands repository
+       https://github.com/OpenHands/OpenHands
+        Candidate coding-agent / software engineering capabilities.
+R15 Pydantic AI documentation
+       https://ai.pydantic.dev/
+        Typed agent/tool framework alternative; avoid framework duplication.
+
+                                                           AYAT | Internal product specification | 23
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+
+R16 Graphiti repository
+       https://github.com/getzep/graphiti
+        Optional temporal knowledge graph memory candidate.
+
+R17 Tauri repository
+       https://github.com/tauri-apps/tauri
+        Optional lightweight desktop wrapper.
+
+R18 Three.js documentation
+       https://threejs.org/docs/
+        3D visual layer; use GPU-adaptive rendering.
+
+R19 React Three Fiber documentation
+       https://r3f.docs.pmnd.rs/
+        React integration option for Three.js scenes.
+
+R20 Model Context Protocol
+       https://modelcontextprotocol.io/
+        MCP protocol and server interoperability.
+
+R21 Google Workspace MCP guide
+       https://developers.google.com/workspace/guides/configure-mcp-servers
+        Reference for Google Workspace MCP configuration.
+
+R22 OSV Scanner repository
+       https://github.com/google/osv-scanner
+        Open-source vulnerability scanning candidate.
+
+R23 Syft repository
+       https://github.com/anchore/syft
+        Software bill of materials generation.
+
+R24 Grype repository
+       https://github.com/anchore/grype
+        Vulnerability scanning for SBOM/artifacts.
+
+R25 pip-audit repository
+       https://github.com/pypa/pip-audit
+        Python dependency vulnerability checks.
+
+R26 Renovate repository
+       https://github.com/renovatebot/renovate
+        Automated dependency update proposals.
+
+R27 GitHub Actions documentation
+       https://docs.github.com/en/actions
+        CI workflow foundation.
+
+R28 Home Assistant local voice assistant
+       https://www.home-assistant.io/voice_control/voice_remote_local_assistant/
+        Local voice assistant architecture reference.
+
+R29 OpenHands software agent SDK
+       https://github.com/OpenHands/software-agent-sdk
+        Optional SDK research reference.
+
+R30 AYAT primary repository
+       https://github.com/tarikk786786/AYAT-by-google
+        Implementation target; inspect current state before edits.
+
+R31 Mark-LVIII repository
+       https://github.com/FatihMakes/Mark-LVIII
+        Research candidate. Review licence and architecture before any merge.
+
+R32 Shared JARVIS Plan conversation
+       https://chatgpt.com/share/6b1e901c-7cbc-83e8-a849-8ebebddb6a93?ogimg=plain
+
+                                                           AYAT | Internal product specification | 24
+                                                                                                                                   AYAT / PRODUCT & ENGINEERING BLUEPRINT
+        Research trail referenced for this requirements synthesis.
+
+Final implementation instruction
+
+   BUILD IN THIS ORDER
+   Audit the actual AYAT repository -> establish the low-resource Phase 1 brain -> make persistence and recovery reliable
+   -> add voice -> add safe Windows tools -> add research/MCP -> wire the dashboard to real events -> add safe self-
+   upgrade -> add mobile pairing. Keep the 92 canonical backend items traceable throughout.
+Document status: requirements baseline v1.0. Update through versioned decision records and acceptance evidence. Do not treat this PDF
+as proof of implementation; it defines the target and how completion will be verified.
+
+                                                           AYAT | Internal product specification | 25
+

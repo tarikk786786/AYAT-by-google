@@ -19,22 +19,22 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'bg-gold-champagne text-[#101415] hover:bg-[#D4B680] font-semibold shadow-none border border-[#D9BD8B]/40',
+    'bg-gold-champagne text-[#101415] hover:bg-[#D4B680] font-semibold shadow-[0_0_20px_rgba(197,164,109,0.4)] border border-[#D9BD8B]/40 transition-all duration-200 active:scale-[0.96]',
   secondary:
-    'bg-[#1B2326] text-ivory-warm hover:bg-[#222D31] border border-gold-champagne/25 font-medium',
+    'bg-[#1B2326]/80 text-ivory-warm hover:bg-[#222D31]/90 border border-gold-champagne/30 font-medium shadow-lg backdrop-blur-sm transition-all duration-200 active:scale-[0.96]',
   outline:
-    'bg-transparent text-ivory-warm/90 border border-ivory-warm/14 hover:bg-emerald-deep/45 hover:border-gold-champagne/45 font-medium',
+    'bg-transparent text-ivory-warm/90 border border-ivory-warm/14 hover:bg-emerald-deep/45 hover:border-gold-champagne/50 font-medium shadow-sm transition-all duration-200 active:scale-[0.96]',
   ghost:
-    'bg-transparent text-[#9AA5B1] hover:bg-ivory-warm/[0.06] hover:text-ivory-warm font-medium',
+    'bg-transparent text-[#9AA5B1] hover:bg-ivory-warm/[0.08] hover:text-ivory-warm font-medium transition-all duration-200 active:scale-[0.96]',
   danger:
-    'bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 font-medium',
+    'bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 hover:border-rose-500/50 font-medium transition-all duration-200 active:scale-[0.96]',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
-  sm: 'h-9 min-h-9 px-3 text-xs rounded-lg',
-  md: 'h-10 min-h-10 px-4 text-xs rounded-lg',
-  lg: 'h-11 min-h-11 px-5 text-sm rounded-lg',
-  icon: 'h-10 w-10 min-h-10 min-w-10 p-0 rounded-lg inline-flex items-center justify-center',
+  sm: 'h-9 min-h-9 px-3 text-xs rounded-xl',
+  md: 'h-10 min-h-10 px-4 text-xs rounded-xl',
+  lg: 'h-11 min-h-11 px-5 text-sm rounded-xl',
+  icon: 'h-10 w-10 min-h-10 min-w-10 p-0 rounded-xl inline-flex items-center justify-center',
 };
 
 export function Button({
@@ -48,7 +48,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-[background-color,border-color,color,transform] duration-150 ease-out cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-champagne/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0B1012]',
+        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-[background-color,border-color,color,transform,box-shadow] duration-200 ease-out cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-champagne/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0B1012]',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,
@@ -58,7 +58,7 @@ export function Button({
   );
 }
 
-const PANEL_LAYOUT_KEY = 'ayat_panel_layout_v1';
+const PANEL_LAYOUT_KEY = 'ayat.panel-layout';
 
 type PanelLayoutEntry = { dx?: number; dy?: number; w?: number; h?: number; collapsed?: boolean };
 
@@ -91,7 +91,6 @@ export function Panel({
   const [collapsed, setCollapsed] = useState(false);
   const dragRef = useRef<{ mode: 'move' | 'resize'; sx: number; sy: number; w0: number; h0: number } | null>(null);
 
-  // Restore saved layout for this panel id (shared storage key with drag state).
   useEffect(() => {
     if (!id) return;
     const saved = readPanelLayout()[id];
@@ -165,7 +164,7 @@ export function Panel({
       }}
       id={id}
       className={cn(
-        'relative min-w-0 rounded-2xl bg-surface border border-ivory-warm/[0.08] text-ivory-warm',
+        'relative min-w-0 rounded-2xl bg-surface/[90] border border-ivory-warm/[0.10] text-ivory-warm shadow-[0_12px_48px_rgba(0,0,0,0.55)] backdrop-blur-md',
         id && '[&>*:first-child]:cursor-grab [&>*:first-child]:active:cursor-grabbing',
         className,
       )}
@@ -182,7 +181,7 @@ export function Panel({
           <button
             type="button"
             onClick={toggleCollapsed}
-            className="absolute right-2 top-2 z-20 rounded-md px-2 py-0.5 text-[10px] font-medium text-mist hover:text-ivory-warm hover:bg-ivory-warm/[0.06]"
+            className="absolute right-2 top-2 z-20 rounded-md px-2 py-0.5 text-[10px] font-medium text-mist hover:text-ivory-warm hover:bg-ivory-warm/[0.10]"
             aria-expanded={!collapsed}
           >
             {collapsed ? 'Expand' : 'Collapse'}
@@ -228,7 +227,7 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        'px-4 py-3.5 border-b border-ivory-warm/[0.07] bg-[#101618]/80 flex flex-wrap items-center justify-between gap-2',
+        'px-4 py-3.5 border-b border-ivory-warm/[0.10] bg-[#101618]/70 flex flex-wrap items-center justify-between gap-2 backdrop-blur-md',
         className,
       )}
     >
@@ -245,7 +244,7 @@ export function TextInput({ className, ...props }: InputHTMLAttributes<HTMLInput
   return (
     <input
       className={cn(
-        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-3 py-2 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
+        'w-full rounded-xl bg-obsidian/[80] border border-ivory-warm/[0.12] px-3 py-2.5 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-all duration-200 focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)]',
         className,
       )}
       {...props}
@@ -257,7 +256,7 @@ export function TextArea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   return (
     <textarea
       className={cn(
-        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-3 py-2 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
+        'w-full rounded-xl bg-obsidian/[80] border border-ivory-warm/[0.12] px-3 py-2.5 text-sm text-ivory-warm placeholder:text-[#7E8B97] transition-all duration-200 focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)]',
         className,
       )}
       {...props}
@@ -269,7 +268,7 @@ export function SelectInput({ className, ...props }: SelectHTMLAttributes<HTMLSe
   return (
     <select
       className={cn(
-        'w-full rounded-lg bg-obsidian border border-ivory-warm/[0.11] px-2.5 py-2 text-sm text-ivory-warm transition-colors focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/45',
+        'w-full rounded-xl bg-obsidian/[80] border border-ivory-warm/[0.12] px-2.5 py-2.5 text-sm text-ivory-warm transition-all duration-200 focus:outline-none focus:border-gold-champagne focus-visible:ring-1 focus-visible:ring-gold-champagne/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)]',
         className,
       )}
       {...props}
@@ -292,7 +291,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="tablist"
       className={cn(
-        'inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-obsidian border border-ivory-warm/[0.08]',
+        'inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian/[60] border border-ivory-warm/[0.10] shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)] backdrop-blur-sm',
         className,
       )}
     >
@@ -306,10 +305,10 @@ export function SegmentedTabs<T extends string>({
             type="button"
             onClick={() => onChange(opt.id)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 text-xs rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.97]',
+              'inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 text-xs rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.96]',
               active
-                ? 'bg-emerald-deep/65 text-ivory-warm border border-gold-champagne/45 font-medium'
-                : 'text-[#9AA5B1] hover:text-ivory-warm',
+                ? 'bg-emerald-deep/70 text-ivory-warm border border-gold-champagne/50 font-medium shadow-[0_0_15px_rgba(16,59,54,0.4)]'
+                : 'text-[#9AA5B1] hover:text-ivory-warm hover:bg-ivory-warm/[0.06]',
             )}
           >
             {opt.icon}
@@ -332,13 +331,13 @@ export function StatusToneText({
 }) {
   const toneClass =
     tone === 'healthy'
-      ? 'text-emerald-300'
+      ? 'text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.4)]'
       : tone === 'warning'
-        ? 'text-amber-300'
+        ? 'text-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
         : tone === 'danger'
-          ? 'text-rose-300'
+          ? 'text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.4)]'
           : tone === 'info'
-            ? 'text-gold-champagne'
+            ? 'text-gold-champagne shadow-[0_0_12px_rgba(197,164,109,0.4)]'
             : 'text-[#9AA5B1]';
 
   return (
@@ -364,7 +363,7 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'rounded-xl bg-surface border border-ivory-warm/[0.08] px-6 py-10 text-center flex flex-col items-center justify-center gap-2.5',
+        'rounded-2xl bg-surface/[90] border border-ivory-warm/[0.10] px-6 py-12 text-center flex flex-col items-center justify-center gap-4 shadow-[0_12px_48px_rgba(0,0,0,0.55)] backdrop-blur-md',
         className,
       )}
     >
@@ -400,15 +399,102 @@ export function MetricItem({
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className="ayat-metric-item cursor-pointer">
-      <div className="flex items-center justify-between gap-3 text-[12px] text-[#9AA5B1]">
+    <button type="button" onClick={onClick} className="ayat-metric-item cursor-pointer group">
+      <div className="flex items-center justify-between gap-3 text-[12px] text-[#9AA5B1] group-hover:text-ivory-warm transition-colors duration-200">
         <span>{label}</span>
         {icon}
       </div>
-      <div className="mt-2 font-display text-[1.85rem] leading-none font-medium tabular-nums text-ivory-warm">
+      <div className="mt-2 font-display text-[1.85rem] leading-none font-medium tabular-nums text-ivory-warm group-hover:text-gold-champagne transition-colors duration-200">
         {value}
       </div>
       <div className="mt-2 text-[11px] leading-4 text-[#7E8B97]">{hint}</div>
     </button>
   );
 }
+
+/**
+ * Animated metric dial — premium visual feedback for live telemetry.
+ */
+interface DialProps {
+  value: number;
+  label: string;
+  size?: number;
+}
+
+function Dial({ value, label, size = 96 }: DialProps) {
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <div className="relative flex flex-col items-center">
+      <svg
+        width={size}
+        height={size}
+        className="transform -rotate-90"
+      >
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={(size - 12) / 2}
+          fill="none"
+          stroke="#0E1315"
+          strokeWidth="10"
+          className="opacity-50"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={(size - 12) / 2}
+          fill="none"
+          stroke="url(#ayat-dial-gradient)"
+          strokeWidth="10"
+          strokeLinecap="round"
+          className="transition-all duration-500 ease-out"
+          style={{ strokeDasharray: `314 314`, strokeDashoffset: `${314 - (314 * pct) / 100}` }}
+        />
+      </svg>
+      <defs>
+        <linearGradient id="ayat-dial-gradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#C5A46D" />
+          <stop offset="1" stopColor="#103B36" />
+        </linearGradient>
+      </defs>
+      <div className="mt-3">
+        <div className="font-display text-xl font-bold tabular-nums text-ivory-warm">{pct}%</div>
+        <div className="text-[10px] text-[#9AA5B1] uppercase tracking-wider">{label}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Premium animated status pill showing live backend state with a glow.
+ */
+interface StatusPillProps {
+  label: string;
+  tone: 'healthy' | 'warning' | 'danger' | 'info' | 'muted';
+  value?: string;
+}
+
+export function StatusPill({ label, tone, value }: StatusPillProps) {
+  const toneClass =
+    tone === 'healthy'
+      ? 'bg-emerald-deep/40 text-emerald-300 border border-emerald-400/25 shadow-[0_0_15px_rgba(52,211,153,0.3)]'
+      : tone === 'warning'
+        ? 'bg-amber-500/15 text-amber-300 border border-amber-400/25 shadow-[0_0_15px_rgba(251,191,36,0.3)]'
+        : tone === 'danger'
+          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/25 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
+          : tone === 'info'
+            ? 'bg-emerald-deep/40 text-gold-champagne border border-gold-champagne/25 shadow-[0_0_15px_rgba(197,164,109,0.3)]'
+            : 'bg-surface/60 text-[#9AA5B1] border border-ivory-warm/10';
+
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11px] font-medium font-mono border ${toneClass}`}>
+      <span className="h-1.5 w-1.5 rounded-full animate-pulse opacity-80" />
+      {label}
+      {value && (
+        <span className="ml-1 text-ivory-warm/80">{value}</span>
+      )}
+    </span>
+  );
+}
+
+export { Dial };

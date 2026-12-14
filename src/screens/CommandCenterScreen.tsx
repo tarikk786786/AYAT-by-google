@@ -10,6 +10,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Square,
   Terminal,
   Zap,
 } from 'lucide-react';
@@ -17,7 +18,18 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
 import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
-import { Button, EmptyState, MetricItem, MetricStrip, Panel, PanelHeader, StatusToneText } from '../components/ui/Primitives.tsx';
+import { VoiceVisualizer } from '../components/VoiceVisualizer.tsx';
+import {
+  Button,
+  Dial,
+  EmptyState,
+  MetricItem,
+  MetricStrip,
+  Panel,
+  PanelHeader,
+  StatusPill,
+  StatusToneText,
+} from '../components/ui/Primitives.tsx';
 import { VxeCore3D } from '../components/VxeCore3D.tsx';
 import { WireframeAvatar } from '../components/WireframeAvatar.tsx';
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
@@ -63,7 +75,7 @@ interface CommandCenterScreenProps {
   capabilities: RuntimeCapabilityItem[];
   events: CanonicalEventEnvelope[];
   approvals: ApprovalRequest[];
-  onNavigate: (screen: ScreenId) => void;
+  onNavigate: (id: ScreenId) => void;
   onOpenConnectionModal: () => void;
   onReviewApproval: (req: ApprovalRequest) => void;
   onTriggerBargeIn: () => void;
@@ -177,8 +189,8 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const coreTelemetry = systemMetrics
     ? { cpuPercent: systemMetrics.cpuPercent, ramPercent: ramPercent ?? undefined }
     : undefined;
-  const recentMessages = useMemo(() => messages.slice(-4), [messages]);
-  const recentEvents = useMemo(() => events.slice(0, 7), [events]);
+  const recentMessages = useMemo(() => messages.slice(-5), [messages]);
+  const recentEvents = useMemo(() => events.slice(0, 8), [events]);
   const currentPythonPid = systemHealth?.components?.pythonRuntime?.pid;
   const canSend = draft.trim().length > 0 && !isStreaming;
 
@@ -191,87 +203,51 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   };
 
   return (
-    <div className="ayat-home space-y-5 pb-10">
-      <section className="ayat-stage relative">
-        <div className="ayat-stage-rule" aria-hidden="true" />
+    <div className="ayat-home space-y-6 pb-12">
+      {/* Hero Section: Companion Orb + Voice State */}
+      <section className="relative overflow-hidden rounded-3xl border border-ivory-warm/[0.08] bg-[#0A0D0F]/60 p-6 sm:p-8 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+        <div className="ayat-stage-rule absolute -top-1 left-0 right-0 h-[1px]" aria-hidden="true" />
+        <div className="ayat-stage-rule absolute -bottom-1 left-0 right-0 h-[1px]" aria-hidden="true" />
 
-        <div className="flex flex-wrap items-end justify-between gap-3 px-5 pt-5 sm:px-7">
-          <div className="min-w-0">
-            <p className="text-[12px] text-gold-champagne">Companion home</p>
-            <p className="mt-1 text-sm text-[#9AA5B1]">
-              {companionMood ? `Mood ${companionMood}` : 'Presence ready'}
-              <span className="mx-2 text-gold-champagne">/</span>
-              Hinglish and Urdu
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusToneText tone={isConnected ? 'healthy' : isReconnecting ? 'warning' : 'muted'}>
-              {isConnected ? 'Host connected' : isReconnecting ? 'Reconnecting' : 'Preview / disconnected'}
-            </StatusToneText>
-            <Button size="sm" variant="outline" onClick={onOpenConnectionModal}>
-              <Radio className="h-3.5 w-3.5" />
-              <span>Host connection</span>
-            </Button>
-          </div>
-        </div>
+        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-[1fr_420px] gap-8 items-start">
+          <div className="space-y-6">
+            {/* Header row: state + connection */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <StatusPill label="AYAT" tone="info" />
+                  <span className="text-[10px] text-[#7E8B97] font-mono uppercase tracking-wider">
+                    {companionMood ? `Mood ${companionMood}` : 'Presence ready'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] text-[#7E8B97]">Hinglish · Urdu · English · Hindi</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <StatusPill
+                  label={isConnected ? 'Host connected' : isReconnecting ? 'Reconnecting' : 'Disconnected'}
+                  tone={isConnected ? 'healthy' : isReconnecting ? 'warning' : 'danger'}
+                  value={connectionMode}
+                />
+                <Button size="sm" variant="outline" onClick={onOpenConnectionModal}>
+                  <Radio className="h-3.5 w-3.5" />
+                  <span>Connection</span>
+                </Button>
+              </div>
+            </div>
 
-        <div className="grid min-w-0 grid-cols-1 xl:grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)]">
-          <div className="relative flex min-w-0 flex-col justify-between px-5 pb-5 pt-5 sm:px-7 sm:pb-6">
+            {/* Greeting headline */}
             <div className="max-w-xl">
-              <h2 className="font-editorial text-[2.6rem] font-medium leading-[1.02] tracking-tight text-ivory-warm sm:text-5xl">
+              <h2 className="font-editorial text-[3.2rem] font-medium leading-[1.02] tracking-tight text-ivory-warm sm:text-5xl">
                 {stateCopy.title}
               </h2>
-              <p className="mt-3 max-w-md text-sm leading-6 text-[#9AA5B1]">
+              <p className="mt-4 max-w-lg text-lg leading-7 text-[#C9D2D8]">
                 {welcomeGreeting || stateCopy.detail}
               </p>
             </div>
 
-            <div className="ayat-core-stage ayat-core-well relative mx-auto flex min-h-[250px] w-full max-w-[620px] items-center justify-center py-2 sm:min-h-[292px]">
-              <div className="relative z-10 w-full">
-                {visualMode === 'portrait' || visualMode === 'compact' ? (
-                  <CompanionPortrait
-                    name="AYAT"
-                    mood={companionMood ?? 'caring'}
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    reducedMotion={appearance.reducedMotion || visualMode === 'compact'}
-                    compact={visualMode === 'compact'}
-                  />
-                ) : visualMode === 'wireframe' ? (
-                  <WireframeAvatar
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={300}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
-                ) : visualMode === 'vxe3d' ? (
-                  <VxeCore3D
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={300}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
-                ) : (
-                  <div className="flex justify-center">
-                    <VxeOrb
-                      voiceState={voiceState}
-                      audioLevel={audioLevel}
-                      appearance={appearance}
-                      size={250}
-                      companionMood={companionMood}
-                      telemetry={coreTelemetry}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ivory-warm/[0.07] pt-4">
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Voice control row */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button size="sm" variant="secondary" onClick={() => onNavigate('conversation')}>
                   <MessageSquare className="h-3.5 w-3.5 text-gold-champagne" />
                   <span>Open conversation</span>
@@ -279,6 +255,10 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 <Button size="sm" variant="outline" onClick={() => onNavigate('voice-lab')}>
                   <Mic className="h-3.5 w-3.5" />
                   <span>Voice laboratory</span>
+                </Button>
+                <Button size="sm" variant={isStreaming ? 'danger' : 'ghost'} onClick={onTriggerBargeIn}>
+                  <Square className="h-3 w-3 text-amber-300" />
+                  <span>{isStreaming ? 'Stop response' : 'Interrupt TTS'}</span>
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -305,258 +285,248 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 ))}
               </div>
             </div>
+
+            {/* Orb hero surface */}
+            <div className="relative min-h-[320px] sm:min-h-[400px] flex items-center justify-center">
+              <div className="relative z-10 w-full max-w-[640px] mx-auto">
+                {visualMode === 'portrait' || visualMode === 'compact' ? (
+                  <CompanionPortrait
+                    name="AYAT"
+                    mood={companionMood ?? 'caring'}
+                    voiceState={voiceState}
+                    audioLevel={audioLevel}
+                    reducedMotion={appearance.reducedMotion || visualMode === 'compact'}
+                    compact={visualMode === 'compact'}
+                  />
+                ) : visualMode === 'wireframe' ? (
+                  <WireframeAvatar
+                    voiceState={voiceState}
+                    audioLevel={audioLevel}
+                    appearance={appearance}
+                    height={340}
+                    companionMood={companionMood}
+                    telemetry={coreTelemetry}
+                  />
+                ) : visualMode === 'vxe3d' ? (
+                  <VxeCore3D
+                    voiceState={voiceState}
+                    audioLevel={audioLevel}
+                    appearance={appearance}
+                    height={340}
+                    companionMood={companionMood}
+                    telemetry={coreTelemetry}
+                  />
+                ) : (
+                  <div className="flex justify-center">
+                    <VxeOrb
+                      voiceState={voiceState}
+                      audioLevel={audioLevel}
+                      appearance={appearance}
+                      size={260}
+                      companionMood={companionMood}
+                      telemetry={coreTelemetry}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div className="min-w-0 border-t border-ivory-warm/[0.07] bg-black/10 px-4 py-5 sm:px-6 xl:border-s xl:border-t-0">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[12px] text-gold-champagne">Live session</p>
-                <h2 className="mt-1 text-base font-semibold text-ivory-warm">Talk to AYAT</h2>
-              </div>
-              <StatusToneText tone={isStreaming ? 'info' : 'muted'}>
-                {isStreaming ? 'Responding' : 'Ready'}
-              </StatusToneText>
-            </div>
-
-            <div className="mt-4 flex min-h-[196px] flex-col gap-2.5">
-              {recentMessages.length > 0 ? (
-                recentMessages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={
-                      message.role === 'user'
-                        ? 'ms-5 rounded-xl border border-gold-champagne/18 bg-gold-champagne/[0.08] px-3.5 py-3'
-                        : 'me-3 rounded-xl border border-ivory-warm/[0.07] bg-[#182124]/85 px-3.5 py-3'
-                    }
-                  >
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[#7E8B97]">
-                      <span>{message.role === 'user' ? 'You' : message.role === 'assistant' ? 'AYAT' : 'System'}</span>
-                      <span className="truncate font-mono">{message.providerUsed ?? message.language ?? 'Live session'}</span>
-                    </div>
-                    {message.content ? (
-                      <BidiText
-                        text={message.content}
-                        languageHint={message.language}
-                        className="text-sm leading-6 text-[#E7E1D4]"
-                      />
-                    ) : (
-                      <div className="flex items-center gap-2 text-sm text-[#9AA5B1]">
-                        <span className="ayat-thinking-dots"><i /><i /><i /></span>
-                        AYAT is thinking
-                      </div>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <EmptyState
-                  className="flex-1 border-dashed bg-transparent py-8"
-                  icon={<MessageSquare className="h-4 w-4" />}
-                  title="Start a conversation"
-                  description="Ask a question or give AYAT a task. Messages go to the connected Python brain."
-                />
-              )}
-            </div>
-
-            <form onSubmit={handleSubmit} className="ayat-composer mt-4 p-2.5">
-              <textarea
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    const content = draft.trim();
-                    if (content && !isStreaming) {
-                      onSendMessage(content, language);
-                      setDraft('');
-                    }
-                  }
-                }}
-                rows={2}
-                dir="auto"
-                aria-label="Message AYAT"
-                placeholder="Write in Hinglish, Hindi, or English…"
-                className="max-h-32 min-h-[54px] w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-ivory-warm outline-none placeholder:text-[#65747B]"
+          {/* Right rail: live voice visualizer + mini-metrics */}
+          <div className="space-y-5">
+            <Panel id="cc-voice" className="min-w-0 overflow-hidden">
+              <PanelHeader
+                title={<span className="inline-flex items-center gap-2"><Mic className="h-4 w-4 text-gold-champagne" />Voice session</span>}
+                subtitle={voiceStatus?.voice ? `Wake ${voiceStatus.voice.wakeWordEnabled ? voiceStatus.voice.wakeWordPhrase || 'Hey Ayat' : 'off'} · Audio ready` : 'Voice engine ready'}
               />
-              <div className="flex items-center justify-between gap-2 border-t border-ivory-warm/[0.07] px-1 pt-2">
-                <label className="flex items-center gap-2 text-[11px] text-[#7E8B97]">
-                  <span className="sr-only">Message language</span>
-                  <select
-                    value={language}
-                    onChange={(event) => setLanguage(event.target.value as WrittenLanguage)}
-                    className="rounded-lg border border-ivory-warm/[0.08] bg-[#141D20] px-2 py-1.5 text-[11px] text-[#C9D2D8] outline-none"
-                    aria-label="Message language"
-                  >
-                    <option value="hinglish">Hinglish</option>
-                    <option value="hindi">Hindi</option>
-                    <option value="english">English</option>
-                    <option value="urdu">Urdu</option>
-                  </select>
-                  <span className="hidden sm:inline">Enter sends, Shift+Enter adds a line</span>
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {isStreaming && onCancelChatStream ? (
-                    <Button type="button" size="sm" variant="outline" onClick={onCancelChatStream}>
-                      Stop
-                    </Button>
-                  ) : null}
-                  <Button type="submit" size="sm" variant="primary" disabled={!canSend}>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Send</span>
-                  </Button>
+              <div className="p-5 space-y-4">
+                <VoiceVisualizer
+                  voiceState={voiceState}
+                  audioLevel={audioLevel}
+                  appearance={appearance}
+                  height={96}
+                  bars={44}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-mono text-[#9AA5B1]">
+                    {voiceState.toUpperCase()}
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-ivory-warm">
+                    {Math.round(audioLevel * 100)}% level
+                  </span>
                 </div>
               </div>
-            </form>
-            {!isConnected && (
-              <p className="mt-2 text-[11px] leading-5 text-amber-200/80">
-                Preview mode. Connect your Mode A AYAT host to use the local brain, memory, microphone, and desktop capabilities.
-              </p>
-            )}
+            </Panel>
+
+            <MetricStrip className="grid grid-cols-1 gap-3">
+              <MetricItem
+                label="Providers live"
+                value={<>{configuredCloud}<span className="ms-1 text-base text-[#65747B]">/ {selectedProviders}</span></>}
+                hint="Server-side provider credentials"
+                icon={<Cpu className="h-4 w-4 text-gold-champagne" />}
+                onClick={() => onNavigate('provider-hub')}
+              />
+              <MetricItem
+                label="Active tasks"
+                value={<>{runningTasks}<span className="ms-1 text-base text-[#65747B]">/ {tasks.length}</span></>}
+                hint={worker?.running ? 'Worker loop active' : 'Worker idle'}
+                icon={<Activity className="h-4 w-4 text-emerald-300" />}
+                onClick={() => onNavigate('task-center')}
+              />
+              <MetricItem
+                label="Needs approval"
+                value={pendingApprovals.length}
+                hint="Consequential actions stay gated"
+                icon={<ShieldAlert className="h-4 w-4 text-amber-300" />}
+                onClick={() => onNavigate('permissions-security')}
+              />
+            </MetricStrip>
           </div>
         </div>
       </section>
 
-      <AgentVoiceDock
-        voiceState={voiceState}
-        audioLevel={audioLevel}
-        appearance={appearance}
-        voiceStatus={voiceStatus}
-        onTriggerBargeIn={onTriggerBargeIn}
-        onSetVoiceState={props.onSetVoiceState}
-      />
-
-      <MetricStrip>
-        <MetricItem
-          label="Providers configured"
-          value={<>{configuredCloud}<span className="ms-1 text-base text-[#65747B]">/ {selectedProviders}</span></>}
-          hint="Server-side provider credentials"
-          icon={<Cpu className="h-4 w-4 text-gold-champagne" />}
-          onClick={() => onNavigate('provider-hub')}
-        />
-        <MetricItem
-          label="Active tasks"
-          value={<>{runningTasks}<span className="ms-1 text-base text-[#65747B]">/ {tasks.length}</span></>}
-          hint={worker?.running ? 'Worker loop active' : 'Worker idle'}
-          icon={<Activity className="h-4 w-4 text-emerald-300" />}
-          onClick={() => onNavigate('task-center')}
-        />
-        <MetricItem
-          label="Needs your approval"
-          value={pendingApprovals.length}
-          hint="Consequential actions stay gated"
-          icon={<ShieldAlert className="h-4 w-4 text-amber-300" />}
-          onClick={() => onNavigate('permissions-security')}
-        />
-        <MetricItem
-          label="Specification progress"
-          value={<>{completedPhases + implementedPhases}<span className="ms-1 text-base text-[#65747B]">/ 92</span></>}
-          hint={`${completedPhases} verified, ${implementedPhases} in progress`}
-          icon={<Zap className="h-4 w-4 text-gold-champagne" />}
-          onClick={() => onNavigate('phase-tracker')}
-        />
-      </MetricStrip>
-
-      {capabilities.length > 0 && (
-        <Panel id="cc-conversation" className="px-4 py-3.5">
-          <div className="mb-2.5 flex items-center justify-between gap-3">
-            <div className="text-sm font-medium text-ivory-warm">Runtime capabilities</div>
-            <span className="text-[11px] text-[#65747B]">Live capability registry</span>
+      {/* Conversation Panel */}
+      <section className="relative overflow-hidden rounded-3xl border border-ivory-warm/[0.08] bg-[#0A0D0F]/60 p-6 sm:p-8 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+        <div className="ayat-stage-rule absolute -top-1 left-0 right-0 h-[1px]" aria-hidden="true" />
+        <div className="flex items-center justify-between gap-3 mb-5">
+          <div>
+            <p className="text-[11px] text-gold-champagne font-mono uppercase tracking-wider">Live session</p>
+            <h2 className="mt-0.5 text-base font-semibold text-ivory-warm">Talk to AYAT</h2>
           </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-2">
-            {capabilities.slice(0, 8).map((capability) => (
-              <div key={capability.id} title={capability.detail} className="flex items-center gap-2 text-[12px]">
-                <span className="text-[#C9D2D8]">{capability.label}</span>
-                <StatusToneText
-                  tone={
-                    capability.status === 'live_available'
-                      ? 'healthy'
-                      : capability.status === 'configured_unverified' || capability.status === 'requires_windows_local_host'
-                        ? 'warning'
-                        : 'danger'
-                  }
-                >
-                  {capability.status === 'live_available'
-                    ? 'Live'
-                    : capability.status === 'configured_unverified'
-                      ? 'Configured'
-                      : capability.status === 'requires_windows_local_host'
-                        ? 'Mode A'
-                        : 'Unavailable'}
-                </StatusToneText>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      )}
+          <StatusToneText tone={isStreaming ? 'info' : 'muted'}>
+            {isStreaming ? 'Responding' : 'Ready'}
+          </StatusToneText>
+        </div>
 
-      <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.92fr)]">
-        <Panel id="cc-health" className="min-w-0 overflow-hidden">
-          <PanelHeader
-            title={<span className="inline-flex items-center gap-2"><Activity className="h-4 w-4 text-emerald-300" />Your work</span>}
-            subtitle="Tasks tracked by the AYAT runtime"
-            action={
-              <Button size="sm" variant="ghost" onClick={() => onNavigate('task-center')}>
-                <span>View all</span><ArrowUpRight className="h-3.5 w-3.5" />
-              </Button>
-            }
-          />
-          <div className="space-y-2 p-4">
-            {tasks.length > 0 ? tasks.slice(0, 4).map((task) => (
-              <div key={task.id} className="rounded-xl border border-ivory-warm/[0.07] bg-[#0D1416]/80 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-ivory-warm">{task.title}</div>
-                    <div className="mt-1 truncate text-[11px] text-[#7E8B97]">{task.checkpoint}</div>
+        <div className="mt-4 flex min-h-[200px] flex-col gap-2.5">
+          {recentMessages.length > 0 ? (
+            recentMessages.map((message) => (
+              <div
+                key={message.id}
+                className={
+                  message.role === 'user'
+                    ? 'ms-4 rounded-xl border border-gold-champagne/20 bg-gold-champagne/[0.08] px-4 py-3.5 shadow-[0_0_15px_rgba(197,164,109,0.15)]'
+                    : 'me-4 rounded-xl border border-ivory-warm/[0.07] bg-[#182124]/70 px-4 py-3.5 backdrop-blur-sm'
+                }
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[#7E8B97]">
+                  <span>{message.role === 'user' ? 'You' : message.role === 'assistant' ? 'AYAT' : 'System'}</span>
+                  <span className="truncate font-mono">{message.providerUsed ?? message.language ?? 'Live session'}</span>
+                </div>
+                {message.content ? (
+                  <BidiText
+                    text={message.content}
+                    languageHint={message.language}
+                    className="text-sm leading-7 text-[#E7E1D4]"
+                  />
+                ) : (
+                  <div className="flex items-center gap-2 text-sm text-[#9AA5B1]">
+                    <span className="ayat-thinking-dots"><i /><i /><i /></span>
+                    AYAT is thinking
                   </div>
-                  <StatusToneText tone={task.state === 'running' ? 'healthy' : task.state === 'failed' ? 'danger' : 'info'}>
-                    {task.state.replace(/_/g, ' ')}
+                )}
+              </div>
+            ))
+          ) : (
+            <EmptyState
+              className="border-dashed bg-transparent py-10"
+              icon={<MessageSquare className="h-5 w-5" />}
+              title="Start a conversation"
+              description="Ask a question or give AYAT a task. Messages go to the connected Python brain."
+            />
+          )}
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-6 rounded-xl border border-ivory-warm/[0.10] bg-[#0A0D0F]/60 p-2.5 backdrop-blur-md shadow-lg">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                const content = draft.trim();
+                if (content && !isStreaming) {
+                  onSendMessage(content, language);
+                  setDraft('');
+                }
+              }
+            }}
+            rows={2}
+            dir="auto"
+            aria-label="Message AYAT"
+            placeholder="Write in Hinglish, Hindi, or English…"
+            className="max-h-32 min-h-[54px] w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-ivory-warm outline-none placeholder:text-[#65747B]"
+          />
+          <div className="flex items-center justify-between gap-2 border-t border-ivory-warm/[0.07] px-2 pt-2">
+            <label className="flex items-center gap-2 text-[11px] text-[#7E8B97]">
+              <span className="sr-only">Message language</span>
+              <select
+                value={language}
+                onChange={(event) => setLanguage(event.target.value as WrittenLanguage)}
+                className="rounded-lg border border-ivory-warm/[0.08] bg-[#141D20] px-2 py-1.5 text-[11px] text-[#C9D2D8] outline-none"
+                aria-label="Message language"
+              >
+                <option value="hinglish">Hinglish</option>
+                <option value="hindi">Hindi</option>
+                <option value="english">English</option>
+                <option value="urdu">Urdu</option>
+              </select>
+              <span className="hidden sm:inline">Enter sends · Shift+Enter adds a line</span>
+            </label>
+            <div className="flex items-center gap-1.5">
+              {isStreaming && onCancelChatStream ? (
+                <Button type="button" size="sm" variant="outline" onClick={onCancelChatStream}>
+                  Stop
+                </Button>
+              ) : null}
+              <Button type="submit" size="sm" variant="primary" disabled={!canSend}>
+                <Send className="h-3.5 w-3.5" />
+                <span>Send</span>
+              </Button>
+            </div>
+          </div>
+        </form>
+        {!isConnected && (
+          <p className="mt-3 text-[11px] leading-5 text-amber-200/80">
+            Preview mode. Connect your Mode A AYAT host to use the local brain, memory, microphone, and desktop capabilities.
+          </p>
+        )}
+      </section>
+
+      {/* Capabilities & Activity Strip */}
+      <section className="grid min-w-0 grid-cols-1 lg:grid-cols-2 gap-6">
+        {capabilities.length > 0 && (
+          <Panel id="cc-capabilities" className="min-w-0 overflow-hidden">
+            <PanelHeader
+              title={<span className="inline-flex items-center gap-2"><Sparkles className="h-4 w-4 text-gold-champagne" />Runtime capabilities</span>}
+              subtitle="Live capability registry"
+            />
+            <div className="p-4 space-y-2">
+              {capabilities.slice(0, 8).map((capability) => (
+                <div key={capability.id} title={capability.detail} className="flex items-center gap-3 rounded-lg bg-[#141D20]/50 border border-ivory-warm/[0.06] px-3 py-2 text-[12px] hover:bg-ivory-warm/[0.05] transition-colors">
+                  <span className="text-[#C9D2D8]">{capability.label}</span>
+                  <StatusToneText
+                    tone={
+                      capability.status === 'live_available'
+                        ? 'healthy'
+                        : capability.status === 'configured_unverified' || capability.status === 'requires_windows_local_host'
+                          ? 'warning'
+                          : 'danger'
+                    }
+                  >
+                    {capability.status === 'live_available'
+                      ? 'Live'
+                      : capability.status === 'configured_unverified'
+                        ? 'Configured'
+                        : capability.status === 'requires_windows_local_host'
+                          ? 'Mode A'
+                          : 'Unavailable'}
                   </StatusToneText>
                 </div>
-                <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.07]">
-                  <div className="h-full rounded-full bg-gold-champagne" style={{ width: Math.max(0, Math.min(100, task.progress)) + '%' }} />
-                </div>
-              </div>
-            )) : (
-              <EmptyState
-                className="border-0 bg-transparent py-7"
-                title="Nothing running yet"
-                description="Create a task to see its real checkpoints and execution state here."
-                action={
-                  <Button size="sm" variant="outline" onClick={() => onNavigate('task-center')}>
-                    Open task center
-                  </Button>
-                }
-              />
-            )}
-          </div>
-        </Panel>
-
-        <Panel id="cc-work" className="min-w-0 overflow-hidden">
-          <PanelHeader
-            title={<span className="inline-flex items-center gap-2"><ShieldAlert className="h-4 w-4 text-amber-300" />Attention</span>}
-            subtitle="Actions waiting for your decision"
-            action={<StatusToneText tone={pendingApprovals.length > 0 ? 'warning' : 'muted'}>{pendingApprovals.length} pending</StatusToneText>}
-          />
-          <div className="space-y-2 p-4">
-            {pendingApprovals.length > 0 ? pendingApprovals.slice(0, 3).map((approval) => (
-              <div key={approval.id} className="rounded-xl border border-amber-300/15 bg-amber-300/[0.035] p-3">
-                <div className="flex items-center gap-2 text-sm font-medium text-ivory-warm">
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span className="truncate">{approval.title}</span>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-[12px] leading-5 text-[#9AA5B1]">{approval.description}</p>
-                <Button size="sm" variant="secondary" className="mt-3" onClick={() => onReviewApproval(approval)}>
-                  Review request
-                </Button>
-              </div>
-            )) : (
-              <EmptyState
-                className="border-0 bg-transparent py-7"
-                title="Nothing needs approval"
-                description="External actions and sensitive operations remain behind the approval gate."
-              />
-            )}
-          </div>
-        </Panel>
+              ))}
+            </div>
+          </Panel>
+        )}
 
         <Panel id="cc-attention" className="min-w-0 overflow-hidden">
           <PanelHeader
@@ -566,7 +536,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
           />
           <div className="space-y-2 p-4">
             {recentEvents.length > 0 ? recentEvents.map((event) => (
-              <div key={event.eventId} className="flex min-w-0 items-start gap-2.5 border-b border-ivory-warm/[0.055] pb-2 last:border-0 last:pb-0">
+              <div key={event.eventId} className="flex min-w-0 items-start gap-2.5 border-b border-ivory-warm/[0.05] pb-2 last:border-0 last:pb-0">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-[2px] bg-gold-champagne" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[12px] font-medium text-[#C9D2D8]">{event.type}</div>
@@ -587,40 +557,58 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
         </Panel>
       </section>
 
-      <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+      {/* Telemetry Charts */}
+      <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
         <LiveEventActivityChart events={events} />
         <PhaseSpecDistributionChart phases={livePhases} />
       </section>
 
-      <section className="grid grid-cols-1 gap-4 rounded-2xl border border-ivory-warm/[0.07] bg-surface p-4 sm:grid-cols-3 sm:items-center">
-        <div className="flex items-center gap-2.5">
-          <HardDrive className="h-4 w-4 text-gold-champagne" />
-          <div>
-            <div className="text-[11px] text-[#7E8B97]">Host runtime</div>
-            <div className="mt-0.5 text-sm text-[#E7E1D4] tabular-nums">
-              {systemMetrics ? `${Math.round(systemMetrics.cpuPercent)}% CPU · ${systemMetrics.ramUsedGb}/${systemMetrics.ramTotalGb} GB RAM` : 'Telemetry unavailable'}
+      {/* System Telemetry Footer */}
+      <section className="grid min-w-0 grid-cols-1 gap-6 rounded-3xl border border-ivory-warm/[0.08] bg-[#0A0D0F]/60 p-6 sm:p-8 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] sm:grid-cols-3 sm:items-center">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <HardDrive className="h-4 w-4 text-gold-champagne shrink-0" />
+          <div className="sm:order-1 flex items-center gap-2.5">
+            <div>
+              <div className="text-[11px] text-[#7E8B97] uppercase tracking-wider">Host runtime</div>
+              <div className="mt-0.5 text-sm text-[#E7E1D4] tabular-nums">
+                {systemMetrics ? `${Math.round(systemMetrics.cpuPercent)}% CPU · ${systemMetrics.ramUsedGb}/${systemMetrics.ramTotalGb} GB RAM` : 'Telemetry unavailable'}
+              </div>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Radio className="h-4 w-4 text-gold-champagne" />
-          <div>
-            <div className="text-[11px] text-[#7E8B97]">Python authority</div>
-            <div className="mt-0.5 text-sm text-[#E7E1D4] font-mono tabular-nums">
-              PID {currentPythonPid ?? '—'} · SQLite v{systemHealth?.schemaVersion ?? '—'} · {connectionMode}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <Radio className="h-4 w-4 text-gold-champagne shrink-0" />
+          <div className="sm:order-1 flex items-center gap-2.5">
+            <div>
+              <div className="text-[11px] text-[#7E8B97] uppercase tracking-wider">Python authority</div>
+              <div className="mt-0.5 text-sm text-[#E7E1D4] font-mono tabular-nums">
+                PID {currentPythonPid ?? '—'} · SQLite v{systemHealth?.schemaVersion ?? '—'} · {connectionMode}
+              </div>
             </div>
           </div>
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <div>
-            <div className="text-[11px] text-[#7E8B97]">Host status</div>
-            <div className="mt-0.5 text-sm text-[#E7E1D4]">{isConnected ? 'Local authority connected' : 'Local authority not connected'}</div>
+            <div className="text-[11px] text-[#7E8B97] uppercase tracking-wider">Host status</div>
+            <div className="mt-0.5 text-sm text-[#E7E1D4]">
+              {isConnected ? 'Local authority connected' : 'Local authority not connected'}
+            </div>
           </div>
           <Button size="sm" variant="outline" onClick={() => onNavigate('hardware-system')}>
             Diagnostics <ArrowUpRight className="h-3.5 w-3.5" />
           </Button>
         </div>
       </section>
+
+      <AgentVoiceDock
+        voiceState={voiceState}
+        audioLevel={audioLevel}
+        appearance={appearance}
+        voiceStatus={voiceStatus}
+        onTriggerBargeIn={onTriggerBargeIn}
+        onSetVoiceState={props.onSetVoiceState}
+      />
     </div>
   );
 }
+
