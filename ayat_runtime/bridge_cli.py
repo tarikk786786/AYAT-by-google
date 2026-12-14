@@ -1256,6 +1256,54 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         _write_audit(rt, "factory", "factory.release_decided", {"id": payload.get("id"), "ok": res.get("ok")})
         return res
 
+    # --- BOUNDED INFERENCE (single Python authority) ---
+    # The gateway's POST /api/providers/infer delegates here so routing,
+    # failover, circuit breakers and token accounting live in ONE place
+    # (the Python brain), per blueprint CORE-001/BRAIN-01. The gateway
+    # keeps only input validation + the control-plane gate, then maps
+    # this result back to its original response contract.
+    if op == "brain.infer_bounded":
+        prompt = str(payload.get("prompt") or "")
+        if not prompt.strip():
+            return {"ok": False, "status": "invalid", "error": "prompt is required.", "attemptedProviders": []}
+        system_prompt = str(payload.get("systemPrompt") or "You are AYAT, a concise personal AI assistant.")
+        task = str(payload.get("task") or "conversation")
+        intent_map = {"fast_conversation": "conversation", "research": "research", "task_planning": "task_planning"}
+        intent = intent_map.get(task, task)
+        res = rt.llm_router.generate(
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": prompt}],
+            preferred_provider=payload.get("preferredProvider"),
+            intent=intent,
+            timeout_s=min(float(payload.get("timeoutSeconds") or 25.0), 30.0),
+        )
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "status": res.get("status", "error"),
+                "error": res.get("error", "Inference failed."),
+                "attemptedProviders": res.get("attemptedProviders") or [],
+            }
+        usage = res.get("usage") or {}
+        total_tokens = usage.get("totalTokens")
+        if total_tokens is None:
+            total_tokens = int(usage.get("promptTokens") or 0) + int(usage.get("completionTokens") or 0)
+        spec = (rt.llm_router.provider_summary() or [])
+        provider_name = next(
+            (row.get("label") for row in spec if row.get("id") == res.get("providerId")),
+            str(res.get("providerId") or "unknown"),
+        )
+        return {
+            "ok": True,
+            "providerId": res.get("providerId"),
+            "providerName": provider_name,
+            "model": res.get("model"),
+            "output": str(res.get("reply") or ""),
+            "latencyMs": res.get("latencyMs"),
+            "estimatedTokens": int(total_tokens or 0),
+            "attemptedProviders": res.get("attemptedProviders") or [],
+        }
+
     return {"ok": False, "error": f'Unknown bridge op "{op}"'}
 
 

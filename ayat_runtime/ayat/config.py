@@ -26,6 +26,46 @@ def resolve_wake_word_phrase(raw: Optional[str]) -> str:
     return phrase
 
 
+def _load_repo_dotenv() -> None:
+    """Load the repo-root .env into os.environ (existing values win).
+
+    The Node gateway loads .env via dotenv, but the supervised Python
+    daemon is spawned with a snapshot of the gateway's environment; when
+    the gateway itself was started without that env (IDE preview, PM2,
+    shortcut), AYAT_WHISPER_MODEL_PATH and friends never reached Python
+    and local STT/TTS silently reported not_configured. Loading here makes
+    the daemon self-sufficient regardless of launch path. Uses python-dotenv
+    when available; falls back to a minimal KEY=value parser (no deps).
+    """
+    try:
+        from dotenv import load_dotenv  # type: ignore[import-not-found]
+    except Exception:
+        load_dotenv = None  # type: ignore[assignment]
+    # ayat/config.py -> ayat/ -> ayat_runtime/ -> repo root holds .env
+    repo_root = Path(__file__).resolve().parents[2]
+    env_path = repo_root / ".env"
+    if not env_path.is_file():
+        return
+    if load_dotenv is not None:
+        try:
+            load_dotenv(env_path, override=False)
+            return
+        except Exception:
+            pass
+    try:
+        for raw in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except OSError:
+        pass
+
+
 def validate_spoken_language(candidate: str) -> tuple[bool, str, Optional[str]]:
     """Enforces AYAT's mandatory spoken-language contract: Hinglish and Urdu only."""
     clean = (candidate or "").strip().lower()
@@ -47,8 +87,8 @@ class AyatConfig:
     data_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data"))
     db_path: Path = field(default_factory=lambda: Path("ayat_runtime/data/ayat.sqlite3"))
     backup_dir: Path = field(default_factory=lambda: Path("ayat_runtime/data/backups"))
-    default_llm_provider: str = "ollama"
-    default_llm_model: str = "qwen2.5:3b"
+    default_llm_provider: str = "gemini"
+    default_llm_model: str = "gemini-2.5-flash"
     local_only_mode: bool = True
     default_tts_provider: str = "piper_urdu"
     default_language_mode: str = "hinglish"
@@ -71,6 +111,8 @@ class AyatConfig:
 
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "AyatConfig":
+        if env is None:
+            _load_repo_dotenv()
         src = env if env is not None else os.environ
         data_dir = Path(src.get("AYAT_DATA_DIR", "ayat_runtime/data"))
         db_path = Path(src.get("AYAT_DB_PATH", str(data_dir / "ayat.sqlite3")))
@@ -87,8 +129,8 @@ class AyatConfig:
             data_dir=data_dir,
             db_path=db_path,
             backup_dir=backup_dir,
-            default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "ollama").strip().lower(),
-            default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "qwen2.5:3b").strip(),
+            default_llm_provider=(src.get("DEFAULT_LLM_PROVIDER") or "gemini").strip().lower(),
+            default_llm_model=(src.get("DEFAULT_LLM_MODEL") or "gemini-2.5-flash").strip(),
             local_only_mode=src.get("AYAT_LOCAL_ONLY_MODE", "true").strip().lower() not in ("0", "false", "no", "off"),
             default_tts_provider=(src.get("DEFAULT_TTS_PROVIDER") or "piper_urdu").strip().lower(),
             default_language_mode=lang,

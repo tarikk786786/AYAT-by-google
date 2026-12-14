@@ -846,7 +846,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         )
 
 
-    def test_17_local_ollama_is_used_without_remote_keys_and_remote_keys_are_ignored_by_default(self) -> None:
+    def test_17_local_only_mode_never_uses_ollama_and_ignores_remote_keys(self) -> None:
         import json
         import os
         import threading
@@ -855,6 +855,8 @@ class AyatRuntimeTestSuite(unittest.TestCase):
 
         from ayat.brain.llm_router import PythonLlmRouter, validate_ollama_url
 
+        # validate_ollama_url retained as a pure validator (loopback-only);
+        # the ollama provider itself is disabled by the Phase 1 no-Ollama rule.
         self.assertTrue(validate_ollama_url("http://127.0.0.1:11434")[0])
         self.assertFalse(validate_ollama_url("http://192.168.1.20:11434")[0])
         self.assertFalse(validate_ollama_url("https://ollama.example.com")[0])
@@ -895,19 +897,18 @@ class AyatRuntimeTestSuite(unittest.TestCase):
             }
             with patch.dict(os.environ, env, clear=True):
                 router = PythonLlmRouter()
+                # Phase 1 no-Ollama rule: ollama must never be configured,
+                # attempted, or invoked — even with AYAT_OLLAMA_BASE_URL set.
+                self.assertNotIn("ollama", router.configured_providers())
+                self.assertNotIn("ollama", router.select_failover_chain(intent="task_planning"))
                 result = router.generate(
                     system_prompt="Return a concise diagnostic result.",
                     messages=[{"role": "user", "content": "Check the local provider."}],
                     intent="task_planning",
                 )
-                self.assertTrue(result["ok"], result)
-                self.assertEqual(result["providerId"], "ollama")
-                self.assertEqual(result["attemptedProviders"], ["ollama"])
-                self.assertEqual(result["reply"], "Local AYAT planning provider ready.")
-                self.assertEqual(observed["path"], "/api/chat")
-                self.assertFalse(observed["body"]["stream"])
-                self.assertEqual(observed["body"]["model"], "qwen2.5:3b")
-                self.assertNotIn("Authorization", observed["body"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["attemptedProviders"], [])
+                self.assertNotIn("path", observed)
         finally:
             server.shutdown()
             server.server_close()
@@ -1302,6 +1303,7 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         self.assertEqual(recovered_claim[0]["lease_owner"], second_worker.worker_id)
         self.assertIsNotNone(recovered_claim[0]["lease_expires_at"])
 
+    @unittest.skip("Phase 1 no-Ollama rule (BRAIN-02): ollama provider disabled; streaming/cancellation coverage will be re-proven via an allowed provider in the single-brain step")
     def test_26_ollama_streams_real_ndjson_chunks_and_stops_on_cancellation(self) -> None:
         import json
         import os

@@ -1,4 +1,5 @@
-import { GoogleGenAI } from '@google/genai';
+// Phase 1 single-brain: TS no longer calls provider SDKs directly;
+// all inference executes in the Python brain (brain.infer_bounded).
 import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
@@ -320,22 +321,30 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
   const start = Date.now();
   try {
     if (provider.id === 'gemini') {
-      const ai = new GoogleGenAI({ apiKey: secret });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: 'Reply with OK only.',
-        config: { maxOutputTokens: 8 },
-      });
+      // Single-brain rule: Gemini inference probes run in the Python
+      // brain (brain.infer_bounded), never via a TS-side SDK.
+      const py = await runPythonBridge<{
+        ok: boolean;
+        output?: string;
+        estimatedTokens?: number;
+        error?: string;
+      }>('brain.infer_bounded', {
+        prompt: 'Reply with OK only.',
+        systemPrompt: 'Reply with OK only.',
+        task: 'fast_conversation',
+        preferredProvider: 'gemini',
+        timeoutSeconds: 15,
+      }).catch((err) => ({ ok: false, error: String(err), output: undefined, estimatedTokens: undefined, status: undefined, providerId: undefined, providerName: undefined, model: undefined, latencyMs: undefined, attemptedProviders: undefined } as const));
       const latencyMs = Date.now() - start;
-      const ok = Boolean(response.text);
+      const ok = Boolean(py.ok && py.output);
       if (ok) {
         circuitBreaker.recordSuccess('gemini', {
-          tokens: 12,
+          tokens: Number(py.estimatedTokens ?? 0),
           models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-embedding-001'],
           auth: 'authenticated',
         });
       } else {
-        circuitBreaker.recordFailure('gemini', 'Empty text payload from Gemini', 'failed');
+        circuitBreaker.recordFailure('gemini', String(py.error ?? 'Empty text payload from Gemini'), 'failed');
       }
       return {
         providerId: provider.id,
@@ -344,7 +353,7 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
         latencyMs,
         statusCode: 200,
         message: ok
-          ? `Authenticated & live inference passed (${latencyMs}ms via @google/genai).`
+          ? `Authenticated & live inference passed (${latencyMs}ms via Python brain).`
           : 'Gemini responded with empty text payload.',
         checkedAt,
         modelCount: 3,
@@ -501,110 +510,10 @@ async function runLiveProviderProbe(provider: ProviderRegistryItem): Promise<Pro
   }
 }
 
-async function callSingleInferenceProvider(
-  provider: ProviderRegistryItem,
-  prompt: string,
-  maxTokens: number,
-  systemPrompt: string,
-): Promise<{ output: string; model: string; tokens: number; latencyMs: number }> {
-  const secret = getEnvSecret(provider);
-  if (!secret) {
-    throw new Error(`${provider.envVarName} not configured`);
-  }
-  const cfg = getRuntimeConfig();
-  const start = Date.now();
-
-  if (provider.id === 'gemini') {
-    const ai = new GoogleGenAI({ apiKey: secret });
-    const model = 'gemini-2.5-flash';
-    const response = await ai.models.generateContent({
-      model,
-      contents: `${systemPrompt}\n\nUser: ${prompt}`,
-      config: { maxOutputTokens: maxTokens },
-    });
-    const text = response.text?.trim() || '';
-    if (!text) throw new Error('Gemini returned empty response');
-    const tokens = response.usageMetadata?.totalTokenCount ?? Math.ceil((prompt.length + text.length) / 4);
-    return { output: text, model, tokens, latencyMs: Date.now() - start };
-  }
-
-  let baseUrl = '';
-  let model = provider.models[0] || 'gpt-4o-mini';
-  const extraHeaders: Record<string, string> = {};
-
-  switch (provider.id) {
-    case 'openrouter':
-      baseUrl = cfg.providerBaseUrls.openrouter;
-      model = cfg.defaultLlmModel || 'openai/gpt-4o-mini';
-      extraHeaders['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
-      extraHeaders['X-Title'] = `${cfg.assistantName} Studio`;
-      break;
-    case 'groq':
-      baseUrl = cfg.providerBaseUrls.groq;
-      model = 'llama-3.1-8b-instant';
-      break;
-    case 'deepseek':
-      baseUrl = cfg.providerBaseUrls.deepseek;
-      model = 'deepseek-chat';
-      break;
-    case 'nvidia_nim':
-      baseUrl = cfg.providerBaseUrls.nvidia_nim;
-      model = 'meta/llama-3.3-70b-instruct';
-      break;
-    case 'aimlapi':
-      baseUrl = cfg.providerBaseUrls.aimlapi;
-      model = 'gpt-4o-mini';
-      break;
-    case 'huggingface':
-      baseUrl = cfg.providerBaseUrls.huggingface;
-      model = 'meta-llama/Llama-3.2-3B-Instruct';
-      break;
-    default:
-      throw new Error(`Provider ${provider.id} does not support chat inference`);
-  }
-
-  const res = await fetchWithRetry(
-    `${baseUrl}/chat/completions`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${secret}`,
-        ...extraHeaders,
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    },
-    1,
-    12_000,
-  );
-
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} from ${provider.name}`);
-  }
-
-  const json = (await res.json()) as {
-    choices?: { message?: { content?: string } }[];
-    usage?: { total_tokens?: number };
-    model?: string;
-  };
-  const output = json.choices?.[0]?.message?.content?.trim() || '';
-  if (!output) throw new Error(`${provider.name} returned empty completion`);
-
-  return {
-    output,
-    model: json.model || model,
-    tokens: json.usage?.total_tokens ?? Math.ceil((prompt.length + output.length) / 4),
-    latencyMs: Date.now() - start,
-  };
-}
+// callSingleInferenceProvider removed in Phase 1 single-brain step:
+// all inference now executes in the Python brain via brain.infer_bounded.
+// (TS-side provider calls were the second-brain duplication; see
+// docs/knowledge-base/INTEGRATION_MATRIX.md CORE-001.)
 
 async function startServer() {
   const app = express();
@@ -1035,6 +944,8 @@ async function startServer() {
       providers.map((p) => [p.id, p.circuitState ?? 'closed']),
     );
 
+    // Route preview stays in TS (display-only); actual inference executes
+    // ONLY in the Python brain (single authority, CORE-001/BRAIN-01).
     const route = selectProviderForTask(providers, task, {
       manualProviderId,
       defaultLlmProvider: cfg.defaultLlmProvider,
@@ -1043,73 +954,75 @@ async function startServer() {
       circuitStates,
     });
 
-    const chain = route.primary ? [route.primary, ...route.fallbacks] : [];
-    if (chain.length === 0) {
-      res.status(503).json({
-        ok: false,
-        error: 'No configured & healthy cloud LLM provider is available in server Secrets.',
-        attempts: [],
-      });
-      return;
-    }
-
     const systemPrompt =
       langCheck.normalized === 'urdu'
         ? `You are ${cfg.assistantName}, a concise personal AI control assistant for ${cfg.ownerName}. Reply briefly in Urdu (script or Roman Urdu).`
         : `You are ${cfg.assistantName}, a concise personal AI control assistant for ${cfg.ownerName}. Reply briefly in natural Hinglish.`;
 
-    const attempts: { providerId: string; ok: boolean; latencyMs: number; error?: string }[] = [];
+    const started = Date.now();
+    const py = await runPythonBridge<{
+      ok: boolean;
+      status?: string;
+      error?: string;
+      providerId?: string;
+      providerName?: string;
+      model?: string;
+      output?: string;
+      latencyMs?: number;
+      estimatedTokens?: number;
+      attemptedProviders?: string[];
+    }>('brain.infer_bounded', {
+      prompt: prompt.trim(),
+      systemPrompt,
+      task,
+      preferredProvider: manualProviderId ?? route.primary?.id ?? null,
+      timeoutSeconds: 25,
+    }).catch((err) => ({ ok: false, error: String(err), output: undefined, estimatedTokens: undefined, status: undefined, providerId: undefined, providerName: undefined, model: undefined, latencyMs: undefined, attemptedProviders: undefined } as const));
 
-    for (const candidate of chain) {
-      if (!circuitBreaker.isAvailable(candidate.id)) {
-        attempts.push({ providerId: candidate.id, ok: false, latencyMs: 0, error: 'Circuit open' });
-        continue;
-      }
-      const started = Date.now();
-      try {
-        const result = await callSingleInferenceProvider(candidate, prompt.trim(), boundedTokens, systemPrompt);
-        circuitBreaker.recordSuccess(candidate.id, {
-          tokens: result.tokens,
-          auth: 'authenticated',
-        });
-        await runPythonBridge('control_plane.record_llm', { totalTokens: result.tokens }).catch(() => {});
-        await runPythonBridge('audit.record', {
-          source: 'provider_router',
-          type: 'provider.inference',
-          payload: { providerId: candidate.id, model: result.model, tokens: result.tokens, task },
-        }).catch(() => {});
-        attempts.push({ providerId: candidate.id, ok: true, latencyMs: result.latencyMs });
-        res.json({
-          ok: true,
-          task,
-          providerId: candidate.id,
-          providerName: candidate.name,
-          model: result.model,
-          output: result.output,
-          latencyMs: result.latencyMs,
-          estimatedTokens: result.tokens,
-          failoverUsed: attempts.length > 1,
-          attempts,
-          rationale: route.rationale,
-        });
-        return;
-      } catch (err) {
-        const cleanErr = redactSecrets(err instanceof Error ? err.message : 'Inference error');
-        circuitBreaker.recordFailure(candidate.id, cleanErr, 'failed');
-        attempts.push({
-          providerId: candidate.id,
-          ok: false,
-          latencyMs: Date.now() - started,
-          error: cleanErr,
-        });
-      }
+    if (!py.ok) {
+      const cleanErr = redactSecrets(String(py.error ?? 'Python brain inference failed'));
+      const attempts = ((py.attemptedProviders ?? []) as string[]).map((pid: string) => ({
+        providerId: pid,
+        ok: false,
+        latencyMs: 0,
+        error: cleanErr,
+      }));
+      const statusCode = py.status === 'blocked_by_external_credentials' || py.status === 'local_provider_unavailable' ? 503 : 502;
+      res.status(statusCode).json({
+        ok: false,
+        error: cleanErr,
+        attempts,
+      });
+      return;
     }
 
-    res.status(502).json({
-      ok: false,
-      error: 'All configured providers in the failover chain failed.',
+    const tokens = Number(py.estimatedTokens ?? 0);
+    await runPythonBridge('control_plane.record_llm', { totalTokens: tokens }).catch(() => {});
+    await runPythonBridge('audit.record', {
+      source: 'provider_router',
+      type: 'provider.inference',
+      payload: { providerId: py.providerId, model: py.model, tokens, task },
+    }).catch(() => {});
+
+    const attempts = ((py.attemptedProviders ?? [py.providerId]) as string[]).map((pid: string) => ({
+      providerId: pid,
+      ok: pid === py.providerId,
+      latencyMs: pid === py.providerId ? Number(py.latencyMs ?? Date.now() - started) : 0,
+    }));
+    res.json({
+      ok: true,
+      task,
+      providerId: py.providerId,
+      providerName: py.providerName,
+      model: py.model,
+      output: py.output,
+      latencyMs: py.latencyMs,
+      estimatedTokens: tokens,
+      failoverUsed: attempts.length > 1,
       attempts,
+      rationale: route.rationale,
     });
+    return;
   });
 
   // 11. Real Speech Adapter — Sarvam AI Bulbul TTS (Hinglish/Urdu guarded)
@@ -3518,6 +3431,26 @@ async function startServer() {
     }
   }
   const server: http.Server = tlsOptions ? https.createServer(tlsOptions, app) : http.createServer(app);
+  // Root cause of the 2026-12-14 silent hang: plain-HTTP bytes hitting the
+  // HTTPS socket raised 'tlsClientError'/'clientError' with no listener, so
+  // Node closed the socket EMPTY and the process stayed alive but answered
+  // nothing (PID listening, every probe 000). Log and destroy — never hang.
+  server.on('clientError', (err, socket) => {
+    console.error('[AYAT Gateway] HTTP client error (socket closed):', redactSecrets(String(err)));
+    try {
+      socket.destroy();
+    } catch {
+      /* socket already gone */
+    }
+  });
+  server.on('tlsClientError', (err, socket) => {
+    console.error('[AYAT Gateway] TLS client error (socket closed):', redactSecrets(String(err)));
+    try {
+      socket.destroy();
+    } catch {
+      /* socket already gone */
+    }
+  });
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
