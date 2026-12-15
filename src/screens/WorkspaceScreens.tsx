@@ -1,5 +1,4 @@
-import '@xyflow/react/dist/style.css';
-import { Background, Controls, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import type { Edge, Node } from '@xyflow/react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -17,9 +16,7 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { AyatTerminal } from '../components/AyatTerminal.tsx';
-import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
+import { lazy, useMemo, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -40,6 +37,14 @@ import type {
   ToolExecutionHistoryItem,
   WorkerStatusPayload,
 } from '../types/ayat.ts';
+
+const TaskWorkflowGraph = lazy(() => import('../components/TaskWorkflowGraph.tsx'));
+const AyatTerminal = lazy(() =>
+  import('../components/AyatTerminal.tsx').then((m) => ({ default: m.AyatTerminal })),
+);
+const MonacoCodePanel = lazy(() =>
+  import('../components/MonacoCodePanel.tsx').then((m) => ({ default: m.MonacoCodePanel })),
+);
 
 // =========================================================================
 // 1. TOOLS & MCP WORKSPACE (Live Python Tools + Monaco Args + History + Probe)
@@ -780,10 +785,7 @@ export function TaskCenterScreen({
               action={<StatusToneText tone="info">XYFLOW LIVE</StatusToneText>}
             />
             <div className="h-[265px] w-full bg-[#0B0F10]">
-              <ReactFlow nodes={nodes} edges={edges} fitView>
-                <Background color="#1D2B29" gap={18} />
-                <Controls showInteractive={false} />
-              </ReactFlow>
+              <TaskWorkflowGraph nodes={nodes} edges={edges} />
             </div>
           </Panel>
 

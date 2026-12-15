@@ -1,5 +1,5 @@
 import { Cpu, Heart, Info, Monitor, ShieldCheck, Sparkles, Tv } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -9,7 +9,6 @@ import {
   StatusToneText,
   TextInput,
 } from '../components/ui/Primitives.tsx';
-import { VxeCore3D } from '../components/VxeCore3D.tsx';
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import type { CompanionProfilePreset, CompanionStateData } from '../lib/ayatClient.ts';
@@ -22,6 +21,10 @@ import type {
   SystemMetricsSnapshot,
   VoiceState,
 } from '../types/ayat.ts';
+
+const VxeCore3D = lazy(() =>
+  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
+);
 
 const DEFAULT_20_EMOTIONS = [
   'happy',

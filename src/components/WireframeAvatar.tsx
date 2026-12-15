@@ -68,7 +68,13 @@ export function WireframeAvatar(props: WireframeAvatarProps) {
     let disposed = false;
     let raf = 0;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    } catch {
+      setFailed(true);
+      return;
+    }
     if (detectSoftwareGl(renderer.getContext())) {
       renderer.dispose();
       setFailed(true);

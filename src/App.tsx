@@ -2,7 +2,6 @@ import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApprovalModal } from './components/ApprovalModal.tsx';
-import { BootSequence } from './components/hud/BootSequence.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
@@ -10,9 +9,6 @@ import { CopilotDrawer } from './components/CopilotDrawer.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
 import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
 
-const HUDStage = lazy(() =>
-  import('./components/hud/HUDStage.tsx').then((m) => ({ default: m.HUDStage })),
-);
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
 import { NAV_ITEMS } from './components/Sidebar.tsx';
 import {
@@ -93,56 +89,8 @@ import {
 import type { DynamicAppConfig, EnvVariableReportRow } from './lib/providerEngine.ts';
 import { CommandCenterScreen } from './screens/CommandCenterScreen.tsx';
 import { ConversationScreen } from './screens/ConversationScreen.tsx';
-import {
-  AppearanceStudioScreen,
-  CompanionAvatarScreen,
-  HardwareSystemScreen,
-  MediaDisplayScreen,
-} from './screens/ExperienceScreens.tsx';
-import {
-  AuditLogsScreen,
-  BrowserAutomationScreen,
-  MultiDisplayScreen,
-  NotificationsSchedulerScreen,
-} from './screens/NewFeatureScreens.tsx';
-const BackupRecoveryScreen = lazy(() =>
-  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.BackupRecoveryScreen })),
-);
-const DailyIntelligenceScreen = lazy(() =>
-  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DailyIntelligenceScreen })),
-);
-const DeveloperWorkforceScreen = lazy(() =>
-  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DeveloperWorkforceScreen })),
-);
-const UpdatesReliabilityScreen = lazy(() =>
-  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.UpdatesReliabilityScreen })),
-);
-const FactoryScreens = lazy(() =>
-  import('./screens/FactoryScreens.tsx').then((m) => ({ default: m.FactoryScreens })),
-);
-const PhaseTrackerScreen = lazy(() =>
-  import('./screens/PhaseTrackerScreen.tsx').then((m) => ({ default: m.PhaseTrackerScreen })),
-);
-const AgentsObservabilityScreen = lazy(() =>
-  import('./screens/AgentsObservabilityScreen.tsx').then((m) => ({ default: m.AgentsObservabilityScreen })),
-);
-const AutomationWorkflowScreen = lazy(() =>
-  import('./screens/AutomationWorkflowScreen.tsx').then((m) => ({ default: m.AutomationWorkflowScreen })),
-);
-import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
-import {
-  IntegrationsScreen,
-  MemoryCenterScreen,
-  PermissionsSecurityScreen,
-  PhoneDevicesScreen,
-} from './screens/TrustAndDataScreens.tsx';
 import { VoiceLabScreen } from './screens/VoiceLabScreen.tsx';
-import {
-  DesktopControlScreen,
-  ResearchCenterScreen,
-  TaskCenterScreen,
-  ToolsMcpScreen,
-} from './screens/WorkspaceScreens.tsx';
+import { useShallow } from 'zustand/react/shallow';
 import { useAyatStore } from './store/useAyatStore.ts';
 import type {
   AppearanceConfig,
@@ -170,6 +118,85 @@ import type {
   WorkerStatusPayload,
   WrittenLanguage,
 } from './types/ayat.ts';
+
+const HUDStage = lazy(() =>
+  import('./components/hud/HUDStage.tsx').then((m) => ({ default: m.HUDStage })),
+);
+const AppearanceStudioScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.AppearanceStudioScreen })),
+);
+const CompanionAvatarScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.CompanionAvatarScreen })),
+);
+const HardwareSystemScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.HardwareSystemScreen })),
+);
+const MediaDisplayScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.MediaDisplayScreen })),
+);
+const AuditLogsScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.AuditLogsScreen })),
+);
+const BrowserAutomationScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.BrowserAutomationScreen })),
+);
+const MultiDisplayScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.MultiDisplayScreen })),
+);
+const NotificationsSchedulerScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.NotificationsSchedulerScreen })),
+);
+const BackupRecoveryScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.BackupRecoveryScreen })),
+);
+const DailyIntelligenceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DailyIntelligenceScreen })),
+);
+const DeveloperWorkforceScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.DeveloperWorkforceScreen })),
+);
+const UpdatesReliabilityScreen = lazy(() =>
+  import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.UpdatesReliabilityScreen })),
+);
+const FactoryScreens = lazy(() =>
+  import('./screens/FactoryScreens.tsx').then((m) => ({ default: m.FactoryScreens })),
+);
+const PhaseTrackerScreen = lazy(() =>
+  import('./screens/PhaseTrackerScreen.tsx').then((m) => ({ default: m.PhaseTrackerScreen })),
+);
+const AgentsObservabilityScreen = lazy(() =>
+  import('./screens/AgentsObservabilityScreen.tsx').then((m) => ({ default: m.AgentsObservabilityScreen })),
+);
+const AutomationWorkflowScreen = lazy(() =>
+  import('./screens/AutomationWorkflowScreen.tsx').then((m) => ({ default: m.AutomationWorkflowScreen })),
+);
+const ProviderHubScreen = lazy(() =>
+  import('./screens/ProviderHubScreen.tsx').then((m) => ({ default: m.ProviderHubScreen })),
+);
+const IntegrationsScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.IntegrationsScreen })),
+);
+const MemoryCenterScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.MemoryCenterScreen })),
+);
+const PermissionsSecurityScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.PermissionsSecurityScreen })),
+);
+const PhoneDevicesScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.PhoneDevicesScreen })),
+);
+const DesktopControlScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.DesktopControlScreen })),
+);
+const ResearchCenterScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.ResearchCenterScreen })),
+);
+const TaskCenterScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.TaskCenterScreen })),
+);
+const ToolsMcpScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.ToolsMcpScreen })),
+);
 
 const APPEARANCE_STORAGE_KEY = 'ayat_studio_appearance_v2';
 
@@ -239,7 +266,18 @@ export default function App() {
     setRealtimeTransport,
     setCapabilities,
     setSystemMetrics,
-  } = useAyatStore();
+  } = useAyatStore(useShallow((state) => ({
+    voiceState: state.voiceState,
+    audioLevel: activeScreen === 'voice-lab' ? 0 : state.audioLevel,
+    realtimeTransport: state.realtimeTransport,
+    capabilities: state.capabilities,
+    systemMetrics: state.systemMetrics,
+    setVoiceState: state.setVoiceState,
+    setAudioLevel: state.setAudioLevel,
+    setRealtimeTransport: state.setRealtimeTransport,
+    setCapabilities: state.setCapabilities,
+    setSystemMetrics: state.setSystemMetrics,
+  })));
 
   const [appearance, setAppearance] = useState<AppearanceConfig>(() => {
     try {
@@ -366,80 +404,44 @@ export default function App() {
       const sessId = targetSessionId ?? activeSessionRef.current;
 
       const [
-        memRes,
         taskRes,
-        schedRes,
-        backupRes,
-        toolRes,
-        toolHistRes,
-        mcpRes,
         auditRes,
         histRes,
         capRes,
         metRes,
-        intRes,
         healthRes,
         workerRes,
         voiceRes,
-        compRes,
-        ccRes,
-        winRes,
         aprRes,
         companionRes,
-        profilesRes,
         authRes,
         cpRes,
       ] = await Promise.allSettled([
-        fetchMemories(),
         fetchTasks(),
-        fetchSchedules(),
-        fetchBackups(),
-        fetchRuntimeTools(),
-        fetchToolHistory(30),
-        fetchMcpServers(),
         fetchAuditEvents(120),
         fetchConversationHistory(sessId),
         fetchRuntimeCapabilities(),
         fetchSystemMetrics(),
-        fetchLiveIntegrations(),
         fetchSystemHealth(),
         fetchWorkerStatus(),
         fetchVoiceStatus(),
-        fetchComputerDiagnostics(),
-        fetchComputerControlDiagnostics(),
-        listComputerControlWindows(),
         fetchApprovals(),
         fetchCompanionState(),
-        fetchCompanionProfiles(),
         fetchAuthStatus(),
         fetchControlPlaneStatus(),
       ]);
 
-      if (memRes.status === 'fulfilled' && memRes.value.ok)
-        setLiveMemories(memRes.value.records ?? []);
       if (taskRes.status === 'fulfilled' && taskRes.value.ok)
         setLiveTasks(taskRes.value.tasks ?? []);
-      if (schedRes.status === 'fulfilled' && schedRes.value.ok)
-        setLiveSchedules(schedRes.value.schedules ?? []);
-      if (backupRes.status === 'fulfilled' && backupRes.value.ok)
-        setLiveBackups(backupRes.value.snapshots ?? []);
-      if (toolRes.status === 'fulfilled' && toolRes.value.ok)
-        setLiveRuntimeTools(toolRes.value.tools ?? []);
-      if (toolHistRes.status === 'fulfilled' && toolHistRes.value.ok)
-        setToolHistory(toolHistRes.value.history ?? []);
-      if (mcpRes.status === 'fulfilled' && mcpRes.value.ok)
-        setLiveMcpServers(mcpRes.value.servers ?? []);
       if (auditRes.status === 'fulfilled' && auditRes.value.ok) {
         setEvents((prev) => mergeCanonicalEvents(prev, auditRes.value.events ?? []));
       }
-      if (histRes.status === 'fulfilled' && histRes.value.ok)
+      if (histRes.status === 'fulfilled' && histRes.value.ok && activeSessionRef.current === sessId)
         setLiveMessages(histRes.value.messages ?? []);
       if (capRes.status === 'fulfilled' && capRes.value.ok)
         setCapabilities(capRes.value.capabilities ?? []);
       if (metRes.status === 'fulfilled' && metRes.value.ok)
         setSystemMetrics(metRes.value);
-      if (intRes.status === 'fulfilled' && intRes.value.ok)
-        setLiveIntegrations(intRes.value.connectors ?? []);
       if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
         setSystemHealth(healthRes.value);
         updateEmbeddedConnection(
@@ -452,12 +454,6 @@ export default function App() {
         setWorkerStatus(workerRes.value);
       if (voiceRes.status === 'fulfilled' && voiceRes.value.ok)
         setVoiceStatus(voiceRes.value);
-      if (compRes.status === 'fulfilled' && compRes.value.ok)
-        setComputerDiag(compRes.value);
-      if (ccRes.status === 'fulfilled')
-        setComputerControlDiagnostics(ccRes.value ?? null);
-      if (winRes.status === 'fulfilled')
-        setComputerControlWindows(winRes.value ?? null);
       if (aprRes.status === 'fulfilled' && aprRes.value.ok)
         setApprovals(aprRes.value.approvals ?? []);
       if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
@@ -472,10 +468,6 @@ export default function App() {
           proactiveCheckIns: (c.proactivity ?? 50) >= 50,
         }));
       }
-      if (profilesRes.status === 'fulfilled' && profilesRes.value.ok) {
-        setCompanionProfiles(profilesRes.value.profiles ?? []);
-        setEmotions20(profilesRes.value.emotions ?? []);
-      }
       if (authRes.status === 'fulfilled' && authRes.value.ok)
         setAuthStatus(authRes.value);
       if (cpRes.status === 'fulfilled' && cpRes.value.ok)
@@ -483,6 +475,64 @@ export default function App() {
     },
     [setCapabilities, setSystemMetrics, updateEmbeddedConnection],
   );
+
+  const loadScreenRuntime = useCallback(async (screen: ScreenId, isCurrent: () => boolean) => {
+    const requests: Promise<unknown>[] = [];
+    if (screen === 'memory-center') {
+      requests.push(fetchMemories().then((r) => { if (isCurrent() && r.ok) setLiveMemories(r.records ?? []); }));
+    }
+    if (screen === 'notifications-scheduler') {
+      requests.push(fetchSchedules().then((r) => { if (isCurrent() && r.ok) setLiveSchedules(r.schedules ?? []); }));
+    }
+    if (screen === 'backup-recovery') {
+      requests.push(fetchBackups().then((r) => { if (isCurrent() && r.ok) setLiveBackups(r.snapshots ?? []); }));
+    }
+    if (screen === 'tools-mcp') {
+      requests.push(
+        fetchRuntimeTools().then((r) => { if (isCurrent() && r.ok) setLiveRuntimeTools(r.tools ?? []); }),
+        fetchToolHistory(30).then((r) => { if (isCurrent() && r.ok) setToolHistory(r.history ?? []); }),
+      );
+    }
+    if (screen === 'tools-mcp' || screen === 'browser-automation') {
+      requests.push(fetchMcpServers().then((r) => { if (isCurrent() && r.ok) setLiveMcpServers(r.servers ?? []); }));
+    }
+    if (screen === 'integrations') {
+      requests.push(fetchLiveIntegrations().then((r) => { if (isCurrent() && r.ok) setLiveIntegrations(r.connectors ?? []); }));
+    }
+    if (screen === 'desktop-control' || screen === 'browser-automation' || screen === 'multi-display' || screen === 'media-display') {
+      requests.push(fetchComputerDiagnostics().then((r) => { if (isCurrent() && r.ok) setComputerDiag(r); }));
+    }
+    if (screen === 'desktop-control') {
+      requests.push(
+        fetchComputerControlDiagnostics().then((r) => { if (isCurrent()) setComputerControlDiagnostics(r ?? null); }),
+        listComputerControlWindows().then((r) => { if (isCurrent()) setComputerControlWindows(r ?? null); }),
+      );
+    }
+    if (screen === 'companion-avatar') {
+      requests.push(fetchCompanionProfiles().then((r) => {
+        if (isCurrent() && r.ok) {
+          setCompanionProfiles(r.profiles ?? []);
+          setEmotions20(r.emotions ?? []);
+        }
+      }));
+    }
+    await Promise.allSettled(requests);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void loadScreenRuntime(activeScreen, () => active && current === revision);
+    };
+    const unsubscribe = onOwnerTokenChange(refresh);
+    refresh();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [activeScreen, loadScreenRuntime]);
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
   useEffect(() => {
@@ -1235,7 +1285,6 @@ export default function App() {
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingApprovalCount = pendingApprovals.length;
-  const [bootComplete, setBootComplete] = useState(false);
   const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
 
   const navigate = (screen: ScreenId, phase?: number) => {
@@ -1247,17 +1296,9 @@ export default function App() {
     <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
       <a className="ayat-skip" href="#main-content">Skip to content</a>
 
-      {!bootComplete && (
-        <BootSequence onComplete={() => setBootComplete(true)} reducedMotion={appearance.reducedMotion} />
-      )}
-
       <div className="relative flex-1 min-w-0 flex flex-col">
         <Suspense fallback={null}>
-          <HUDStage
-            voiceState={voiceState}
-            audioLevel={audioLevel}
-            companionMood={companionMeta?.mood}
-          />
+          <HUDStage reducedMotion={appearance.reducedMotion} lowPower={appearance.lowPowerMode} />
         </Suspense>
         <HUDNav
           activeScreen={activeScreen}
