@@ -80,6 +80,13 @@ namespace AyatDesktop {
             return Process.Start(start);
         }
 
+        private static string StudioUrlForMode(string[] args) {
+            if (args.Length != 1) return StudioUrl;
+            if (args[0] == "--mode=chat") return StudioUrl + "/?ayatMode=chat";
+            if (args[0] == "--mode=talk") return StudioUrl + "/?ayatMode=talk";
+            return StudioUrl;
+        }
+
         [STAThread]
         private static int Main(string[] args) {
             if (args.Length == 1 && args[0] == "--check-ready") return IsReady() ? 0 : 1;
@@ -111,7 +118,7 @@ namespace AyatDesktop {
 
                 Process.Start(new ProcessStartInfo {
                     FileName = edge,
-                    Arguments = "--app=" + StudioUrl + " --new-window --user-data-dir=\"" + profile + "\" --window-size=1280,800",
+                    Arguments = "--app=" + StudioUrlForMode(args) + " --new-window --user-data-dir=\"" + profile + "\" --window-size=1280,800",
                     UseShellExecute = true
                 });
                 return 0;

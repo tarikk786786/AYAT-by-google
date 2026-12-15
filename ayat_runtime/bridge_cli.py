@@ -1316,6 +1316,9 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     if op == "analytics.summary":
         return rt.phases.capabilities.summarize_analytics(payload)
 
+    if op == "world.snapshot":
+        return rt.phases.capabilities.world_monitor.snapshot()
+
     if op == "brief.daily":
         return rt.phases.capabilities.daily_productivity_brief(payload)
 

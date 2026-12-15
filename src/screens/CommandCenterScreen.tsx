@@ -130,6 +130,8 @@ function timeLabel(timestamp: string) {
     : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+const WorldMonitor = lazy(() => import('../components/WorldMonitor.tsx').then((module) => ({ default: module.WorldMonitor })));
+
 export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const {
     voiceState,
@@ -163,9 +165,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [livePhases, setLivePhases] = useState(PHASES_92);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
-  const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact' | 'scenes'>(
-    appearance.orbLayout === 'compact_orb' ? 'compact' : appearance.orbLayout === 'core_3d' ? 'vxe3d' : 'portrait',
-  );
+  const [visualMode, setVisualMode] = useState<'world' | 'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact' | 'scenes'>('world');
   const chartsRef = useRef<HTMLElement | null>(null);
   const [showCharts, setShowCharts] = useState(false);
 
@@ -560,6 +560,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
+                    ['world', 'World Monitor'],
                     ['portrait', '2D portrait'],
                     ['wireframe', 'Wireframe'],
                     ['vxe2d', 'VXE 2D'],
@@ -583,11 +584,13 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
               </div>
             </div>
 
-            {/* Orb hero surface */}
+            {/* Main display */}
             <div className="relative min-h-[320px] sm:min-h-[400px] flex items-center justify-center">
               <div className="relative z-10 w-full max-w-[640px] mx-auto">
-                <Suspense fallback={<div role="status" className="text-center text-sm text-slate-400">Loading avatar…</div>}>
-                {visualMode === 'portrait' || visualMode === 'compact' ? (
+                <Suspense fallback={<div role="status" className="text-center text-sm text-slate-400">Loading display…</div>}>
+                {visualMode === 'world' ? (
+                  <WorldMonitor reducedMotion={appearance.reducedMotion} lowPower={Boolean(appearance.lowPowerMode)} />
+                ) : visualMode === 'portrait' || visualMode === 'compact' ? (
                   <CompanionPortrait
                     name="AYAT"
                     mood={companionMood ?? 'caring'}

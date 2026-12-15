@@ -6,7 +6,7 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
-import { DEFAULT_DESKTOP_LAYOUT, readDesktopLayout, saveDesktopLayout } from './components/hud/desktopLayout.ts';
+import { DEFAULT_DESKTOP_LAYOUT, readDesktopLayout, resolveDesktopStartScreen, saveDesktopLayout } from './components/hud/desktopLayout.ts';
 import { ScreenErrorBoundary } from './components/hud/ScreenErrorBoundary.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
 import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
@@ -233,7 +233,7 @@ const DEFAULT_PERSONA: PersonaConfig = {
 
 export default function App() {
   const [desktopLayout, setDesktopLayout] = useState(readDesktopLayout);
-  const [activeScreen, setActiveScreen] = useState<ScreenId>(desktopLayout.startScreen);
+  const [activeScreen, setActiveScreen] = useState<ScreenId>(() => resolveDesktopStartScreen(window.location.search, desktopLayout.startScreen));
   const [highlightPhase, setHighlightPhase] = useState<number | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);

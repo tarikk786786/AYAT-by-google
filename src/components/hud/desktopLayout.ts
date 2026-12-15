@@ -40,3 +40,10 @@ export function saveDesktopLayout(layout: DesktopLayout): void {
     // Preferences still apply to the current window.
   }
 }
+
+export function resolveDesktopStartScreen(search: string, preferred: ScreenId): ScreenId {
+  const mode = new URLSearchParams(search).get('ayatMode');
+  if (mode === 'chat') return 'conversation';
+  if (mode === 'talk') return 'command-center';
+  return preferred;
+}

@@ -535,3 +535,11 @@ test('desktop layout accepts actual screens and defaults invalid preferences', a
     showEngineStatus: 'false',
   }), { startScreen: 'command-center', navigationSide: 'right', showEngineStatus: true });
 });
+
+test('AYAT desktop routes Chat and Talk launch modes without replacing the saved default', async () => {
+  const { resolveDesktopStartScreen } = await import('../components/hud/desktopLayout.ts');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=chat', 'memory-center'), 'conversation');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=talk', 'memory-center'), 'command-center');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=unknown', 'memory-center'), 'memory-center');
+  assert.equal(resolveDesktopStartScreen('', 'memory-center'), 'memory-center');
+});

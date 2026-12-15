@@ -3666,6 +3666,14 @@ async function startServer() {
     }
   });
 
+  app.get('/api/world/snapshot', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('world.snapshot', {}, 25_000));
+    } catch (err) {
+      res.status(503).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
   app.get('/api/brief/daily', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
     const language = typeof req.query.language === 'string' ? req.query.language : 'hinglish';
     try {

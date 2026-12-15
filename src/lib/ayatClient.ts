@@ -2278,3 +2278,31 @@ export async function fetchNotifications(limit = 30): Promise<{
 }
 
 
+
+export type WorldFeedId = 'earthquakes' | 'natural' | 'weather' | 'headlines';
+export interface WorldItem {
+  id: string;
+  title: string;
+  detail?: string;
+  at: string;
+  url: string;
+  latitude?: number;
+  longitude?: number;
+}
+export interface WorldSnapshot {
+  ok: boolean;
+  checkedAt: string;
+  feeds: Record<WorldFeedId, {
+    provider: string;
+    status: 'updated' | 'cached' | 'unavailable';
+    updatedAt: string | null;
+    items: WorldItem[];
+  }>;
+}
+export async function fetchWorldSnapshot(signal: AbortSignal): Promise<WorldSnapshot> {
+  const res = await apiFetch('/api/world/snapshot', { signal });
+  if (!res.ok) throw new Error('World data gateway unavailable.');
+  const snapshot: WorldSnapshot = await res.json();
+  if (!snapshot.ok || !snapshot.feeds) throw new Error('World feeds unavailable.');
+  return snapshot;
+}
