@@ -49,7 +49,7 @@ const NAV_ITEMS: { id: ScreenId; label: string; icon: React.ComponentType<{ clas
 ];
 
 export function HUDNav({ activeScreen, onSelect, pendingApprovalCount, onEmergencyStop }: HUDNavProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
 
   return (
     <aside
@@ -110,7 +110,10 @@ export function HUDNav({ activeScreen, onSelect, pendingApprovalCount, onEmergen
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelect(item.id)}
+                    onClick={() => {
+                      onSelect(item.id);
+                      setCollapsed(true);
+                    }}
                     aria-current={active ? 'page' : undefined}
                     className={`w-full min-h-10 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 cursor-pointer ${
                       active

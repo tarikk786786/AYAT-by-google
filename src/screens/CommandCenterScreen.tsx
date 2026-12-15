@@ -14,7 +14,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, lazy, Suspense, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
 import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
@@ -30,10 +30,9 @@ import {
   StatusPill,
   StatusToneText,
 } from '../components/ui/Primitives.tsx';
-import { VxeCore3D } from '../components/VxeCore3D.tsx';
-import { WireframeAvatar } from '../components/WireframeAvatar.tsx';
-import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
+import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
+import type { CompanionProfilePreset, CompanionStateData } from '../lib/ayatClient.ts';
 import { PHASES_92 } from '../data/phases92.ts';
 import { fetchBackendPhases, synthesizeLocalVoice, transcribeLocalVoice } from '../lib/ayatClient.ts';
 import type {
@@ -54,6 +53,14 @@ import type {
   WorkerStatusPayload,
   WrittenLanguage,
 } from '../types/ayat.ts';
+
+// --- Lazy heavy-dep wrappers (three.js deferred from startup bundle) ---
+const VxeCore3DLazy = lazy(() =>
+  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
+);
+const WireframeAvatarLazy = lazy(() =>
+  import('../components/WireframeAvatar.tsx').then((m) => ({ default: m.WireframeAvatar })),
+);
 
 interface CommandCenterScreenProps {
   voiceState: VoiceState;
@@ -353,7 +360,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     {companionMood ? `Mood ${companionMood}` : 'Presence ready'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[10px] text-[#7E8B97]">Hinglish · Urdu · English · Hindi</p>
+                <p className="mt-0.5 text-[10px] text-[#7E8B97]">Hinglish · Urdu</p>
               </div>
               <div className="flex items-center gap-2">
                 <StatusPill
@@ -451,23 +458,27 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     compact={visualMode === 'compact'}
                   />
                 ) : visualMode === 'wireframe' ? (
-                  <WireframeAvatar
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={340}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
+                  <Suspense fallback={<VxeOrb voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={companionMood} telemetry={coreTelemetry} />}>
+                    <WireframeAvatarLazy
+                      voiceState={voiceState}
+                      audioLevel={audioLevel}
+                      appearance={appearance}
+                      height={340}
+                      companionMood={companionMood}
+                      telemetry={coreTelemetry}
+                    />
+                  </Suspense>
                 ) : visualMode === 'vxe3d' ? (
-                  <VxeCore3D
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={340}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
+                  <Suspense fallback={<VxeOrb voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={companionMood} telemetry={coreTelemetry} />}>
+                    <VxeCore3DLazy
+                      voiceState={voiceState}
+                      audioLevel={audioLevel}
+                      appearance={appearance}
+                      height={340}
+                      companionMood={companionMood}
+                      telemetry={coreTelemetry}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="flex justify-center">
                     <VxeOrb

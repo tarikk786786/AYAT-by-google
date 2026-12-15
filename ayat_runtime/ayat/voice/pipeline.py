@@ -364,7 +364,7 @@ class TrueBargeInController:
         return {
             "state": self.state,
             "spokenLanguage": self.vad.spoken_language,
-            "allowedSpokenLanguages": list(ALLOWED_SPOKEN_LANGUAGES),
+            "allowedSpokenLanguages": ["hinglish", "urdu"],
             "vadEngine": self.vad.engine,
             "sileroVad": (self._silero.status() if self._silero is not None else {"available": False, "engine": "silero_vad", "error": "module unavailable"}),
             "threshold": self.vad.threshold,

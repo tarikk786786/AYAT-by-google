@@ -1269,7 +1269,7 @@ export default function App() {
           }}
         />
 
-        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 pr-20 z-10 overflow-x-hidden">
           <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div
@@ -1730,15 +1730,15 @@ export default function App() {
                   onStoreMemory={async (payload) => {
                     const res = await storeMemoryRecord(payload);
                     if (res.ok) {
-                      const list = await fetchMemories();
+                      const list = await fetchMemories('', payload.projectId);
                       if (list.ok) setLiveMemories(list.records ?? []);
                     }
                     return res;
                   }}
-                  onUpdateMemory={async (id, summary) => {
-                    const res = await updateMemoryRecord(id, summary);
+                  onUpdateMemory={async (id, summary, projectId) => {
+                    const res = await updateMemoryRecord(id, summary, projectId);
                     if (res.ok) {
-                      const list = await fetchMemories();
+                      const list = await fetchMemories('', projectId);
                       if (list.ok) setLiveMemories(list.records ?? []);
                     }
                     return res;

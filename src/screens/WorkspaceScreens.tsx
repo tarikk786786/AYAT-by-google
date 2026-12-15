@@ -1,5 +1,4 @@
-import '@xyflow/react/dist/style.css';
-import { Background, Controls, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import type { Edge, Node } from '@xyflow/react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -17,8 +16,7 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { AyatTerminal } from '../components/AyatTerminal.tsx';
+import { useMemo, useState, lazy, Suspense } from 'react';
 import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
 import {
   Button,
@@ -40,6 +38,21 @@ import type {
   ToolExecutionHistoryItem,
   WorkerStatusPayload,
 } from '../types/ayat.ts';
+
+// --- Lazy heavy-dep wrappers (deferred from startup bundle) ---
+const ReactFlowLazy = lazy(() =>
+  import('@xyflow/react').then((m) => ({ default: m.ReactFlow })),
+);
+const BackgroundLazy = lazy(() =>
+  import('@xyflow/react').then((m) => ({ default: m.Background })),
+);
+const ControlsLazy = lazy(() =>
+  import('@xyflow/react').then((m) => ({ default: m.Controls })),
+);
+
+const AyatTerminalLazy = lazy(() =>
+  import('../components/AyatTerminal.tsx').then((m) => ({ default: m.AyatTerminal })),
+);
 
 // =========================================================================
 // 1. TOOLS & MCP WORKSPACE (Live Python Tools + Monaco Args + History + Probe)
@@ -682,7 +695,9 @@ export function TaskCenterScreen({
       </div>
 
       {tab === 'terminal' ? (
-        <AyatTerminal events={events} height={420} />
+        <Suspense fallback={<div className="p-4 text-xs font-mono text-slate-400">Loading terminal…</div>}>
+          <AyatTerminalLazy events={events} height={420} />
+        </Suspense>
       ) : tab === 'kanban' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {(
@@ -780,10 +795,16 @@ export function TaskCenterScreen({
               action={<StatusToneText tone="info">XYFLOW LIVE</StatusToneText>}
             />
             <div className="h-[265px] w-full bg-[#0B0F10]">
-              <ReactFlow nodes={nodes} edges={edges} fitView>
-                <Background color="#1D2B29" gap={18} />
-                <Controls showInteractive={false} />
-              </ReactFlow>
+              <Suspense fallback={<div className="h-[265px] flex items-center justify-center text-xs text-slate-400">Loading graph…</div>}>
+                <ReactFlowLazy
+                  nodes={nodes}
+                  edges={edges}
+                  fitView
+                >
+                  <BackgroundLazy />
+                  <ControlsLazy showInteractive={false} />
+                </ReactFlowLazy>
+              </Suspense>
             </div>
           </Panel>
 

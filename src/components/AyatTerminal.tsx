@@ -1,6 +1,3 @@
-import '@xterm/xterm/css/xterm.css';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
 import { Eraser, TerminalSquare } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +17,10 @@ import {
 } from '../lib/ayatClient.ts';
 import type { CanonicalEventEnvelope } from '../types/ayat.ts';
 import { Button, Panel, PanelHeader } from './ui/Primitives.tsx';
+
+// xterm.js types are type-only (erased at runtime, zero bundle cost).
+import type { Terminal as TerminalType } from '@xterm/xterm';
+import type { FitAddon as FitAddonType } from '@xterm/addon-fit';
 
 interface AyatTerminalProps {
   events: CanonicalEventEnvelope[];
@@ -48,13 +49,13 @@ const HELP_LINES = [
 
 export function AyatTerminal({ events, height = 340 }: AyatTerminalProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
+  const termRef = useRef<TerminalType | null>(null);
+  const fitRef = useRef<FitAddonType | null>(null);
   const inputBufferRef = useRef('');
   const [tailEvents, setTailEvents] = useState(true);
   const seenEventsRef = useRef<Set<string>>(new Set());
 
-  const writePrompt = useCallback((term: Terminal) => {
+  const writePrompt = useCallback((term: TerminalType) => {
     term.write('\r\n\x1b[36mayat>\x1b[0m ');
   }, []);
 
@@ -159,70 +160,95 @@ export function AyatTerminal({ events, height = 340 }: AyatTerminalProps) {
   );
 
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
 
-    const term = new Terminal({
-      cursorBlink: true,
-      fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      fontSize: 12,
-      lineHeight: 1.45,
-      theme: {
-        background: '#0E1315',
-        foreground: '#F7F2E7',
-        cursor: '#C5A46D',
-        selectionBackground: 'rgba(197, 164, 109, 0.28)',
-      },
-      convertEol: true,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    try {
-      fit.fit();
-    } catch {
-      // Ignore fit before layout
-    }
+    const loadAndRun = async () => {
+      // xterm.js + fit addon + CSS are heavy (~200 KiB raw): load them here so
+      // they never join the startup bundle. The terminal only initializes when
+      // the terminal tab is actually opened.
+      const [xtermMod, fitMod] = await Promise.all([
+        import('@xterm/xterm'),
+        import('@xterm/addon-fit'),
+      ]);
+      await import('@xterm/xterm/css/xterm.css');
 
-    termRef.current = term;
-    fitRef.current = fit;
+      if (cancelled) return;
+      const Terminal = xtermMod.Terminal as typeof TerminalType;
+      const FitAddon = fitMod.FitAddon as typeof FitAddonType;
 
-    term.writeln('\x1b[33mAYAT Runtime Terminal\x1b[0m · Connected to Express Gateway + Persistent Python Daemon');
-    term.writeln('Type \x1b[32mhelp\x1b[0m to inspect available live runtime commands.');
-    term.write('\x1b[33mayat>\x1b[0m ');
+      const host = hostRef.current;
+      if (!host) return;
 
-    const disposable = term.onData((data) => {
-      if (data === '\r') {
-        const cmd = inputBufferRef.current;
-        inputBufferRef.current = '';
-        term.writeln('');
-        void runCommand(cmd);
-      } else if (data === '\u007F') {
-        if (inputBufferRef.current.length > 0) {
-          inputBufferRef.current = inputBufferRef.current.slice(0, -1);
-          term.write('\b \b');
-        }
-      } else if (data >= ' ') {
-        inputBufferRef.current += data;
-        term.write(data);
-      }
-    });
-
-    const ro = new ResizeObserver(() => {
+      const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+        fontSize: 12,
+        lineHeight: 1.45,
+        theme: {
+          background: '#0E1315',
+          foreground: '#F7F2E7',
+          cursor: '#C5A46D',
+          selectionBackground: 'rgba(197, 164, 109, 0.28)',
+        },
+        convertEol: true,
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(host);
       try {
         fit.fit();
       } catch {
-        // Ignore resize error
+        // Ignore fit before layout
       }
-    });
-    ro.observe(host);
 
+      termRef.current = term;
+      fitRef.current = fit;
+
+      term.writeln('\x1b[33mAYAT Runtime Terminal\x1b[0m · Connected to Express Gateway + Persistent Python Daemon');
+      term.writeln('Type \x1b[32mhelp\x1b[0m to inspect available live runtime commands.');
+      term.write('\x1b[33mayat>\x1b[0m ');
+
+      const disposable = term.onData((data) => {
+        if (data === '\r') {
+          const cmd = inputBufferRef.current;
+          inputBufferRef.current = '';
+          term.writeln('');
+          void runCommand(cmd);
+        } else if (data === '\u007F') {
+          if (inputBufferRef.current.length > 0) {
+            inputBufferRef.current = inputBufferRef.current.slice(0, -1);
+            term.write('\b \b');
+          }
+        } else if (data >= ' ') {
+          inputBufferRef.current += data;
+          term.write(data);
+        }
+      });
+
+      const ro = new ResizeObserver(() => {
+        try {
+          fit.fit();
+        } catch {
+          // Ignore resize error
+        }
+      });
+      ro.observe(host);
+
+      cleanup = () => {
+        cancelled = true;
+        ro.disconnect();
+        disposable.dispose();
+        term.dispose();
+        termRef.current = null;
+        fitRef.current = null;
+      };
+    };
+
+    void loadAndRun();
     return () => {
-      ro.disconnect();
-      disposable.dispose();
-      term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
+      cancelled = true;
+      cleanup?.();
     };
   }, [runCommand]);
 

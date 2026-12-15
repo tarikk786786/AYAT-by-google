@@ -747,11 +747,14 @@ export async function streamChatMessage(
   }
 }
 
-export async function fetchMemories(query = ''): Promise<{
+export async function fetchMemories(query = '', projectId?: string): Promise<{
   ok: boolean;
   records: import('../types/ayat.ts').MemoryRecord[];
 }> {
-  const url = query.trim() ? `/api/memory?q=${encodeURIComponent(query.trim())}` : '/api/memory';
+  const qs = new URLSearchParams();
+  if (query.trim()) qs.set('q', query.trim());
+  if (projectId) qs.set('projectId', projectId);
+  const url = qs.toString() ? `/api/memory?${qs.toString()}` : '/api/memory';
   const res = await apiFetch(url);
   return res.json();
 }
@@ -760,11 +763,12 @@ export async function storeMemoryRecord(payload: {
   category: import('../types/ayat.ts').MemoryRecord['category'];
   summary: string;
   provenance?: string;
+  projectId?: string;
 }): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
   const res = await apiFetch('/api/memory/store', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, projectId: payload.projectId ?? undefined }),
   });
   return res.json();
 }
@@ -772,17 +776,21 @@ export async function storeMemoryRecord(payload: {
 export async function updateMemoryRecord(
   id: string,
   summary: string,
+  projectId?: string,
 ): Promise<{ ok: boolean; record?: import('../types/ayat.ts').MemoryRecord; error?: string }> {
   const res = await apiFetch(`/api/memory/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ summary }),
+    body: JSON.stringify({ summary, projectId }),
   });
   return res.json();
 }
 
-export async function deleteMemoryRecord(id: string): Promise<{ ok: boolean; deleted?: boolean }> {
-  const res = await apiFetch(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteMemoryRecord(id: string, projectId?: string): Promise<{ ok: boolean; deleted?: boolean }> {
+  const qs = new URLSearchParams();
+  if (projectId) qs.set('projectId', projectId);
+  const url = `/api/memory/${encodeURIComponent(id)}${qs.toString() ? `?${qs.toString()}` : ''}`;
+  const res = await apiFetch(url, { method: 'DELETE' });
   return res.json();
 }
 

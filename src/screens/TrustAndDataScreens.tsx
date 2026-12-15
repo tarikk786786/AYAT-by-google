@@ -440,13 +440,15 @@ export function MemoryCenterScreen({
     category: MemoryRecord['category'];
     summary: string;
     provenance: string;
+    projectId?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  onUpdateMemory: (id: string, summary: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateMemory: (id: string, summary: string, projectId?: string) => Promise<{ ok: boolean; error?: string }>;
   onSearchMemory: (query: string) => Promise<void>;
   onExportMemories: () => Promise<void>;
   onRequestDeleteMemory: (mem: MemoryRecord) => void;
 }) {
   const [query, setQuery] = useState('');
+  const [projectId, setProjectId] = useState<string | undefined>(undefined);
   const [category, setCategory] = useState<MemoryRecord['category']>('preference');
   const [summary, setSummary] = useState('');
   const [saving, setSaving] = useState(false);
@@ -473,6 +475,7 @@ export function MemoryCenterScreen({
         category,
         summary: summary.trim(),
         provenance: 'AYAT Studio Memory Center',
+        projectId,
       });
       if (!res.ok) {
         setErrorMsg(res.error || 'Failed to store memory.');
@@ -489,7 +492,7 @@ export function MemoryCenterScreen({
     setSavingEdit(true);
     setErrorMsg(null);
     try {
-      const res = await onUpdateMemory(id, editDraft.trim());
+      const res = await onUpdateMemory(id, editDraft.trim(), projectId);
       if (!res.ok) {
         setErrorMsg(res.error || 'Failed to update memory record.');
       } else {
