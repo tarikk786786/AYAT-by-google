@@ -6,6 +6,8 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
 import { ConnectionModal } from './components/ConnectionModal.tsx';
 import { CopilotDrawer } from './components/CopilotDrawer.tsx';
+import { DEFAULT_DESKTOP_LAYOUT, readDesktopLayout, saveDesktopLayout } from './components/hud/desktopLayout.ts';
+import { ScreenErrorBoundary } from './components/hud/ScreenErrorBoundary.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
 import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
 
@@ -230,7 +232,8 @@ const DEFAULT_PERSONA: PersonaConfig = {
 };
 
 export default function App() {
-  const [activeScreen, setActiveScreen] = useState<ScreenId>('command-center');
+  const [desktopLayout, setDesktopLayout] = useState(readDesktopLayout);
+  const [activeScreen, setActiveScreen] = useState<ScreenId>(desktopLayout.startScreen);
   const [highlightPhase, setHighlightPhase] = useState<number | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1294,6 +1297,8 @@ export default function App() {
     }
   };
 
+  useEffect(() => saveDesktopLayout(desktopLayout), [desktopLayout]);
+
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const pendingApprovalCount = pendingApprovals.length;
   const activeScreenLabel = NAV_ITEMS.find((n) => n.id === activeScreen)?.label ?? 'AYAT Studio';
@@ -1304,7 +1309,7 @@ export default function App() {
   };
 
   return (
-    <div className="ayat-shell min-h-screen flex text-[#F7F2E7]">
+    <div className="ayat-shell min-h-screen flex text-[#F7F2E7]" data-ayat-nav-side={desktopLayout.navigationSide} data-ayat-density={appearance.density}>
       <a className="ayat-skip" href="#main-content">Skip to content</a>
 
       <div className="relative flex-1 min-w-0 flex flex-col">
@@ -1312,16 +1317,19 @@ export default function App() {
           <HUDStage reducedMotion={appearance.reducedMotion} lowPower={appearance.lowPowerMode} />
         </Suspense>
         <HUDNav
+          side={desktopLayout.navigationSide}
           activeScreen={activeScreen}
           onSelect={(id) => navigate(id)}
           pendingApprovalCount={pendingApprovalCount}
           onEmergencyStop={() => {
+            handleCancelChatStream();
             void handleTriggerBargeIn();
             void triggerEmergencyStopAll('HUD Emergency Stop');
           }}
         />
 
-        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-3 sm:p-5 z-10 overflow-x-hidden">
+          <ScreenErrorBoundary key={activeScreen} onHome={() => navigate('command-center')}>
           <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div
@@ -1744,13 +1752,53 @@ export default function App() {
               )}
 
               {activeScreen === 'appearance' && (
-                <AppearanceStudioScreen
+                <div className="space-y-5">
+                  <section aria-label="Desktop layout" className="rounded-xl border border-white/10 bg-[#0e181a] p-4">
+                    <h1 className="text-lg font-semibold">Customize desktop</h1>
+                    <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+                      <label className="grid gap-1">
+                        Start screen
+                        <select className="w-full rounded bg-[#172529] px-2 py-1.5" value={desktopLayout.startScreen}
+                          onChange={(event) => {
+                            const screen = NAV_ITEMS.find(({ id }) => id === event.target.value);
+                            if (screen) setDesktopLayout((prev) => ({ ...prev, startScreen: screen.id }));
+                          }}>
+                          {NAV_ITEMS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                        </select>
+                      </label>
+                      <label className="grid gap-1">
+                        Navigation side
+                        <select className="w-full rounded bg-[#172529] px-2 py-1.5" value={desktopLayout.navigationSide}
+                          onChange={(event) => setDesktopLayout((prev) => ({ ...prev, navigationSide: event.target.value === 'left' ? 'left' : 'right' }))}>
+                          <option value="right">Right</option><option value="left">Left</option>
+                        </select>
+                      </label>
+                      <label className="grid gap-1">
+                        Page spacing
+                        <select className="w-full rounded bg-[#172529] px-2 py-1.5" value={appearance.density}
+                          onChange={(event) => setAppearance((prev) => ({ ...prev, density: event.target.value === 'dense' ? 'dense' : 'comfortable' }))}>
+                          <option value="comfortable">Comfortable</option><option value="dense">Compact</option>
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-2 self-end pb-1.5">
+                        <input type="checkbox" checked={desktopLayout.showEngineStatus}
+                          onChange={(event) => setDesktopLayout((prev) => ({ ...prev, showEngineStatus: event.target.checked }))} />
+                        Show engine status
+                      </label>
+                    </div>
+                    <button type="button" className="mt-4 rounded-lg border border-white/15 px-3 py-2 text-sm"
+                      onClick={() => { setDesktopLayout(DEFAULT_DESKTOP_LAYOUT); setAppearance(DEFAULT_APPEARANCE); }}>
+                      Reset appearance and layout
+                    </button>
+                  </section>
+                  <AppearanceStudioScreen
                   appearance={appearance}
                   onChangeAppearance={setAppearance}
                   voiceState={voiceState}
                   audioLevel={audioLevel}
-                  companionMood={companionMeta?.mood}
-                />
+                    companionMood={companionMeta?.mood}
+                  />
+                </div>
               )}
 
               {activeScreen === 'hardware-system' && (
@@ -1960,14 +2008,15 @@ export default function App() {
               {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
           </Suspense>
+          </ScreenErrorBoundary>
         </main>
 
-        <HUDTelemetry
+        {desktopLayout.showEngineStatus && <HUDTelemetry
           systemHealth={systemHealth}
           workerStatus={workerStatus}
           controlPlane={controlPlane}
           connectionStatus={connectionStatus}
-        />
+        />}
       </div>
 
       <CopilotDrawer
