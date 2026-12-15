@@ -1,11 +1,18 @@
 import { Mic, MicOff, Radio, Square, Volume2 } from 'lucide-react';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { AppearanceConfig, VoiceState, VoiceStatusPayload } from '../types/ayat.ts';
 import { Button, StatusPill } from './ui/Primitives.tsx';
 import { VoiceVisualizer } from './VoiceVisualizer.tsx';
 
+function AudioLevelBadge({ audioLevel }: { audioLevel?: number }) {
+  const storePct = useAyatStore((s) => (audioLevel === undefined ? Math.round(s.audioLevel * 100) : 0));
+  const pct = audioLevel === undefined ? storePct : Math.round(audioLevel * 100);
+  return <>{pct}%</>;
+}
+
 interface AgentVoiceDockProps {
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   voiceStatus?: VoiceStatusPayload | null;
   micActive?: boolean;
@@ -118,7 +125,7 @@ export function AgentVoiceDock({
           </Button>
           <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500 tabular-nums">
             <Volume2 className="h-3.5 w-3.5" />
-            {Math.round(audioLevel * 100)}%
+            <AudioLevelBadge audioLevel={audioLevel} />
           </span>
         </div>
       </div>

@@ -17,6 +17,7 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
+import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
 import { VoiceVisualizer } from '../components/VoiceVisualizer.tsx';
 import {
   Button,
@@ -29,10 +30,17 @@ import {
   StatusPill,
   StatusToneText,
 } from '../components/ui/Primitives.tsx';
+const VxeCore3D = lazy(() =>
+  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
+);
+const WireframeAvatar = lazy(() =>
+  import('../components/WireframeAvatar.tsx').then((m) => ({ default: m.WireframeAvatar })),
+);
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import { PHASES_92 } from '../data/phases92.ts';
 import { fetchBackendPhases, synthesizeLocalVoice, transcribeLocalVoice } from '../lib/ayatClient.ts';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type {
   AppearanceConfig,
   ApprovalRequest,
@@ -52,23 +60,15 @@ import type {
   WrittenLanguage,
 } from '../types/ayat.ts';
 
-const VxeCore3D = lazy(() =>
-  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
-);
-const WireframeAvatar = lazy(() =>
-  import('../components/WireframeAvatar.tsx').then((m) => ({ default: m.WireframeAvatar })),
-);
-const LiveEventActivityChart = lazy(() =>
-  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.LiveEventActivityChart })),
-);
-const PhaseSpecDistributionChart = lazy(() =>
-  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.PhaseSpecDistributionChart })),
-);
+function AudioLevelPercent({ audioLevel }: { audioLevel?: number }) {
+  const storePct = useAyatStore((s) => (audioLevel === undefined ? Math.round(s.audioLevel * 100) : 0));
+  return <>{audioLevel === undefined ? storePct : Math.round(audioLevel * 100)}% level</>;
+}
 
 interface CommandCenterScreenProps {
   voiceState: VoiceState;
   onSetVoiceState: (next: VoiceState) => void;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   companionMood?: string;
   welcomeGreeting?: string | null;
@@ -161,28 +161,12 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
   const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact'>(
-    appearance.orbLayout === 'compact_orb' ? 'compact' : appearance.orbLayout === 'core_3d' ? 'vxe3d' : 'portrait',
+    appearance.orbLayout === 'compact_orb'
+      ? 'compact'
+      : appearance.orbLayout === 'core_3d'
+        ? 'vxe3d'
+        : 'portrait',
   );
-  const chartsRef = useRef<HTMLElement | null>(null);
-  const [showCharts, setShowCharts] = useState(false);
-
-  useEffect(() => {
-    const section = chartsRef.current;
-    if (!section) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setShowCharts(true);
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) {
-        setShowCharts(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(section);
-    return () => observer.disconnect();
-  }, []);
-
   const [micRecording, setMicRecording] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string>('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -459,7 +443,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     variant={visualMode === mode ? 'secondary' : 'ghost'}
                     onClick={() => {
                       setVisualMode(mode);
-                      if (mode === 'vxe3d' && appearance.orbLayout !== 'core_3d') onToggle3dCore();
+                      if (mode === 'vxe3d') onToggle3dCore();
                     }}
                   >
                     <span>{label}</span>
@@ -471,7 +455,6 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
             {/* Orb hero surface */}
             <div className="relative min-h-[320px] sm:min-h-[400px] flex items-center justify-center">
               <div className="relative z-10 w-full max-w-[640px] mx-auto">
-                <Suspense fallback={<div role="status" className="text-center text-sm text-slate-400">Loading avatar…</div>}>
                 {visualMode === 'portrait' || visualMode === 'compact' ? (
                   <CompanionPortrait
                     name="AYAT"
@@ -481,24 +464,28 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     reducedMotion={appearance.reducedMotion || visualMode === 'compact'}
                     compact={visualMode === 'compact'}
                   />
-                ) : visualMode === 'wireframe' && !appearance.reducedMotion ? (
-                  <WireframeAvatar
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={340}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
-                ) : visualMode === 'vxe3d' && !appearance.reducedMotion ? (
-                  <VxeCore3D
-                    voiceState={voiceState}
-                    audioLevel={audioLevel}
-                    appearance={appearance}
-                    height={340}
-                    companionMood={companionMood}
-                    telemetry={coreTelemetry}
-                  />
+                ) : visualMode === 'wireframe' ? (
+                  <Suspense fallback={<div className="h-[340px] flex items-center justify-center text-xs font-mono text-[#7E8B97]">Loading 3D wireframe...</div>}>
+                    <WireframeAvatar
+                      voiceState={voiceState}
+                      audioLevel={audioLevel}
+                      appearance={appearance}
+                      height={340}
+                      companionMood={companionMood}
+                      telemetry={coreTelemetry}
+                    />
+                  </Suspense>
+                ) : visualMode === 'vxe3d' ? (
+                  <Suspense fallback={<div className="h-[340px] flex items-center justify-center text-xs font-mono text-[#7E8B97]">Loading 3D core...</div>}>
+                    <VxeCore3D
+                      voiceState={voiceState}
+                      audioLevel={audioLevel}
+                      appearance={appearance}
+                      height={340}
+                      companionMood={companionMood}
+                      telemetry={coreTelemetry}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="flex justify-center">
                     <VxeOrb
@@ -511,7 +498,6 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     />
                   </div>
                 )}
-                </Suspense>
               </div>
             </div>
           </div>
@@ -536,7 +522,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     {voiceState.toUpperCase()}
                   </div>
                   <span className="text-[11px] font-mono tabular-nums text-ivory-warm">
-                    {Math.round(audioLevel * 100)}% level
+                    <AudioLevelPercent audioLevel={audioLevel} />
                   </span>
                 </div>
               </div>
@@ -742,13 +728,9 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       </section>
 
       {/* Telemetry Charts */}
-      <section ref={chartsRef} className="grid min-h-[240px] min-w-0 grid-cols-1 gap-6 lg:grid-cols-2" aria-label="Telemetry charts">
-        {showCharts && (
-          <Suspense fallback={<div role="status" className="text-sm text-slate-400">Loading telemetry charts…</div>}>
-            <LiveEventActivityChart events={events} />
-            <PhaseSpecDistributionChart phases={livePhases} />
-          </Suspense>
-        )}
+      <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
+        <LiveEventActivityChart events={events} />
+        <PhaseSpecDistributionChart phases={livePhases} />
       </section>
 
       {/* System Telemetry Footer */}

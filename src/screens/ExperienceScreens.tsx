@@ -1,5 +1,5 @@
 import { Cpu, Heart, Info, Monitor, ShieldCheck, Sparkles, Tv } from 'lucide-react';
-import { lazy, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -9,6 +9,9 @@ import {
   StatusToneText,
   TextInput,
 } from '../components/ui/Primitives.tsx';
+const VxeCore3D = lazy(() =>
+  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
+);
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
 import type { CompanionProfilePreset, CompanionStateData } from '../lib/ayatClient.ts';
@@ -21,10 +24,6 @@ import type {
   SystemMetricsSnapshot,
   VoiceState,
 } from '../types/ayat.ts';
-
-const VxeCore3D = lazy(() =>
-  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
-);
 
 const DEFAULT_20_EMOTIONS = [
   'happy',
@@ -68,7 +67,7 @@ export function CompanionAvatarScreen({
   persona: PersonaConfig;
   onChangePersona: (next: PersonaConfig) => void;
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   companionMeta?: Partial<CompanionStateData> | null;
   companionProfiles?: CompanionProfilePreset[];
@@ -122,7 +121,9 @@ export function CompanionAvatarScreen({
             {companionVisual === 'portrait' ? (
               <CompanionPortrait name={persona.assistantName} mood={activeMood} voiceState={voiceState} audioLevel={audioLevel} reducedMotion={appearance.reducedMotion} />
             ) : companionVisual === 'core3d' ? (
-              <VxeCore3D voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={activeMood} height={270} />
+              <Suspense fallback={<div className="h-[270px] flex items-center justify-center text-xs font-mono text-slate-400">Loading 3D core...</div>}>
+                <VxeCore3D voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={activeMood} height={270} />
+              </Suspense>
             ) : (
               <VxeOrb voiceState={voiceState} audioLevel={audioLevel} appearance={appearance} companionMood={activeMood} size={235} />
             )}
@@ -406,13 +407,15 @@ export function AppearanceStudioScreen({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <Panel className="lg:col-span-5 p-5 flex flex-col items-center justify-center gap-3">
         {appearance.orbLayout === 'core_3d' ? (
-          <VxeCore3D
-            voiceState={voiceState}
-            audioLevel={audioLevel}
-            appearance={appearance}
-            companionMood={companionMood}
-            height={225}
-          />
+          <Suspense fallback={<div className="h-[225px] flex items-center justify-center text-xs font-mono text-slate-400">Loading 3D core...</div>}>
+            <VxeCore3D
+              voiceState={voiceState}
+              audioLevel={audioLevel}
+              appearance={appearance}
+              companionMood={companionMood}
+              height={225}
+            />
+          </Suspense>
         ) : (
           <VxeOrb
             voiceState={voiceState}

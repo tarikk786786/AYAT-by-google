@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { AppearanceConfig, VoiceState } from '../types/ayat.ts';
 
 interface VoiceVisualizerProps {
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   frequencyData?: Uint8Array | null;
   height?: number;
@@ -64,7 +65,7 @@ export function VoiceVisualizer({
         innerWidth = parent.clientWidth - padX;
       }
       const w = Math.max(Math.floor(innerWidth), 160);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, propsRef.current.appearance.lowPowerMode ? 1 : 1.5);
       canvas.width = w * dpr;
       canvas.height = height * dpr;
       canvas.style.width = `${w}px`;
@@ -77,10 +78,19 @@ export function VoiceVisualizer({
     if (canvas.parentElement) ro.observe(canvas.parentElement);
 
     const draw = (now: number) => {
+      const { voiceState: st, audioLevel: propLvl, appearance: app, frequencyData: freq, bars: barCount } =
+        propsRef.current;
+      const active = st === 'listening' || st === 'speaking' || st === 'interrupting';
+      const frameInterval = 1000 / (app.lowPowerMode ? 15 : active ? 30 : 18);
+      if (!app.reducedMotion && now - lastTs < frameInterval - 1) {
+        if (document.visibilityState === 'visible') {
+          rafId = requestAnimationFrame(draw);
+        }
+        return;
+      }
       const dt = Math.min((now - lastTs) / 1000, 0.05);
       lastTs = now;
-      const { voiceState: st, audioLevel: lvl, appearance: app, frequencyData: freq, bars: barCount } =
-        propsRef.current;
+      const lvl = propLvl ?? useAyatStore.getState().audioLevel;
 
       const width = canvas.clientWidth || 160;
       ctx.clearRect(0, 0, width, height);

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { AppearanceConfig, VoiceState } from '../types/ayat.ts';
 import { VxeOrb } from './VxeOrb.tsx';
 
 interface VxeCore3DProps {
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   height?: number;
   companionMood?: string;
@@ -354,8 +355,9 @@ export function VxeCore3D({
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      const { voiceState: st, audioLevel: level, appearance: app, companionMood: mood } =
+      const { voiceState: st, audioLevel: propLevel, appearance: app, companionMood: mood } =
         stateRef.current;
+      const level = propLevel ?? useAyatStore.getState().audioLevel;
       const palette = STATE_PALETTE[st] ?? STATE_PALETTE.idle;
       const moodTint = st === 'idle' && mood ? MOOD_HEX_TINTS[mood] : undefined;
       const audioBoost = app.audioReactive ? Math.min(Math.max(level, 0), 1) : 0;

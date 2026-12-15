@@ -1,6 +1,61 @@
 import { AlertTriangle, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+
+interface ChunkErrorBoundaryProps {
+  resetKey: string;
+  onRetry: () => void;
+  children: ReactNode;
+}
+
+interface ChunkErrorBoundaryState {
+  error: Error | null;
+}
+
+class ChunkErrorBoundary extends Component<ChunkErrorBoundaryProps, ChunkErrorBoundaryState> {
+  state: ChunkErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ChunkErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: ChunkErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          role="alert"
+          data-testid="chunk-load-error"
+          className="rounded-2xl border border-rose-400/35 bg-rose-500/10 p-6 text-sm text-rose-100 space-y-3"
+        >
+          <div className="font-semibold flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-300 shrink-0" />
+            <span>Failed to load this Studio panel</span>
+          </div>
+          <p className="text-xs font-mono text-rose-200/80 break-words">
+            {this.state.error.message || 'Module chunk request failed.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onRetry();
+            }}
+            className="inline-flex items-center rounded-lg border border-rose-300/40 bg-rose-500/20 px-3 py-1.5 text-xs font-mono text-rose-100 hover:bg-rose-500/30 cursor-pointer"
+          >
+            Retry loading panel
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import { ApprovalModal } from './components/ApprovalModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ToastCenter, type ToastItem } from './components/ToastCenter.tsx';
@@ -257,7 +312,6 @@ export default function App() {
 
   const {
     voiceState,
-    audioLevel,
     realtimeTransport,
     capabilities,
     systemMetrics,
@@ -268,7 +322,6 @@ export default function App() {
     setSystemMetrics,
   } = useAyatStore(useShallow((state) => ({
     voiceState: state.voiceState,
-    audioLevel: activeScreen === 'voice-lab' ? 0 : state.audioLevel,
     realtimeTransport: state.realtimeTransport,
     capabilities: state.capabilities,
     systemMetrics: state.systemMetrics,
@@ -278,6 +331,7 @@ export default function App() {
     setCapabilities: state.setCapabilities,
     setSystemMetrics: state.setSystemMetrics,
   })));
+  const [chunkRetryKey, setChunkRetryKey] = useState(0);
 
   const [appearance, setAppearance] = useState<AppearanceConfig>(() => {
     try {
@@ -1311,6 +1365,10 @@ export default function App() {
         />
 
         <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+          <ChunkErrorBoundary
+            resetKey={`${activeScreen}:${chunkRetryKey}`}
+            onRetry={() => setChunkRetryKey((k) => k + 1)}
+          >
           <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div
@@ -1349,7 +1407,6 @@ export default function App() {
                 <CommandCenterScreen
                   voiceState={voiceState}
                   onSetVoiceState={setVoiceState}
-                  audioLevel={audioLevel}
                   appearance={appearance}
                   companionMood={companionMeta?.mood}
                   welcomeGreeting={greetingResult?.greeting ?? null}
@@ -1727,7 +1784,6 @@ export default function App() {
                       });
                   }}
                   voiceState={voiceState}
-                  audioLevel={audioLevel}
                   appearance={appearance}
                 />
               )}
@@ -1737,7 +1793,6 @@ export default function App() {
                   appearance={appearance}
                   onChangeAppearance={setAppearance}
                   voiceState={voiceState}
-                  audioLevel={audioLevel}
                   companionMood={companionMeta?.mood}
                 />
               )}
@@ -1949,6 +2004,7 @@ export default function App() {
               {activeScreen === 'automation-workflows' && <AutomationWorkflowScreen />}
           </motion.div>
           </Suspense>
+          </ChunkErrorBoundary>
         </main>
 
         <HUDTelemetry
