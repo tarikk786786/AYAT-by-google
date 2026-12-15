@@ -87,6 +87,14 @@ class SpeechIOServiceTests(unittest.TestCase):
     def test_local_whisper_transcription_uses_language_and_returns_text(self) -> None:
         model_dir = self.root / "whisper"
         model_dir.mkdir()
+        import json
+        (model_dir / "model.bin").write_bytes(b"fake-model")
+        (model_dir / "config.json").write_text(
+            json.dumps({"lang_ids": {"hi": 0}, "suppress_ids": [], "suppress_ids_begin": []}),
+            encoding="utf-8",
+        )
+        (model_dir / "tokenizer.json").write_text(json.dumps({"version": "1.0", "model": {"type": "BPE", "vocab": {}, "merges": []}}), encoding="utf-8")
+        (model_dir / "preprocessor_config.json").write_text(json.dumps({"feature_size": 80}), encoding="utf-8")
         config = AyatConfig(
             data_dir=self.root,
             db_path=self.root / "db.sqlite3",
@@ -97,7 +105,7 @@ class SpeechIOServiceTests(unittest.TestCase):
         test_case = self
 
         class FakeWhisperModel:
-            def __init__(self, path: str, device: str, compute_type: str) -> None:
+            def __init__(self, path: str, device: str, compute_type: str, local_files_only: bool) -> None:
                 self.path = path
                 self.device = device
                 self.compute_type = compute_type
@@ -201,6 +209,13 @@ class SpeechIOServiceTests(unittest.TestCase):
         result = self.service.synthesize_base64("Hello, I am AYAT.", "english")
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], "unsupported_language")
+    def test_unsupported_languages_do_not_reach_speech_engines(self) -> None:
+        for language in ("hindi", "english"):
+            with self.subTest(language=language):
+                result = self.service.synthesize_base64("Example", language)
+                self.assertEqual(result["status"], "unsupported_language")
+                transcription = self.service.transcribe_base64("AA==", "audio/wav", language)
+                self.assertEqual(transcription["status"], "unsupported_language")
 
     def test_piper_never_falls_back_to_another_language_voice(self) -> None:
         model = self.root / "hinglish.onnx"

@@ -160,7 +160,7 @@ export function loadDynamicAppConfig(env: Record<string, string | undefined>): D
     ownerName: env.OWNER_NAME?.trim() || 'Tarik',
     defaultLlmProvider: env.DEFAULT_LLM_PROVIDER?.trim().toLowerCase() || 'openrouter',
     defaultLlmModel: env.DEFAULT_LLM_MODEL?.trim() || 'openai/gpt-4o-mini',
-    defaultTtsProvider: env.DEFAULT_TTS_PROVIDER?.trim().toLowerCase() || 'piper_urdu',
+    defaultTtsProvider: env.DEFAULT_TTS_PROVIDER?.trim().toLowerCase() || 'piper_local',
     defaultLanguageMode,
     languageModeSourceNote: langCheck.valid
       ? `Active spoken language mode: ${defaultLanguageMode}`

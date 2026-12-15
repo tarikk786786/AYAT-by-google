@@ -228,7 +228,7 @@ export interface VadSettings {
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
   spokenLanguage: SpokenLanguage;
-  ttsProvider: 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
+  ttsProvider: 'piper_local' | 'piper_urdu' | 'edge_tts' | 'vexyl' | 'sarvam_bulbul' | 'gemini_live';
   sttProvider: 'faster_whisper' | 'groq_whisper' | 'sarvam_saarika';
 }
 
@@ -332,7 +332,7 @@ export interface IntegrationConnector extends SampleMetadata {
   id: string;
   name: string;
   protocol: string;
-  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected';
+  status: 'connected' | 'not_configured' | 'requires_approval' | 'disconnected' | 'configured_unverified';
   scopes: string[];
   policyNotice: string;
   writeRequiresConfirmation: boolean;
