@@ -150,6 +150,16 @@
   background: transparent;
 }
 
+.ayat-shell:has([data-ayat-hud-nav]) .ayat-main {
+  margin-right: 4rem;
+}
+
+@media (min-width: 900px) {
+  .ayat-shell:has([data-ayat-hud-nav="expanded"]) .ayat-main {
+    margin-right: 20rem;
+  }
+}
+
 .ayat-home {
   isolation: isolate;
 }

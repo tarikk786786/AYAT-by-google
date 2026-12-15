@@ -513,3 +513,11 @@ test('chat streams report exactly one terminal outcome and preserve streamed tex
     });
   }
 });
+
+test('Markdown memory export preserves Unicode and renders stored content as literal text', async () => {
+  const { formatMemoryMarkdown } = await import('./memoryMarkdown.ts');
+  const exported = formatMemoryMarkdown([{ category: 'project', summary: 'آیت\r\n## embedded\n<img src=x>' }]);
+  assert.match(exported, /    summary: آیت\n    ## embedded\n    <img src=x>/);
+  assert.doesNotMatch(exported, /^## embedded/m);
+  assert.match(formatMemoryMarkdown([]), /No memory records/);
+});

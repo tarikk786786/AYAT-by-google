@@ -49,10 +49,11 @@ const NAV_ITEMS: { id: ScreenId; label: string; icon: React.ComponentType<{ clas
 ];
 
 export function HUDNav({ activeScreen, onSelect, pendingApprovalCount, onEmergencyStop }: HUDNavProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 899px)').matches);
 
   return (
     <aside
+      data-ayat-hud-nav={collapsed ? 'collapsed' : 'expanded'}
       className={`fixed inset-y-0 right-0 z-40 flex flex-col ${collapsed ? 'w-16' : 'w-80'} transition-all duration-300 bg-[#0a0d0f]/90 border-l border-ivory-warm/[0.06] backdrop-blur-xl`}
     >
       <div className="flex items-center justify-between h-14 px-3 border-b border-ivory-warm/[0.06]">
@@ -110,7 +111,10 @@ export function HUDNav({ activeScreen, onSelect, pendingApprovalCount, onEmergen
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelect(item.id)}
+                    onClick={() => {
+                      onSelect(item.id);
+                      if (window.matchMedia('(max-width: 899px)').matches) setCollapsed(true);
+                    }}
                     aria-current={active ? 'page' : undefined}
                     className={`w-full min-h-10 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 cursor-pointer ${
                       active
