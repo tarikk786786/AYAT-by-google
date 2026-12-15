@@ -9,6 +9,7 @@ production gateway from the AYAT project root.
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
@@ -20,12 +21,16 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ayat.config import AyatConfig
 
 LOGGER = logging.getLogger("ayat.desktop")
 STUDIO_CANDIDATE_PORTS = (3001, 3000)
+WORLD_SOURCE_HOSTS = frozenset({
+    "earthquake.usgs.gov", "eonet.gsfc.nasa.gov", "open-meteo.com",
+    "www.bbc.com", "www.bbc.co.uk", "bbc.com", "bbc.co.uk",
+})
 
 
 def _is_local_studio_origin(studio_url: str, requested_url: str) -> bool:
@@ -41,6 +46,14 @@ def _is_local_studio_origin(studio_url: str, requested_url: str) -> bool:
         return studio[1] in {"localhost", "127.0.0.1", "::1"} and studio == origin(requested_url)
     except ValueError:
         return False
+
+
+def _studio_mode_url(studio_url: str, mode: Optional[str]) -> str:
+    if mode not in ("chat", "talk"):
+        return studio_url
+    url = urlsplit(studio_url)
+    query = [(key, value) for key, value in parse_qsl(url.query, keep_blank_values=True) if key != "ayatMode"]
+    return url._replace(query=urlencode([*query, ("ayatMode", mode)])).geturl()
 
 
 def _setup_logging() -> Path:
@@ -105,7 +118,7 @@ def resolve_studio_root() -> Optional[Path]:
         exe_dir = Path(sys.executable).resolve().parent
         marker = exe_dir / "ayat_studio_root.txt"
         if marker.is_file():
-            marked = marker.read_text(encoding="utf-8").strip()
+            marked = marker.read_text(encoding="utf-8-sig").strip()
             if marked:
                 candidates.append(Path(marked))
         candidates.append(exe_dir)
@@ -223,10 +236,13 @@ def resolve_or_start_studio() -> tuple[str, Optional[subprocess.Popen[bytes]]]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Open AYAT Studio.")
+    parser.add_argument("--mode", choices=("chat", "talk"))
+    options = parser.parse_args()
     log_path = _setup_logging()
     try:
         from PySide6.QtCore import Qt, QUrl  # type: ignore[import-not-found]
-        from PySide6.QtGui import QAction, QColor, QCloseEvent, QIcon, QPainter, QPixmap  # type: ignore[import-not-found]
+        from PySide6.QtGui import QAction, QColor, QCloseEvent, QDesktopServices, QIcon, QPainter, QPixmap  # type: ignore[import-not-found]
         from PySide6.QtWebEngineCore import QWebEnginePermission  # type: ignore[import-not-found]
         from PySide6.QtWebEngineWidgets import QWebEngineView  # type: ignore[import-not-found]
         from PySide6.QtWidgets import (  # type: ignore[import-not-found]
@@ -301,17 +317,19 @@ def main() -> int:
     view = QWebEngineView(window)
 
     def request_web_permission(permission: QWebEnginePermission) -> None:
-        if (
-            permission.permissionType() != QWebEnginePermission.PermissionType.MediaAudioCapture
-            or not _is_local_studio_origin(studio_url, permission.origin().toString())
-        ):
+        capture_types = {
+            QWebEnginePermission.PermissionType.MediaAudioCapture: "microphone",
+            QWebEnginePermission.PermissionType.MediaVideoCapture: "camera",
+        }
+        device = capture_types.get(permission.permissionType())
+        if not device or not _is_local_studio_origin(studio_url, permission.origin().toString()):
             permission.deny()
             return
 
         answer = QMessageBox.question(
             window,
-            "AYAT microphone access",
-            "Allow this AYAT Studio session to use your microphone?",
+            f"AYAT {device} access",
+            f"Allow this AYAT Studio session to use your {device}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -320,8 +338,15 @@ def main() -> int:
         else:
             permission.deny()
 
+    def open_world_source(request) -> None:
+        url = request.requestedUrl()
+        if (request.isUserInitiated() and url.scheme() == "https" and not url.userInfo()
+                and url.host().lower() in WORLD_SOURCE_HOSTS and _is_local_studio_origin(studio_url, view.url().toString())):
+            QDesktopServices.openUrl(url)
+
     view.page().permissionRequested.connect(request_web_permission)
-    view.setUrl(QUrl(studio_url))
+    view.page().newWindowRequested.connect(open_world_source)
+    view.setUrl(QUrl(_studio_mode_url(studio_url, options.mode)))
     window.setCentralWidget(view)
 
     def _show_window() -> None:

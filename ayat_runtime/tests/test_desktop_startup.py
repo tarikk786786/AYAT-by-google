@@ -7,6 +7,14 @@ import desktop_qt
 
 
 class DesktopStartupTests(unittest.TestCase):
+    def test_launch_modes_keep_the_studio_origin(self) -> None:
+        studio = "http://127.0.0.1:3001"
+        self.assertEqual(desktop_qt._studio_mode_url(studio, "chat"), studio + "?ayatMode=chat")
+        self.assertEqual(desktop_qt._studio_mode_url(studio, None), studio)
+        configured = studio + "/?tenant=local&ayatMode=chat"
+        self.assertEqual(desktop_qt._studio_mode_url(configured, "talk"), studio + "/?tenant=local&ayatMode=talk")
+        self.assertEqual(desktop_qt._studio_mode_url(studio, "unknown"), studio)
+
     def test_microphone_permission_matches_only_the_active_local_studio_origin(self) -> None:
         studio = "http://127.0.0.1:3001"
         self.assertTrue(desktop_qt._is_local_studio_origin(studio, studio + "/voice"))

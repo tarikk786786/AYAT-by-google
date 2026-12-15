@@ -513,3 +513,44 @@ test('chat streams report exactly one terminal outcome and preserve streamed tex
     });
   }
 });
+
+test('Markdown memory export preserves Unicode and renders stored content as literal text', async () => {
+  const { formatMemoryMarkdown } = await import('./memoryMarkdown.ts');
+  const exported = formatMemoryMarkdown([{ category: 'project', summary: 'آیت\r\n## embedded\n<img src=x>' }]);
+  assert.match(exported, /    summary: آیت\n    ## embedded\n    <img src=x>/);
+  assert.doesNotMatch(exported, /^## embedded/m);
+  assert.match(formatMemoryMarkdown([]), /No memory records/);
+});
+
+test('desktop layout accepts actual screens and defaults invalid preferences', async () => {
+  const { parseDesktopLayout } = await import('../components/hud/desktopLayout.ts');
+  assert.deepEqual(parseDesktopLayout({
+    startScreen: 'backup-recovery',
+    navigationSide: 'left',
+    showEngineStatus: false,
+  }), { startScreen: 'backup-recovery', navigationSide: 'left', showEngineStatus: false });
+  assert.deepEqual(parseDesktopLayout({
+    startScreen: 'missing-screen',
+    navigationSide: 'bottom',
+    showEngineStatus: 'false',
+  }), { startScreen: 'command-center', navigationSide: 'right', showEngineStatus: true });
+});
+
+test('AYAT desktop routes Chat and Talk launch modes without replacing the saved default', async () => {
+  const { resolveDesktopStartScreen } = await import('../components/hud/desktopLayout.ts');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=chat', 'memory-center'), 'conversation');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=talk', 'memory-center'), 'command-center');
+  assert.equal(resolveDesktopStartScreen('?ayatMode=unknown', 'memory-center'), 'memory-center');
+  assert.equal(resolveDesktopStartScreen('', 'memory-center'), 'memory-center');
+});
+
+test('local camera scene analysis distinguishes motion from a global lighting change', async () => {
+  const { measureCameraFrame } = await import('./cameraAwareness.ts');
+  const dim = new Uint8ClampedArray(400).fill(20);
+  const evenlyLit = new Uint8ClampedArray(400).fill(100);
+  const changed = evenlyLit.slice();
+  changed.fill(185, 0, 100);
+  assert.deepEqual(measureCameraFrame(dim), { lighting: 'Low light', motion: undefined });
+  assert.equal(measureCameraFrame(evenlyLit, dim).motion, 'Scene steady');
+  assert.equal(measureCameraFrame(changed, evenlyLit).motion, 'Scene change detected');
+});

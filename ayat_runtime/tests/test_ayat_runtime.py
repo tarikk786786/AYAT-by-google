@@ -308,6 +308,69 @@ class AyatRuntimeTestSuite(unittest.TestCase):
         finally:
             conn.close()
 
+        from ayat_runtime.bridge_cli import _handle
+
+        report = _handle(self.rt, "schedules.last_run", {"id": "sched-due-1"})["run"]
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual([tool["tool"] for tool in report["tools"]], ["system.health"])
+        self.assertTrue(report["tools"][0]["verified"])
+        self.assertTrue(report["tools"][0]["output"])
+
+    def test_schedule_creation_respects_cron_and_rejects_unsupported_expressions(self) -> None:
+        from datetime import datetime, timezone
+
+        from ayat.automation.task_worker import compute_next_run
+        from ayat_runtime.bridge_cli import _handle
+
+        now = datetime(2026, 12, 14, 3, 56, tzinfo=timezone.utc)
+        self.assertEqual(compute_next_run("*/15 * * * *", now), "2026-12-14T04:00:00+00:00")
+        self.assertEqual(compute_next_run("30 3 * * 1", now), "2026-12-21T03:30:00+00:00")
+        draft = {"name": "Monday brief", "action": "daily brief"}
+        invalid = _handle(self.rt, "schedules.create", {**draft, "cronExpr": "90 12 * * *"})
+        self.assertFalse(invalid["ok"])
+        self.assertEqual(_handle(self.rt, "schedules.list", {})["schedules"], [])
+
+        created = _handle(self.rt, "schedules.create", {**draft, "cronExpr": "30 3 * * 1"})
+        self.assertTrue(created["ok"], created)
+        next_run = datetime.fromisoformat(created["schedule"]["nextRunAt"])
+        self.assertGreater(next_run, datetime.now(timezone.utc))
+        self.assertEqual((next_run.weekday(), next_run.hour, next_run.minute), (0, 3, 30))
+
+    def test_one_time_reminder_survives_restart_and_never_runs_tools(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from ayat_runtime.bridge_cli import _handle
+
+        now = datetime.now(timezone.utc)
+        due = now + timedelta(minutes=2)
+        reminder = _handle(self.rt, "schedules.create", {
+            "name": "Reminder",
+            "action": "Run health audit",
+            "remindAt": due.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(),
+        })
+        self.assertTrue(reminder["ok"], reminder)
+        schedule_id = reminder["schedule"]["id"]
+        self.assertEqual(reminder["schedule"]["nextRunAt"], due.isoformat())
+        self.rt.shutdown()
+        self.rt = AyatRuntimeContainer(self.cfg, start_worker=False)
+        self.assertEqual(self.rt.worker._process_due_schedules(now), 0)
+
+        self.assertEqual(self.rt.worker._process_due_schedules(due), 1)
+        self.assertEqual(self.rt.worker._process_due_schedules(due + timedelta(minutes=1)), 0)
+
+        row = _handle(self.rt, "schedules.list", {})["schedules"][0]
+        self.assertEqual(row["lastStatus"], "reminder_due")
+        self.assertFalse(row["enabled"])
+        self.assertIsNone(row["nextRunAt"])
+        self.assertFalse(_handle(self.rt, "schedules.toggle", {"id": schedule_id})["ok"])
+        conn = self.rt.db.connect()
+        try:
+            events = conn.execute("SELECT type FROM audit_events WHERE session_id = 'scheduler'").fetchall()
+            self.assertEqual([event["type"] for event in events], ["schedule.reminder_due"])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM tool_executions").fetchone()[0], 0)
+        finally:
+            conn.close()
+
     def test_09_mcp_http_blocks_redirects_and_private_ips(self) -> None:
         import http.server
         import threading

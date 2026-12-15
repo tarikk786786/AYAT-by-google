@@ -2065,7 +2065,7 @@ async function startServer() {
   });
 
   app.post('/api/schedules', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
-    const { name, cronExpr = '0 9 * * *', action, channel = 'desktop' } = (req.body ?? {}) as Record<
+    const { name, cronExpr = '0 9 * * *', action, channel = 'desktop', remindAt } = (req.body ?? {}) as Record<
       string,
       unknown
     >;
@@ -2079,9 +2079,19 @@ async function startServer() {
         cronExpr: String(cronExpr).trim(),
         action: action.trim(),
         channel: String(channel).trim(),
+        remindAt,
       });
-      broadcastWsEvent('schedule.created', { schedule: out.schedule }, 'ayat_runtime');
-      res.status(201).json(out);
+      if (out.ok) broadcastWsEvent('schedule.created', { schedule: out.schedule }, 'ayat_runtime');
+      res.status(out.ok ? 201 : 400).json(out);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/schedules/:id/last-run', requireOwnerAuthIfEnabled(pythonRuntime), async (req, res) => {
+    try {
+      const out = await runPythonBridge('schedules.last_run', { id: req.params.id });
+      res.status(out.ok ? 200 : 404).json(out);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }
@@ -2091,7 +2101,7 @@ async function startServer() {
     const id = String(req.params.id || '').trim();
     try {
       const out = await runPythonBridge('schedules.toggle', { id });
-      res.status(out.ok ? 200 : 404).json(out);
+      res.status(out.ok ? 200 : out.status === 'not_found' ? 404 : 409).json(out);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
     }
@@ -3653,6 +3663,14 @@ async function startServer() {
       res.json(await runPythonBridge('analytics.summary', {}, 12_000));
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(String(err)) });
+    }
+  });
+
+  app.get('/api/world/snapshot', requireOwnerAuthIfEnabled(pythonRuntime), async (_req, res) => {
+    try {
+      res.json(await runPythonBridge('world.snapshot', {}, 25_000));
+    } catch (err) {
+      res.status(503).json({ ok: false, error: redactSecrets(String(err)) });
     }
   });
 

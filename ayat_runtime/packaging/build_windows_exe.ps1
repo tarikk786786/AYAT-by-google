@@ -1,6 +1,8 @@
 # AYAT Windows Desktop Build & Verification Script (Run on Windows 10/11)
 # Builds the React Studio bundle + PyInstaller AYAT.exe and computes SHA-256 release hash.
 
+param([switch]$CreateDesktopShortcuts)
+
 $ErrorActionPreference = "Stop"
 
 function Get-AyatPython {
@@ -41,4 +43,21 @@ if (Test-Path $exePath) {
     Write-Host "Build complete: $exePath (SHA-256: $hash)"
 } else {
     throw "Expected executable not found at $exePath"
+}
+
+if ($CreateDesktopShortcuts) {
+    $target = (Resolve-Path $exePath).Path
+    $desktop = [Environment]::GetFolderPath("DesktopDirectory")
+    $shortcutHost = New-Object -ComObject WScript.Shell
+    foreach ($mode in @("Chat", "Talk")) {
+        $link = Join-Path $desktop "AYAT $mode.lnk"
+        if (Test-Path $link) { continue }
+        $shortcut = $shortcutHost.CreateShortcut($link)
+        $shortcut.TargetPath = $target
+        $shortcut.Arguments = "--mode=" + $mode.ToLowerInvariant()
+        $shortcut.WorkingDirectory = Split-Path -Parent $target
+        $shortcut.IconLocation = "$target,0"
+        $shortcut.Save()
+        Write-Host "Created $link"
+    }
 }

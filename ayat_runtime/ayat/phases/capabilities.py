@@ -26,6 +26,7 @@ from ayat.db.database import AyatDatabase
 from ayat.memory.service import MemoryService
 from ayat.ops.backup_update import BackupAndOpsService
 from ayat.phases.catalog import PHASE_CATALOG_SEEDS, group_for_phase
+from ayat.phases.world_monitor import WorldMonitor
 from ayat.security.permissions import PermissionEngine, redact_secrets
 from ayat.tools.registry import ToolRegistry
 
@@ -103,6 +104,7 @@ class DomainCapabilityService:
         self.computer_control = computer_control
         self.workspace_root = Path(workspace_root).resolve()
         self._http_opener = urllib.request.build_opener(_NoRedirectHandler)
+        self.world_monitor = WorldMonitor(self._http_opener)
 
     def _get_setting(self, key: str, default: Any = None) -> Any:
         conn = self.db.connect()

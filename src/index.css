@@ -150,6 +150,24 @@
   background: transparent;
 }
 
+.ayat-shell {
+  --ayat-nav-width: 4rem;
+}
+.ayat-shell[data-ayat-nav-side="right"] :is(.ayat-main, .ayat-engine-footer) {
+  margin-right: var(--ayat-nav-width);
+}
+.ayat-shell[data-ayat-nav-side="left"] :is(.ayat-main, .ayat-engine-footer) {
+  margin-left: var(--ayat-nav-width);
+}
+.ayat-shell[data-ayat-density="dense"] .ayat-main {
+  padding: .65rem;
+}
+@media (min-width: 900px) {
+  .ayat-shell:has([data-ayat-hud-nav="expanded"]) {
+    --ayat-nav-width: 20rem;
+  }
+}
+
 .ayat-home {
   isolation: isolate;
 }

@@ -14,10 +14,9 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
-import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
 import { VoiceVisualizer } from '../components/VoiceVisualizer.tsx';
 import {
   Button,
@@ -30,10 +29,9 @@ import {
   StatusPill,
   StatusToneText,
 } from '../components/ui/Primitives.tsx';
-import { VxeCore3D } from '../components/VxeCore3D.tsx';
-import { WireframeAvatar } from '../components/WireframeAvatar.tsx';
 import { CompanionPortrait } from '../components/CompanionPortrait.tsx';
 import { VxeOrb } from '../components/VxeOrb.tsx';
+import { computeRms } from '../lib/audioPcm.ts';
 import { PHASES_92 } from '../data/phases92.ts';
 import { fetchBackendPhases, synthesizeLocalVoice, transcribeLocalVoice } from '../lib/ayatClient.ts';
 import type {
@@ -54,6 +52,21 @@ import type {
   WorkerStatusPayload,
   WrittenLanguage,
 } from '../types/ayat.ts';
+
+const CompanionScenes = lazy(() => import('../components/CompanionScenes.tsx'));
+
+const VxeCore3D = lazy(() =>
+  import('../components/VxeCore3D.tsx').then((m) => ({ default: m.VxeCore3D })),
+);
+const WireframeAvatar = lazy(() =>
+  import('../components/WireframeAvatar.tsx').then((m) => ({ default: m.WireframeAvatar })),
+);
+const LiveEventActivityChart = lazy(() =>
+  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.LiveEventActivityChart })),
+);
+const PhaseSpecDistributionChart = lazy(() =>
+  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.PhaseSpecDistributionChart })),
+);
 
 interface CommandCenterScreenProps {
   voiceState: VoiceState;
@@ -79,7 +92,7 @@ interface CommandCenterScreenProps {
   onOpenConnectionModal: () => void;
   onReviewApproval: (req: ApprovalRequest) => void;
   onTriggerBargeIn: () => void;
-  onSendMessage: (content: string, language: WrittenLanguage) => void;
+  onSendMessage: (content: string, language: WrittenLanguage) => Promise<ChatMessage | null>;
   isStreaming?: boolean;
   onCancelChatStream?: () => void;
 }
@@ -117,6 +130,8 @@ function timeLabel(timestamp: string) {
     : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+const WorldMonitor = lazy(() => import('../components/WorldMonitor.tsx').then((module) => ({ default: module.WorldMonitor })));
+
 export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const {
     voiceState,
@@ -150,140 +165,238 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
   const [livePhases, setLivePhases] = useState(PHASES_92);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<WrittenLanguage>('hinglish');
-  const [visualMode, setVisualMode] = useState<'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact'>(
-    appearance.orbLayout === 'compact_orb' ? 'compact' : 'vxe3d',
-  );
+  const [visualMode, setVisualMode] = useState<'world' | 'portrait' | 'vxe2d' | 'vxe3d' | 'wireframe' | 'compact' | 'scenes'>('world');
+  const chartsRef = useRef<HTMLElement | null>(null);
+  const [showCharts, setShowCharts] = useState(false);
+
+  useEffect(() => {
+    const section = chartsRef.current;
+    if (!section) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShowCharts(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setShowCharts(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, []);
+
   const [micRecording, setMicRecording] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string>('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
-  const prevMsgCountRef = useRef<number>(messages.length);
+  const audioMeterRef = useRef<{ context: AudioContext; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer> } | null>(null);
+  const talkRevision = useRef(0);
+  const talkStarting = useRef(false);
+  const holdActive = useRef(false);
 
-  const stopTtsAudio = () => {
-    if (ttsAudioRef.current) {
-      ttsAudioRef.current.pause();
-      ttsAudioRef.current.currentTime = 0;
-      ttsAudioRef.current = null;
+  const stopAudioMeter = useCallback(() => {
+    const meter = audioMeterRef.current;
+    audioMeterRef.current = null;
+    if (meter) void meter.context.close().catch(() => undefined);
+  }, []);
+
+  const startAudioMeter = async (source: MediaStream | HTMLAudioElement) => {
+    if (typeof AudioContext === 'undefined') return;
+    stopAudioMeter();
+    let context: AudioContext | undefined;
+    try {
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      const meter = { context, analyser, samples: new Float32Array(analyser.fftSize) };
+      audioMeterRef.current = meter;
+      if (context.state !== 'running') await context.resume();
+      if (audioMeterRef.current !== meter) return;
+      if (source instanceof HTMLAudioElement) {
+        context.createMediaElementSource(source).connect(analyser);
+        analyser.connect(context.destination);
+      } else {
+        context.createMediaStreamSource(source).connect(analyser);
+      }
+    } catch {
+      if (audioMeterRef.current?.context === context) stopAudioMeter();
     }
   };
 
-  useEffect(() => {
-    if (messages.length > prevMsgCountRef.current) {
-      const latest = messages[messages.length - 1];
-      if (latest && latest.role === 'assistant' && latest.content && voiceFeedback === 'Thinking…') {
-        setVoiceFeedback('Speaking…');
-        onSetVoiceState('speaking');
-        void synthesizeLocalVoice({ text: latest.content, language: language === 'urdu' || language === 'arabic' ? 'urdu' : 'hinglish' })
-          .then((tts) => {
-            if (tts.ok && tts.audioBase64) {
-              stopTtsAudio();
-              const audio = new Audio(`data:${tts.mimeType || 'audio/wav'};base64,${tts.audioBase64}`);
-              ttsAudioRef.current = audio;
-              audio.onended = () => {
-                setVoiceFeedback('');
-                onSetVoiceState('idle');
-              };
-              audio.onerror = () => {
-                setVoiceFeedback('Audio playback failed');
-                onSetVoiceState('idle');
-              };
-              void audio.play().catch(() => {
-                setVoiceFeedback('');
-                onSetVoiceState('idle');
-              });
-            } else {
-              setVoiceFeedback(tts.error || 'TTS unavailable');
-              onSetVoiceState('idle');
-            }
-          })
-          .catch(() => {
-            setVoiceFeedback('');
-            onSetVoiceState('idle');
-          });
-      }
-    }
-    prevMsgCountRef.current = messages.length;
-  }, [messages, language, onSetVoiceState, voiceFeedback]);
+  const readSceneAudioLevel = () => {
+    const meter = audioMeterRef.current;
+    if (!meter || meter.context.state !== 'running') return undefined;
+    meter.analyser.getFloatTimeDomainData(meter.samples);
+    return Math.min(1, computeRms(meter.samples) * 3.5);
+  };
 
-  const handleToggleQuickTalk = async () => {
-    if (micRecording) {
-      setMicRecording(false);
-      setVoiceFeedback('Transcribing…');
-      onSetVoiceState('thinking');
-      try {
-        mediaRecorderRef.current?.stop();
-      } catch {
-        // Ignore stop errors
-      }
-      return;
-    }
+  const stopTtsAudio = useCallback(() => {
+    const audio = ttsAudioRef.current;
+    if (!audio) return;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    ttsAudioRef.current = null;
+    stopAudioMeter();
+  }, [stopAudioMeter]);
 
+  const stopQuickCapture = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = null;
+      recorder.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    chunksRef.current = [];
+    stopAudioMeter();
+  }, [stopAudioMeter]);
+
+  useEffect(() => () => {
+    talkRevision.current += 1;
+    stopQuickCapture();
+    stopTtsAudio();
+  }, [stopQuickCapture, stopTtsAudio]);
+
+  const finishQuickTalk = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state !== 'recording') return;
+    setMicRecording(false);
+    setVoiceFeedback('Transcribing…');
+    onSetVoiceState('thinking');
+    recorder.stop();
+  };
+
+  const startQuickTalk = async (hold = false) => {
+    if (talkStarting.current || mediaRecorderRef.current?.state === 'recording') return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setVoiceFeedback('Microphone API unavailable in this window.');
       return;
     }
-
+    talkStarting.current = true;
+    const revision = ++talkRevision.current;
+    const isCurrent = () => talkRevision.current === revision;
     stopTtsAudio();
+    onCancelChatStream?.();
+    const spokenLanguage = language === 'urdu' || language === 'arabic' ? 'urdu' : 'hinglish';
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isCurrent() || (hold && !holdActive.current)) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       mediaStreamRef.current = stream;
       chunksRef.current = [];
-      const mimeType =
-        ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) =>
-          MediaRecorder.isTypeSupported(m),
-        ) || '';
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+        .find((type) => MediaRecorder.isTypeSupported(type));
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      recorder.ondataavailable = (event) => {
+        if (isCurrent() && event.data.size) chunksRef.current.push(event.data);
       };
-
       recorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+        stream.getTracks().forEach((track) => track.stop());
+        if (!isCurrent()) return;
         mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        stopAudioMeter();
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         chunksRef.current = [];
         if (blob.size < 800) {
-          setVoiceFeedback('Clip too short — hold/speak a bit longer.');
+          setVoiceFeedback('Clip too short. Speak a little longer.');
           onSetVoiceState('idle');
           return;
         }
         const reader = new FileReader();
-        reader.onloadend = async () => {
-          const b64 = String(reader.result || '').split(',')[1] || '';
+        reader.onload = async () => {
+          if (!isCurrent()) return;
           try {
             const stt = await transcribeLocalVoice({
-              audioBase64: b64,
-              mimeType: (recorder.mimeType || 'audio/webm').split(';')[0],
-              language: language === 'urdu' || language === 'arabic' ? 'urdu' : 'hinglish',
+              audioBase64: String(reader.result || '').split(',')[1] || '',
+              mimeType: blob.type.split(';')[0],
+              language: spokenLanguage,
             });
+            if (!isCurrent()) return;
             const transcript = (stt.transcript || stt.text || '').trim();
-            if (!stt.ok || !transcript) {
-              setVoiceFeedback(stt.error || 'No speech detected.');
-              onSetVoiceState('idle');
-              return;
-            }
+            if (!stt.ok || !transcript) throw new Error(stt.error || 'No speech detected.');
             setVoiceFeedback('Thinking…');
-            await onSendMessage(transcript, language);
+            const reply = await onSendMessage(transcript, spokenLanguage);
+            if (!isCurrent()) return;
+            if (!reply?.content) throw new Error('No complete reply to speak. Check the conversation.');
+            setVoiceFeedback('Preparing speech…');
+            const speech = await synthesizeLocalVoice({ text: reply.content, language: spokenLanguage });
+            if (!isCurrent()) return;
+            if (!speech.ok || !speech.audioBase64) throw new Error(speech.error || 'Local speech is unavailable.');
+            const audio = new Audio(`data:${speech.mimeType || 'audio/wav'};base64,${speech.audioBase64}`);
+            ttsAudioRef.current = audio;
+            const finish = (message: string) => {
+              if (!isCurrent()) return;
+              stopTtsAudio();
+              setVoiceFeedback(message);
+              onSetVoiceState('idle');
+            };
+            audio.onended = () => finish('');
+            audio.onerror = () => finish('Audio playback failed.');
+            await audio.play();
+            if (!isCurrent() || ttsAudioRef.current !== audio) return;
+            void startAudioMeter(audio);
+            setVoiceFeedback('Speaking…');
+            onSetVoiceState('speaking');
           } catch (err) {
-            setVoiceFeedback(err instanceof Error ? err.message : 'Transcription failed');
+            if (!isCurrent()) return;
+            stopTtsAudio();
+            setVoiceFeedback(err instanceof Error ? err.message : 'Voice turn failed.');
             onSetVoiceState('idle');
           }
         };
+        reader.onerror = () => {
+          if (!isCurrent()) return;
+          setVoiceFeedback('Could not read the recorded audio.');
+          onSetVoiceState('idle');
+        };
         reader.readAsDataURL(blob);
       };
-
       recorder.start(250);
+      void startAudioMeter(stream);
       setMicRecording(true);
-      setVoiceFeedback('Listening… click again to send');
+      setVoiceFeedback(hold ? 'Listening… release to send' : 'Listening… click again to send');
       onSetVoiceState('listening');
     } catch (err) {
+      if (!isCurrent()) return;
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      stopAudioMeter();
       setVoiceFeedback(err instanceof Error ? err.message : 'Microphone permission denied');
       onSetVoiceState('idle');
+    } finally {
+      talkStarting.current = false;
     }
+  };
+
+  const startHoldToTalk = () => {
+    if (holdActive.current || talkStarting.current || mediaRecorderRef.current?.state === 'recording') return;
+    holdActive.current = true;
+    void startQuickTalk(true);
+  };
+  const endHoldToTalk = () => {
+    if (!holdActive.current) return;
+    holdActive.current = false;
+    finishQuickTalk();
+  };
+  const cancelHoldToTalk = () => {
+    if (!holdActive.current) return;
+    holdActive.current = false;
+    talkRevision.current += 1;
+    stopQuickCapture();
+    setMicRecording(false);
+    setVoiceFeedback('');
+    onSetVoiceState('idle');
   };
 
   useEffect(() => {
@@ -384,10 +497,36 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                 <Button
                   size="sm"
                   variant={micRecording ? 'danger' : 'primary'}
-                  onClick={() => void handleToggleQuickTalk()}
+                  onClick={() => micRecording ? finishQuickTalk() : void startQuickTalk()}
                 >
                   <Mic className={`h-3.5 w-3.5 ${micRecording ? 'animate-pulse' : ''}`} />
                   <span>{micRecording ? 'Stop & Send' : 'Talk to AYAT'}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="touch-none"
+                  onPointerDown={(event) => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    startHoldToTalk();
+                  }}
+                  onPointerUp={endHoldToTalk}
+                  onPointerCancel={cancelHoldToTalk}
+                  onLostPointerCapture={cancelHoldToTalk}
+                  onKeyDown={(event) => {
+                    if (event.key !== ' ' && event.key !== 'Enter') return;
+                    event.preventDefault();
+                    if (!event.repeat) startHoldToTalk();
+                  }}
+                  onKeyUp={(event) => {
+                    if (event.key !== ' ' && event.key !== 'Enter') return;
+                    event.preventDefault();
+                    endHoldToTalk();
+                  }}
+                  onBlur={cancelHoldToTalk}
+                >
+                  Hold to talk
                 </Button>
                 <Button size="sm" variant="secondary" onClick={() => onNavigate('conversation')}>
                   <MessageSquare className="h-3.5 w-3.5 text-gold-champagne" />
@@ -401,7 +540,12 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                   size="sm"
                   variant={isStreaming ? 'danger' : 'ghost'}
                   onClick={() => {
+                    talkRevision.current += 1;
+                    holdActive.current = false;
+                    stopQuickCapture();
+                    setMicRecording(false);
                     stopTtsAudio();
+                    onCancelChatStream?.();
                     setVoiceFeedback('');
                     onTriggerBargeIn();
                   }}
@@ -416,11 +560,13 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
+                    ['world', 'World Monitor'],
                     ['portrait', '2D portrait'],
                     ['wireframe', 'Wireframe'],
                     ['vxe2d', 'VXE 2D'],
                     ['vxe3d', 'VXE 3D'],
                     ['compact', 'Compact'],
+                    ['scenes', 'Scene gallery'],
                   ] as const
                 ).map(([mode, label]) => (
                   <Button
@@ -429,7 +575,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     variant={visualMode === mode ? 'secondary' : 'ghost'}
                     onClick={() => {
                       setVisualMode(mode);
-                      if (mode === 'vxe3d') onToggle3dCore();
+                      if (mode === 'vxe3d' && appearance.orbLayout !== 'core_3d') onToggle3dCore();
                     }}
                   >
                     <span>{label}</span>
@@ -438,10 +584,13 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
               </div>
             </div>
 
-            {/* Orb hero surface */}
+            {/* Main display */}
             <div className="relative min-h-[320px] sm:min-h-[400px] flex items-center justify-center">
               <div className="relative z-10 w-full max-w-[640px] mx-auto">
-                {visualMode === 'portrait' || visualMode === 'compact' ? (
+                <Suspense fallback={<div role="status" className="text-center text-sm text-slate-400">Loading display…</div>}>
+                {visualMode === 'world' ? (
+                  <WorldMonitor reducedMotion={appearance.reducedMotion} lowPower={Boolean(appearance.lowPowerMode)} />
+                ) : visualMode === 'portrait' || visualMode === 'compact' ? (
                   <CompanionPortrait
                     name="AYAT"
                     mood={companionMood ?? 'caring'}
@@ -450,7 +599,14 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     reducedMotion={appearance.reducedMotion || visualMode === 'compact'}
                     compact={visualMode === 'compact'}
                   />
-                ) : visualMode === 'wireframe' ? (
+                ) : visualMode === 'scenes' ? (
+                  <CompanionScenes
+                    state={isStreaming && voiceState === 'speaking' ? 'thinking' : voiceState}
+                    readAudioLevel={readSceneAudioLevel}
+                    reducedMotion={appearance.reducedMotion}
+                    lowPower={Boolean(appearance.lowPowerMode)}
+                  />
+                ) : visualMode === 'wireframe' && !appearance.reducedMotion ? (
                   <WireframeAvatar
                     voiceState={voiceState}
                     audioLevel={audioLevel}
@@ -459,7 +615,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     companionMood={companionMood}
                     telemetry={coreTelemetry}
                   />
-                ) : visualMode === 'vxe3d' ? (
+                ) : visualMode === 'vxe3d' && !appearance.reducedMotion ? (
                   <VxeCore3D
                     voiceState={voiceState}
                     audioLevel={audioLevel}
@@ -480,6 +636,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     />
                   </div>
                 )}
+                </Suspense>
               </div>
             </div>
           </div>
@@ -710,9 +867,13 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       </section>
 
       {/* Telemetry Charts */}
-      <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
-        <LiveEventActivityChart events={events} />
-        <PhaseSpecDistributionChart phases={livePhases} />
+      <section ref={chartsRef} className="grid min-h-[240px] min-w-0 grid-cols-1 gap-6 lg:grid-cols-2" aria-label="Telemetry charts">
+        {showCharts && (
+          <Suspense fallback={<div role="status" className="text-sm text-slate-400">Loading telemetry charts…</div>}>
+            <LiveEventActivityChart events={events} />
+            <PhaseSpecDistributionChart phases={livePhases} />
+          </Suspense>
+        )}
       </section>
 
       {/* System Telemetry Footer */}

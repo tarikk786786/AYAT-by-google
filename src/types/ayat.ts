@@ -572,6 +572,14 @@ export interface PersonaConfig {
   expressionState: 'calm' | 'attentive' | 'thinking' | 'warm' | 'focused';
 }
 
+export interface ScheduleDraft {
+  name: string;
+  action: string;
+  channel: string;
+  cronExpr?: string;
+  remindAt?: string;
+}
+
 export interface ScheduleRecord {
   id: string;
   name: string;
@@ -581,6 +589,22 @@ export interface ScheduleRecord {
   enabled: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
+  lastStatus?: string | null;
+  lastError?: string | null;
+}
+
+export interface ScheduleRunReport {
+  at: string;
+  status: string | null;
+  error: string | null;
+  tools: {
+    executionId: string;
+    tool: string;
+    status: string;
+    verified: boolean;
+    output: Record<string, unknown>;
+    error: string | null;
+  }[];
 }
 
 export interface McpServerRecord {
@@ -658,6 +682,8 @@ export interface WorkerStatusPayload {
     running: boolean;
     ticks?: number;
     processed?: number;
+    processedSchedules?: number;
+    workerId?: string;
     lastTickAt?: string | null;
     pendingOrRunning?: number;
   };
