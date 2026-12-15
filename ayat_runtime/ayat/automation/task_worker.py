@@ -24,43 +24,43 @@ from ayat.security.permissions import redact_secrets
 if TYPE_CHECKING:
     from ayat.security.control_plane import AyatControlPlane
 
-INTERVAL_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
-HOURLY_RE = re.compile(r"^(\d{1,2})\s+\*\s+\*\s+\*\s+\*$")
-DAILY_RE = re.compile(r"^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$")
+ONE_TIME_REMINDER = "@once"
+CRON_ERROR = (
+    "Use a UTC cron schedule for every minute, every N minutes, hourly, daily, or weekly "
+    "(for example 30 3 * * 1 for Monday 03:30 UTC)."
+)
 
 
 def compute_next_run(cron_expr: str, from_dt: Optional[datetime] = None) -> str:
-    """Computes the next UTC ISO timestamp for standard 5-field cron expressions."""
+    """Return the next matching minute for the scheduler's supported UTC cron forms."""
     now = (from_dt or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    expr = cron_expr.strip()
-
-    if expr == "* * * * *":
-        return (now + timedelta(minutes=1)).replace(second=0, microsecond=0).isoformat()
-
-    m_int = INTERVAL_RE.match(expr)
-    if m_int:
-        step = max(1, min(59, int(m_int.group(1))))
-        return (now + timedelta(minutes=step)).replace(second=0, microsecond=0).isoformat()
-
-    m_hour = HOURLY_RE.match(expr)
-    if m_hour:
-        minute = max(0, min(59, int(m_hour.group(1))))
-        candidate = now.replace(minute=minute, second=0, microsecond=0)
-        if candidate <= now:
-            candidate += timedelta(hours=1)
-        return candidate.isoformat()
-
-    m_daily = DAILY_RE.match(expr)
-    if m_daily:
-        minute = max(0, min(59, int(m_daily.group(1))))
-        hour = max(0, min(23, int(m_daily.group(2))))
-        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if candidate <= now:
-            candidate += timedelta(days=1)
-        return candidate.isoformat()
-
-    # Fallback safe 1-hour interval for complex expressions
-    return (now + timedelta(hours=1)).replace(second=0, microsecond=0).isoformat()
+    fields = cron_expr.split()
+    if len(fields) != 5 or fields[2:4] != ["*", "*"]:
+        raise ValueError(CRON_ERROR)
+    minute, hour, _, _, weekday = fields
+    if hour == weekday == "*":
+        every = re.fullmatch(r"\*/([0-9]{1,2})", minute)
+        if minute == "*" or (every and 1 <= int(every[1]) <= 59):
+            interval = int(every[1]) if every else 1
+            candidate = now.replace(second=0, microsecond=0)
+            next_minute = (candidate.minute // interval + 1) * interval
+            return (candidate + timedelta(minutes=min(60, next_minute) - candidate.minute)).isoformat()
+    if not re.fullmatch(r"[0-9]{1,2}", minute) or int(minute) > 59:
+        raise ValueError(CRON_ERROR)
+    candidate = now.replace(minute=int(minute), second=0, microsecond=0)
+    if hour == weekday == "*":
+        return (candidate + timedelta(hours=int(candidate <= now))).isoformat()
+    if not re.fullmatch(r"[0-9]{1,2}", hour) or int(hour) > 23:
+        raise ValueError(CRON_ERROR)
+    candidate = candidate.replace(hour=int(hour))
+    if weekday == "*":
+        return (candidate + timedelta(days=int(candidate <= now))).isoformat()
+    if not re.fullmatch(r"[0-7]", weekday):
+        raise ValueError(CRON_ERROR)
+    days = (int(weekday) - (candidate.weekday() + 1)) % 7
+    if days == 0 and candidate <= now:
+        days = 7
+    return (candidate + timedelta(days=days)).isoformat()
 
 
 class PersistentTaskWorker:
@@ -539,8 +539,22 @@ class PersistentTaskWorker:
             name = str(row["name"])
             action = str(row["action"])
             cron_expr = str(row["cron_expr"])
+            is_reminder = cron_expr == ONE_TIME_REMINDER
+            next_iso = None
+            schedule_error = None
+            if not is_reminder:
+                try:
+                    next_iso = compute_next_run(cron_expr, now_dt)
+                except ValueError as exc:
+                    schedule_error = str(exc)
+
             plan_result: Dict[str, Any]
-            if self._plan_task is None:
+            if is_reminder:
+                # A reminder's text is user content, never a tool objective.
+                plan_result = {"ok": False, "status": "reminder_due"}
+            elif schedule_error:
+                plan_result = {"ok": False, "status": "invalid_schedule", "error": schedule_error}
+            elif self._plan_task is None:
                 plan_result = {
                     "ok": False,
                     "status": "planner_unavailable",
@@ -577,7 +591,7 @@ class PersistentTaskWorker:
                             break
                 else:
                     plan_result = {"ok": False, "status": "invalid_plan", "error": "Plan has no steps or exceeds five steps."}
-            else:
+            elif not is_reminder:
                 plan_result = {
                     "ok": False,
                     "status": plan_result.get("status", "planning_failed"),
@@ -595,7 +609,10 @@ class PersistentTaskWorker:
                 "error": next((item.get("error") for item in step_results if item.get("error")), plan_result.get("error")),
             }
             tool_names = [str(step.get("tool")) for step in plan_result.get("plan", {}).get("steps", [])] if plan_result.get("ok") else []
-            next_iso = compute_next_run(cron_expr, now_dt)
+            event_type = "schedule.executed" if res["ok"] else "schedule.failed"
+            if is_reminder:
+                res = {"ok": True, "status": "reminder_due", "error": None}
+                event_type = "schedule.reminder_due"
 
             conn = self.db.connect()
             try:
@@ -604,7 +621,7 @@ class PersistentTaskWorker:
                     """
                     UPDATE schedules
                     SET last_run_at = ?, next_run_at = ?, last_status = ?, last_error = ?,
-                        lease_owner = NULL, lease_expires_at = NULL
+                        enabled = CASE WHEN ? THEN 0 ELSE enabled END, lease_owner = NULL, lease_expires_at = NULL
                     WHERE id = ? AND lease_owner = ?
                     """,
                     (
@@ -612,6 +629,7 @@ class PersistentTaskWorker:
                         next_iso,
                         str(res.get("status", "completed" if res.get("ok") else "failed")),
                         redact_secrets(str(res.get("error", "")))[:1_000] if res.get("error") else None,
+                        is_reminder or schedule_error is not None,
                         sched_id,
                         self.worker_id,
                     ),
@@ -628,6 +646,9 @@ class PersistentTaskWorker:
                             "scheduleId": sched_id,
                             "name": name,
                             "tools": tool_names,
+                            "toolExecutionIds": [
+                                result["executionId"] for result in step_results if result.get("executionId")
+                            ],
                             "status": res.get("status", "completed" if res.get("ok") else "failed"),
                             "error": redact_secrets(str(res.get("error", ""))) if res.get("error") else None,
                             "ok": bool(res.get("ok")),
@@ -641,7 +662,7 @@ class PersistentTaskWorker:
                     INSERT INTO audit_events (event_id, timestamp, session_id, task_id, source, type, schema_version, correlation_id, payload_json)
                     VALUES (?, ?, 'scheduler', NULL, 'ayat_runtime', ?, '1.0', ?, ?)
                     """,
-                    (evt_id, now_iso, "schedule.executed" if res.get("ok") else "schedule.failed", corr_id, payload_json),
+                    (evt_id, now_iso, event_type, corr_id, payload_json),
                 )
                 conn.commit()
             except Exception:

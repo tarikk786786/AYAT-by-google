@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from ayat.api.app import AyatRuntimeContainer
+from ayat.automation.task_worker import ONE_TIME_REMINDER, compute_next_run
 from ayat.config import AyatConfig
 from ayat.security.permissions import redact_secrets
 
@@ -255,7 +256,9 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     if op == "schedules.list":
         conn = rt.db.connect()
         try:
-            rows = conn.execute("SELECT * FROM schedules ORDER BY id DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM schedules ORDER BY enabled DESC, next_run_at ASC, last_run_at DESC, id"
+            ).fetchall()
             items = [
                 {
                     "id": r["id"],
@@ -277,13 +280,86 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         finally:
             conn.close()
 
+    if op == "schedules.last_run":
+        sched_id = str(payload.get("id", ""))
+        conn = rt.db.connect()
+        try:
+            row = conn.execute(
+                "SELECT last_run_at, last_status, last_error FROM schedules WHERE id = ?", (sched_id,)
+            ).fetchone()
+            if row is None:
+                return {"ok": False, "error": "Schedule not found."}
+            if not row["last_run_at"]:
+                return {"ok": True, "run": None}
+
+            audit_rows = conn.execute(
+                """
+                SELECT payload_json FROM audit_events
+                WHERE session_id = 'scheduler' AND timestamp = ?
+                  AND type IN ('schedule.executed', 'schedule.failed')
+                """,
+                (row["last_run_at"],),
+            ).fetchall()
+            execution_ids = []
+            for audit in audit_rows:
+                evidence = json.loads(audit["payload_json"])
+                if evidence.get("scheduleId") == sched_id:
+                    execution_ids = evidence.get("toolExecutionIds", [])
+                    break
+
+            reports = []
+            for execution_id in execution_ids[:5]:
+                execution = conn.execute(
+                    """
+                    SELECT tool_name, status, verified, output_json, error
+                    FROM tool_executions WHERE execution_id = ?
+                    """,
+                    (execution_id,),
+                ).fetchone()
+                if execution:
+                    reports.append({
+                        "executionId": execution_id,
+                        "tool": execution["tool_name"],
+                        "status": execution["status"],
+                        "verified": bool(execution["verified"]),
+                        "output": json.loads(execution["output_json"] or "{}"),
+                        "error": execution["error"],
+                    })
+            return {"ok": True, "run": {
+                "at": row["last_run_at"],
+                "status": row["last_status"],
+                "error": row["last_error"],
+                "tools": reports,
+            }}
+        finally:
+            conn.close()
+
     if op == "schedules.create":
         sched_id = f"sch-{uuid.uuid4().hex[:8]}"
-        now = datetime.now(timezone.utc).isoformat()
-        name = str(payload.get("name", "Scheduled Routine")).strip()
-        cron_expr = str(payload.get("cronExpr", "0 9 * * *")).strip()
-        action = str(payload.get("action", "Morning briefing check-in")).strip()
+        now = datetime.now(timezone.utc)
+        name = str(payload.get("name", "")).strip()
+        action = str(payload.get("action", "")).strip()
         channel = str(payload.get("channel", "desktop")).strip()
+        cron_expr = str(payload.get("cronExpr", "0 9 * * *")).strip()
+        remind_at = payload.get("remindAt")
+        if not name or not action:
+            return {"ok": False, "error": "Schedule name and action are required."}
+        if remind_at is not None:
+            if channel != "desktop":
+                return {"ok": False, "error": "Reminders are available in AYAT Studio."}
+            try:
+                due = datetime.fromisoformat(str(remind_at).replace("Z", "+00:00"))
+                if due.tzinfo is None or due <= now:
+                    raise ValueError("A future time with a time zone is required.")
+                next_run = due.astimezone(timezone.utc).isoformat()
+            except (ValueError, OverflowError):
+                return {"ok": False, "error": "Choose a future reminder time with a time zone."}
+            cron_expr = ONE_TIME_REMINDER
+        else:
+            try:
+                next_run = compute_next_run(cron_expr, now)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
         conn = rt.db.connect()
         try:
             conn.execute(
@@ -291,7 +367,7 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                 INSERT INTO schedules (id, name, cron_expr, action, channel, enabled, last_run_at, next_run_at)
                 VALUES (?, ?, ?, ?, ?, 1, NULL, ?)
                 """,
-                (sched_id, name, cron_expr, action, channel, now),
+                (sched_id, name, cron_expr, action, channel, next_run),
             )
             conn.commit()
             _write_audit(rt, "ayat_runtime", "schedule.created", {"scheduleId": sched_id, "name": name, "cronExpr": cron_expr})
@@ -305,7 +381,7 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
                     "channel": channel,
                     "enabled": True,
                     "lastRunAt": None,
-                    "nextRunAt": now,
+                    "nextRunAt": next_run,
                 },
             }
         finally:
@@ -315,11 +391,25 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
         sched_id = str(payload.get("id", ""))
         conn = rt.db.connect()
         try:
-            row = conn.execute("SELECT enabled FROM schedules WHERE id = ?", (sched_id,)).fetchone()
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM schedules WHERE id = ?", (sched_id,)).fetchone()
             if not row:
-                return {"ok": False, "error": "Schedule not found"}
-            nxt = 0 if row["enabled"] else 1
-            conn.execute("UPDATE schedules SET enabled = ? WHERE id = ?", (nxt, sched_id))
+                return {"ok": False, "status": "not_found", "error": "Schedule not found."}
+            if row["lease_owner"] and row["lease_expires_at"] and row["lease_expires_at"] > datetime.now(timezone.utc).isoformat():
+                return {"ok": False, "error": "The schedule is running. Try again after it finishes."}
+            nxt = not row["enabled"]
+            next_run = row["next_run_at"]
+            if nxt and row["cron_expr"] == ONE_TIME_REMINDER and not next_run:
+                return {"ok": False, "error": "This reminder has already fired. Create a new reminder to repeat it."}
+            if nxt and row["cron_expr"] != ONE_TIME_REMINDER:
+                try:
+                    next_run = compute_next_run(row["cron_expr"])
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+            conn.execute(
+                "UPDATE schedules SET enabled = ?, next_run_at = ? WHERE id = ?",
+                (nxt, next_run, sched_id),
+            )
             conn.commit()
             _write_audit(rt, "ayat_runtime", "schedule.toggled", {"scheduleId": sched_id, "enabled": bool(nxt)})
             return {"ok": True, "id": sched_id, "enabled": bool(nxt)}

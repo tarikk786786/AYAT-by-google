@@ -242,6 +242,8 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const reminderSessionStartedAt = useRef(Date.now());
+  const announcedReminders = useRef(new Set<string>());
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
@@ -537,6 +539,33 @@ export default function App() {
       unsubscribe();
     };
   }, [activeScreen, loadScreenRuntime]);
+
+  const scheduleRunCount = workerStatus?.worker?.processedSchedules;
+  const scheduleWorkerId = workerStatus?.worker?.workerId;
+  useEffect(() => {
+    if (scheduleRunCount === undefined) return;
+    let current = true;
+    void fetchSchedules().then((result) => {
+      if (!current || !result.ok) return;
+      const schedules = result.schedules ?? [];
+      setLiveSchedules(schedules);
+      const due: ToastItem[] = [];
+      for (const schedule of schedules) {
+        if (
+          schedule.lastStatus !== 'reminder_due' ||
+          !schedule.lastRunAt ||
+          Date.parse(schedule.lastRunAt) < reminderSessionStartedAt.current ||
+          announcedReminders.current.has(schedule.id)
+        ) continue;
+        announcedReminders.current.add(schedule.id);
+        due.push({ id: schedule.id, kind: 'info', title: schedule.name, message: schedule.action });
+      }
+      if (due.length) setToasts((previous) => [...due, ...previous]);
+    }).catch(() => {
+      // A disconnected gateway will be refreshed after the next worker update.
+    });
+    return () => { current = false; };
+  }, [scheduleRunCount, scheduleWorkerId]);
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
   useEffect(() => {
@@ -1616,18 +1645,21 @@ export default function App() {
                   schedules={liveSchedules}
                   onCreateSchedule={async (payload) => {
                     const res = await createScheduleRecord(payload);
-                    if (res.ok) {
-                      const list = await fetchSchedules();
-                      if (list.ok) setLiveSchedules(list.schedules ?? []);
-                    }
+                    if (!res.ok) throw new Error(res.error || 'Could not create the schedule.');
+                    const created = res.schedule;
+                    if (created) setLiveSchedules((previous) => [
+                      created, ...previous.filter((schedule) => schedule.id !== created.id),
+                    ]);
                   }}
                   onToggleSchedule={async (id) => {
-                    await toggleScheduleRecord(id);
+                    const result = await toggleScheduleRecord(id);
+                    if (!result.ok) throw new Error(result.error || 'Could not update the schedule.');
                     const list = await fetchSchedules();
                     if (list.ok) setLiveSchedules(list.schedules ?? []);
                   }}
                   onDeleteSchedule={async (id) => {
-                    await deleteScheduleRecord(id);
+                    const result = await deleteScheduleRecord(id);
+                    if (!result.ok) throw new Error('Could not delete the schedule.');
                     const list = await fetchSchedules();
                     if (list.ok) setLiveSchedules(list.schedules ?? []);
                   }}

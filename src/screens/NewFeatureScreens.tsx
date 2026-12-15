@@ -15,7 +15,8 @@ import {
   ToggleRight,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { fetchScheduleLastRun } from '../lib/ayatClient.ts';
 import { LiveEventActivityChart } from '../components/TelemetryCharts.tsx';
 import {
   Button,
@@ -32,7 +33,9 @@ import type {
   CanonicalEventEnvelope,
   ComputerDiagnosticsPayload,
   McpServerRecord,
+  ScheduleDraft,
   ScheduleRecord,
+  ScheduleRunReport,
   SystemMetricsSnapshot,
 } from '../types/ayat.ts';
 
@@ -242,15 +245,44 @@ export function BrowserAutomationScreen({
 // =========================================================================
 interface NotificationsSchedulerScreenProps {
   schedules: ScheduleRecord[];
-  onCreateSchedule: (payload: {
-    name: string;
-    cronExpr: string;
-    action: string;
-    channel: string;
-  }) => Promise<void>;
+  onCreateSchedule: (payload: ScheduleDraft) => Promise<void>;
   onToggleSchedule: (id: string) => Promise<void>;
   onDeleteSchedule: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+}
+
+function ScheduleReport({ scheduleId }: { scheduleId: string }) {
+  const [result, setResult] = useState<{ report?: ScheduleRunReport | null; error?: string } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchScheduleLastRun(scheduleId, controller.signal).then((payload) => {
+      if (controller.signal.aborted) return;
+      setResult(payload.ok ? { report: payload.run } : { error: payload.error || 'Could not load the run.' });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ error: 'Could not load the run.' });
+    });
+    return () => controller.abort();
+  }, [scheduleId]);
+
+  if (!result) return <p role="status" className="text-xs text-slate-400">Loading report…</p>;
+  if (result.error) return <p role="alert" className="text-xs text-rose-300">{result.error}</p>;
+  if (!result.report?.tools.length) return <p className="text-xs text-slate-400">No tool output was recorded for this run.</p>;
+
+  return (
+    <div className="space-y-2 pt-1">
+      {result.report.tools.map((tool) => (
+        <div key={tool.executionId}>
+          <p className="text-xs text-slate-300">{tool.tool} · {tool.verified ? 'Verified' : tool.status}</p>
+          {typeof tool.output.headline === 'string' && <p className="text-sm">{tool.output.headline}</p>}
+          {tool.error && <p className="text-xs text-rose-300">{tool.error}</p>}
+          <details className="text-xs text-slate-400">
+            <summary className="cursor-pointer">Tool output</summary>
+            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(tool.output, null, 2)}</pre>
+          </details>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function NotificationsSchedulerScreen({
@@ -263,22 +295,42 @@ export function NotificationsSchedulerScreen({
   const [name, setName] = useState('');
   const [cronExpr, setCronExpr] = useState('0 9 * * *');
   const [action, setAction] = useState('');
-  const [channel, setChannel] = useState('desktop');
+  const [mode, setMode] = useState<'routine' | 'reminder'>('routine');
+  const [remindAt, setRemindAt] = useState('');
+  const [openReportId, setOpenReportId] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !action.trim()) return;
+  const updateSchedule = async (update: () => Promise<void>) => {
+    setScheduleError('');
+    try {
+      await update();
+    } catch (error) {
+      setScheduleError(error instanceof Error ? error.message : 'Could not update schedules.');
+    }
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || !action.trim() || saving) return;
+    const date = mode === 'reminder' ? new Date(remindAt) : null;
+    if (date && (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now())) {
+      setScheduleError('Choose a future reminder time.');
+      return;
+    }
     setSaving(true);
     try {
-      await onCreateSchedule({
-        name: name.trim(),
-        cronExpr: cronExpr.trim() || '0 9 * * *',
-        action: action.trim(),
-        channel,
+      await updateSchedule(async () => {
+        await onCreateSchedule({
+          name: name.trim(),
+          action: action.trim(),
+          channel: 'desktop',
+          ...(date ? { remindAt: date.toISOString() } : { cronExpr: cronExpr.trim() }),
+        });
+        setName('');
+        setAction('');
+        setRemindAt('');
       });
-      setName('');
-      setAction('');
     } finally {
       setSaving(false);
     }
@@ -291,73 +343,70 @@ export function NotificationsSchedulerScreen({
           title={
             <span className="inline-flex items-center gap-2">
               <Bell className="h-4 w-4 text-gold-champagne" />
-              <span>Notifications &amp; Cron Routine Scheduler</span>
+              <span>Reminders &amp; Routines</span>
             </span>
           }
-          subtitle="Backed directly by the Python SQLite schedules table across restarts."
+          subtitle="One-time reminders appear in AYAT Studio. Routines run read-only tasks on a UTC schedule."
           action={
-            <Button size="sm" variant="secondary" onClick={() => void onRefresh()}>
+            <Button size="sm" variant="secondary" onClick={() => void updateSchedule(onRefresh)}>
               <RefreshCw className="h-3.5 w-3.5" />
-              <span>Sync SQLite</span>
+              <span>Refresh</span>
             </Button>
           }
         />
       </Panel>
 
+      {scheduleError && <p role="alert" className="text-sm text-rose-300">{scheduleError}</p>}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <Panel className="lg:col-span-5">
-          <PanelHeader title="New Scheduled Routine (SQLite Live)" />
+          <PanelHeader title="New Schedule" />
           <form onSubmit={handleSubmit} className="p-4 space-y-3.5">
             <div>
               <label htmlFor="sched-name" className="text-xs text-slate-300 block mb-1">
-                Routine Name
+                Name
               </label>
               <TextInput
                 id="sched-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Morning Hinglish Briefing"
+                placeholder={mode === 'reminder' ? 'Renew laptop warranty' : 'Morning briefing'}
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label htmlFor="sched-cron" className="text-xs text-slate-300 block mb-1">
-                  Cron Expression
-                </label>
-                <TextInput
-                  id="sched-cron"
-                  value={cronExpr}
-                  onChange={(e) => setCronExpr(e.target.value)}
-                  placeholder="0 9 * * *"
-                  className="font-mono"
-                />
-              </div>
-              <div>
-                <label htmlFor="sched-channel" className="text-xs text-slate-300 block mb-1">
-                  Delivery Channel
-                </label>
-                <SelectInput
-                  id="sched-channel"
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value)}
-                >
-                  <option value="desktop">Windows Desktop Tray</option>
-                  <option value="voice_hinglish">Voice Check-in (Hinglish)</option>
-                  <option value="voice_urdu">Voice Check-in (Urdu)</option>
-                  <option value="mobile_push">Paired Phone Push</option>
+                <label htmlFor="sched-mode" className="text-xs text-slate-300 block mb-1">Type</label>
+                <SelectInput id="sched-mode" value={mode} onChange={(e) => {
+                  setMode(e.target.value === 'reminder' ? 'reminder' : 'routine');
+                  setScheduleError('');
+                }}>
+                  <option value="routine">Recurring routine</option>
+                  <option value="reminder">One-time reminder</option>
                 </SelectInput>
               </div>
+              {mode === 'reminder' ? (
+                <div>
+                  <label htmlFor="sched-date" className="text-xs text-slate-300 block mb-1">Local date and time</label>
+                  <TextInput id="sched-date" type="datetime-local" required value={remindAt}
+                    onChange={(e) => setRemindAt(e.target.value)} />
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="sched-cron" className="text-xs text-slate-300 block mb-1">Cron expression (UTC)</label>
+                  <TextInput id="sched-cron" required value={cronExpr}
+                    onChange={(e) => setCronExpr(e.target.value)} className="font-mono" />
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="sched-action" className="text-xs text-slate-300 block mb-1">
-                Routine Action Prompt
+                {mode === 'reminder' ? 'Reminder message' : 'Routine action'}
               </label>
               <TextArea
                 id="sched-action"
                 rows={2}
                 value={action}
                 onChange={(e) => setAction(e.target.value)}
-                placeholder="Summarize pending tasks, calendar reminders, and backup status."
+                placeholder={mode === 'reminder' ? undefined : 'Generate a daily brief'}
               />
             </div>
             <Button
@@ -367,21 +416,21 @@ export function NotificationsSchedulerScreen({
               disabled={saving || !name.trim() || !action.trim()}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{saving ? 'Saving to SQLite...' : 'Create Persistent Schedule'}</span>
+              <span>{saving ? 'Saving…' : mode === 'reminder' ? 'Create reminder' : 'Create routine'}</span>
             </Button>
           </form>
         </Panel>
 
         <Panel className="lg:col-span-7">
           <PanelHeader
-            title="Active SQLite Schedules"
-            action={<StatusToneText tone="healthy">{schedules.length} persisted</StatusToneText>}
+            title="Schedules"
+            action={<StatusToneText tone="healthy">{schedules.length} saved</StatusToneText>}
           />
           <div className="p-4">
             {schedules.length === 0 ? (
               <EmptyState
-                title="No scheduled routines stored in SQLite yet"
-                description="Create a cron routine on the left to persist it directly to the Python SQLite schedules table."
+                title="No reminders or routines"
+                description="Create a one-time reminder or a recurring routine."
               />
             ) : (
               <div className="space-y-2.5">
@@ -394,22 +443,39 @@ export function NotificationsSchedulerScreen({
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold text-ivory-warm">{sch.name}</span>
                         <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono text-gold-champagne">
-                          {sch.cronExpr}
+                          {sch.cronExpr === '@once' ? 'One-time reminder' : sch.cronExpr}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500 uppercase">
-                          {sch.channel}
+                          {sch.channel === 'desktop' ? 'AYAT Studio' : sch.channel}
                         </span>
                       </div>
                       <p className="text-xs text-slate-400">{sch.action}</p>
                       <div className="text-[10px] font-mono text-slate-500 flex items-center gap-1.5">
                         <Clock className="h-3 w-3" />
-                        <span>ID: {sch.id} · LIVE SQLITE</span>
+                        <span>{sch.enabled && sch.nextRunAt
+                          ? `Next run ${new Date(sch.nextRunAt).toLocaleString()}`
+                          : sch.lastStatus === 'reminder_due' && sch.lastRunAt
+                            ? `Reminder due ${new Date(sch.lastRunAt).toLocaleString()}`
+                            : 'Disabled'}</span>
                       </div>
+                      {sch.lastStatus && sch.cronExpr !== '@once' && (
+                        <div>
+                          <p className={sch.lastError ? 'text-xs text-rose-300' : 'text-xs text-slate-400'}>
+                            Last run {sch.lastStatus.replaceAll('_', ' ')}{sch.lastError ? ` · ${sch.lastError}` : ''}
+                          </p>
+                          <Button size="sm" variant="secondary" aria-expanded={openReportId === sch.id}
+                            onClick={() => setOpenReportId(openReportId === sch.id ? null : sch.id)}>
+                            {openReportId === sch.id ? 'Hide last run' : 'View last run'}
+                          </Button>
+                          {openReportId === sch.id && <ScheduleReport key={sch.lastRunAt} scheduleId={sch.id} />}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => void onToggleSchedule(sch.id)}
+                        onClick={() => void updateSchedule(() => onToggleSchedule(sch.id))}
+                        disabled={sch.lastStatus === 'reminder_due'}
                         aria-label={sch.enabled ? 'Disable schedule' : 'Enable schedule'}
                         className="p-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 cursor-pointer"
                       >
@@ -421,7 +487,7 @@ export function NotificationsSchedulerScreen({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeleteSchedule(sch.id)}
+                        onClick={() => void updateSchedule(() => onDeleteSchedule(sch.id))}
                         aria-label="Delete schedule"
                         className="p-1.5 rounded-md bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
                       >

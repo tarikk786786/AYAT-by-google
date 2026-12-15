@@ -825,12 +825,16 @@ export async function fetchSchedules(): Promise<{
   return res.json();
 }
 
-export async function createScheduleRecord(payload: {
-  name: string;
-  cronExpr: string;
-  action: string;
-  channel: string;
-}): Promise<{ ok: boolean; schedule?: import('../types/ayat.ts').ScheduleRecord; error?: string }> {
+export async function fetchScheduleLastRun(id: string, signal?: AbortSignal): Promise<{
+  ok: boolean;
+  error?: string;
+  run?: import('../types/ayat.ts').ScheduleRunReport | null;
+}> {
+  const res = await apiFetch(`/api/schedules/${encodeURIComponent(id)}/last-run`, { signal });
+  return res.json();
+}
+
+export async function createScheduleRecord(payload: import('../types/ayat.ts').ScheduleDraft): Promise<{ ok: boolean; schedule?: import('../types/ayat.ts').ScheduleRecord; error?: string }> {
   const res = await apiFetch('/api/schedules', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -839,7 +843,7 @@ export async function createScheduleRecord(payload: {
   return res.json();
 }
 
-export async function toggleScheduleRecord(id: string): Promise<{ ok: boolean; enabled?: boolean }> {
+export async function toggleScheduleRecord(id: string): Promise<{ ok: boolean; enabled?: boolean; error?: string }> {
   const res = await apiFetch(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
   return res.json();
 }
