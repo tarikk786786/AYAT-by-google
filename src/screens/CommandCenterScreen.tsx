@@ -17,7 +17,12 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AgentVoiceDock } from '../components/AgentVoiceDock.tsx';
 import { BidiText } from '../components/BidiText.tsx';
-import { LiveEventActivityChart, PhaseSpecDistributionChart } from '../components/TelemetryCharts.tsx';
+const LiveEventActivityChart = lazy(() =>
+  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.LiveEventActivityChart })),
+);
+const PhaseSpecDistributionChart = lazy(() =>
+  import('../components/TelemetryCharts.tsx').then((m) => ({ default: m.PhaseSpecDistributionChart })),
+);
 import { VoiceVisualizer } from '../components/VoiceVisualizer.tsx';
 import {
   Button,
@@ -315,6 +320,29 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       active = false;
     };
   }, []);
+
+  const [chartsVisible, setChartsVisible] = useState(false);
+  const chartsSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = chartsSectionRef.current;
+    if (!el || chartsVisible) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setChartsVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setChartsVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [chartsVisible]);
 
   const isConnected = connectionStatus === 'connected';
   const isReconnecting = connectionStatus === 'reconnecting';
@@ -728,9 +756,17 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
       </section>
 
       {/* Telemetry Charts */}
-      <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
-        <LiveEventActivityChart events={events} />
-        <PhaseSpecDistributionChart phases={livePhases} />
+      <section ref={chartsSectionRef} className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
+        {chartsVisible ? (
+          <Suspense fallback={<div className="h-[220px] rounded-2xl border border-ivory-warm/[0.08] bg-[#0A0D0F]/60 flex items-center justify-center text-xs font-mono text-[#7E8B97]">Loading telemetry charts...</div>}>
+            <LiveEventActivityChart events={events} />
+            <PhaseSpecDistributionChart phases={livePhases} />
+          </Suspense>
+        ) : (
+          <div className="col-span-full h-[220px] rounded-2xl border border-ivory-warm/[0.08] bg-[#0A0D0F]/40 flex items-center justify-center text-xs font-mono text-[#7E8B97]">
+            Scroll to load live telemetry charts
+          </div>
+        )}
       </section>
 
       {/* System Telemetry Footer */}
