@@ -104,30 +104,45 @@ jobs:
         shell: powershell
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /out:AYAT.exe scripts\AyatLauncher.cs
-          if (!(Test-Path AYAT.exe)) { throw "AYAT.exe was not produced" }
+          & $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /out:AYAT.exe scripts\AyatLauncher.cs
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path AYAT.exe)) { throw "AYAT.exe was not produced" }
 
-      - name: Verify gateway readiness, restart, and clean child shutdown
+      - name: Verify the packaged launcher's readiness check across two runs
         shell: powershell
         run: |
-          $env:PORT = "3199"
+          $env:PORT = "3100"
           $env:NODE_ENV = "production"
           $env:AYAT_LOOPBACK_ONLY = "1"
+          $env:AYAT_TLS = "off"
           $env:AYAT_PYTHON = (Get-Command python).Source
-          $proc = Start-Process -FilePath "node.exe" -ArgumentList "--import tsx server.ts" -PassThru -NoNewWindow
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              if (Test-Path ".local-tls/cert.pem") {
-                $env:NODE_EXTRA_CA_CERTS = (Resolve-Path ".local-tls/cert.pem").Path
-                node -e "fetch('https://127.0.0.1:3199/api/health/ready',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok || (await r.json()).status!=='ready') process.exit(1)}).catch(()=>process.exit(1))"
-                if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-              }
-              Start-Sleep -Milliseconds 500
-            }
-            if (-not $ready) { throw "AYAT gateway did not reach /api/health/ready" }
-          } finally {
-            if ($proc -and -not $proc.HasExited) {
-              taskkill /PID $proc.Id /T /F | Out-Null
-            }
+          $env:AYAT_DATA_DIR = Join-Path $env:RUNNER_TEMP "ayat-launcher-smoke"
+          $launcher = (Resolve-Path AYAT.exe).Path
+          function Test-AyatReadiness {
+            $probe = Start-Process -FilePath $launcher -ArgumentList "--check-ready" -PassThru -Wait
+            return ($probe.ExitCode -eq 0)
           }
+          if (Test-AyatReadiness) { throw "Readiness passed before starting the gateway" }
+          foreach ($run in 1..2) {
+            $proc = Start-Process -FilePath "node.exe" -ArgumentList "--import tsx server.ts" -PassThru -NoNewWindow
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 50; $i++) {
+                if ($proc.HasExited) { throw "AYAT gateway exited on run $run" }
+                if (Test-AyatReadiness) { $ready = $true; break }
+                Start-Sleep -Milliseconds 500
+              }
+              if (-not $ready) { throw "AYAT.exe readiness check timed out on run $run" }
+            } finally {
+              if ($proc -and -not $proc.HasExited) {
+                taskkill /PID $proc.Id /T /F | Out-Null
+                if (-not $proc.WaitForExit(10000)) { throw "The test gateway did not exit" }
+              }
+            }
+            if (Test-AyatReadiness) { throw "Readiness passed after stopping the gateway" }
+          }
+
+      - name: Save tested launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: AYAT-Windows-Launcher
+          path: AYAT.exe

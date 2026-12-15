@@ -66,7 +66,7 @@ export function HUDTelemetry({
   return (
     <footer
       aria-label="Engine status"
-      className="fixed bottom-6 left-6 z-40 flex flex-col gap-1.5 px-4 py-3 rounded-2xl border border-ivory-warm/[0.08] bg-[#0a0d0f]/70 backdrop-blur-md shadow-[0_12px_48px_rgba(0,0,0,0.6)] text-[10px] font-mono"
+      className="ayat-engine-footer relative z-10 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ivory-warm/[0.08] bg-[#0a0d0f] px-4 py-3 text-[11px] font-mono"
     >
       <span className="text-gold-champagne uppercase tracking-wider text-xs">ayat engine</span>
       <Cell label="Runtime" lamp={engineLamp} detail={pyPid ? `live · pid ${pyPid}` : 'no probe'} />

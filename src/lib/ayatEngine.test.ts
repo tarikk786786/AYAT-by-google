@@ -521,3 +521,17 @@ test('Markdown memory export preserves Unicode and renders stored content as lit
   assert.doesNotMatch(exported, /^## embedded/m);
   assert.match(formatMemoryMarkdown([]), /No memory records/);
 });
+
+test('desktop layout accepts actual screens and defaults invalid preferences', async () => {
+  const { parseDesktopLayout } = await import('../components/hud/desktopLayout.ts');
+  assert.deepEqual(parseDesktopLayout({
+    startScreen: 'backup-recovery',
+    navigationSide: 'left',
+    showEngineStatus: false,
+  }), { startScreen: 'backup-recovery', navigationSide: 'left', showEngineStatus: false });
+  assert.deepEqual(parseDesktopLayout({
+    startScreen: 'missing-screen',
+    navigationSide: 'bottom',
+    showEngineStatus: 'false',
+  }), { startScreen: 'command-center', navigationSide: 'right', showEngineStatus: true });
+});
