@@ -1263,7 +1263,7 @@ export default function App() {
           }}
         />
 
-        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 z-10 overflow-x-hidden">
+        <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-6 pr-20 z-10 overflow-x-hidden">
           <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
             <div

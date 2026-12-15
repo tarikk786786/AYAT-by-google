@@ -353,7 +353,7 @@ export function CommandCenterScreen(props: CommandCenterScreenProps) {
                     {companionMood ? `Mood ${companionMood}` : 'Presence ready'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[10px] text-[#7E8B97]">Hinglish · Urdu · English · Hindi</p>
+                <p className="mt-0.5 text-[10px] text-[#7E8B97]">Hinglish · Urdu</p>
               </div>
               <div className="flex items-center gap-2">
                 <StatusPill
