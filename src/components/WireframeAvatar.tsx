@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { AppearanceConfig, VoiceState } from '../types/ayat.ts';
 import { VxeOrb } from './VxeOrb.tsx';
 
@@ -21,7 +22,7 @@ import { VxeOrb } from './VxeOrb.tsx';
 
 interface WireframeAvatarProps {
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   height?: number;
   companionMood?: string;
@@ -68,7 +69,13 @@ export function WireframeAvatar(props: WireframeAvatarProps) {
     let disposed = false;
     let raf = 0;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+    } catch {
+      setFailed(true);
+      return;
+    }
     if (detectSoftwareGl(renderer.getContext())) {
       renderer.dispose();
       setFailed(true);
@@ -151,7 +158,8 @@ export function WireframeAvatar(props: WireframeAvatarProps) {
       raf = requestAnimationFrame(tick);
       if (document.hidden) return; // TV/idle rule: zero burn in background
       const t = clock.getElapsedTime();
-      const { voiceState, audioLevel, appearance } = live.current;
+      const { voiceState, audioLevel: propLevel, appearance } = live.current;
+      const audioLevel = propLevel ?? useAyatStore.getState().audioLevel;
       if (appearance.reducedMotion) {
         group.rotation.set(0, Math.sin(t * 0.05) * 0.04, 0);
       } else {

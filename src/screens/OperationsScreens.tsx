@@ -14,9 +14,7 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { AyatTerminal } from '../components/AyatTerminal.tsx';
-import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
+import { lazy, useEffect, useState } from 'react';
 import {
   Button,
   EmptyState,
@@ -57,6 +55,13 @@ import type {
   SupervisorDiagnosticsPayload,
   SystemHealthPayload,
 } from '../types/ayat.ts';
+
+const AyatTerminal = lazy(() =>
+  import('../components/AyatTerminal.tsx').then((m) => ({ default: m.AyatTerminal })),
+);
+const MonacoCodePanel = lazy(() =>
+  import('../components/MonacoCodePanel.tsx').then((m) => ({ default: m.MonacoCodePanel })),
+);
 
 export function BackupRecoveryScreen({
   snapshots,

@@ -2,6 +2,7 @@ import {
   avatarModeHonestyLabel,
   resolveExpression,
 } from '../lib/emotionExpressionEngine.ts';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { VoiceState } from '../types/ayat.ts';
 
 interface CompanionPortraitProps {
@@ -17,13 +18,14 @@ export function CompanionPortrait({
   name = 'AYAT',
   mood = 'caring',
   voiceState,
-  audioLevel = 0,
+  audioLevel,
   reducedMotion = false,
   compact = false,
 }: CompanionPortraitProps) {
   const expression = resolveExpression(mood);
   const speaking = voiceState === 'speaking';
-  const level = Math.max(0, Math.min(audioLevel, 1));
+  const storeLevel = useAyatStore((s) => (speaking && audioLevel === undefined ? s.audioLevel : 0));
+  const level = Math.max(0, Math.min(audioLevel ?? storeLevel, 1));
   const mouthOpen = speaking ? 2.5 + level * 8 : 0;
   const mouthPath = expression.smile ? 'M137 207 Q160 222 183 207' : 'M143 211 Q160 214 177 211';
   const honesty = avatarModeHonestyLabel(compact ? 'compact' : 'portrait');
