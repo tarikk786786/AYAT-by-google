@@ -1,0 +1,75 @@
+.ayat-scene {
+  --ayat-scene-level: 0;
+  --ayat-scene-color: #d8bb83;
+  position: relative;
+  color: var(--ayat-scene-color);
+  background: #071012;
+  border: 1px solid #28403a;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+.ayat-scene[data-state="listening"] { --ayat-scene-color: #69ddbd; }
+.ayat-scene[data-state="speaking"] { --ayat-scene-color: #b8efce; }
+.ayat-scene[data-state="error"] { --ayat-scene-color: #fb8ba1; }
+.ayat-scene__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  padding: .6rem .8rem;
+}
+.ayat-scene__toolbar label { display: flex; align-items: center; gap: .5rem; }
+.ayat-scene__toolbar select, .ayat-scene__toolbar button {
+  color: #f3e7d2;
+  background: #142522;
+  border: 1px solid #3d5b51;
+  border-radius: .4rem;
+  padding: .3rem .5rem;
+  font-size: .85rem;
+}
+.ayat-scene__art { display: block; width: 100%; height: auto; max-height: 72vh; }
+.ayat-scene__name { fill: currentColor; font: 600 23px monospace; text-anchor: middle; letter-spacing: .18em; }
+.ayat-scene__traces {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-dasharray: 7 9;
+  opacity: calc(.38 + var(--ayat-scene-level) * .56);
+  animation: ayat-scene-flow 1.6s linear infinite;
+}
+.ayat-scene[data-state="listening"] .ayat-scene__traces { animation-direction: reverse; }
+.ayat-scene__spectrum {
+  stroke: currentColor;
+  stroke-width: 2;
+  transform-origin: 50% 50%;
+  transform: scale(calc(.86 + var(--ayat-scene-level) * .22));
+}
+.ayat-scene__glyphs { fill: currentColor; font: 14px monospace; }
+.ayat-scene__mouth { transform: scaleY(calc(1 + var(--ayat-scene-level) * 3)); transform-origin: center; transform-box: fill-box; }
+.ayat-scene__status {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .6rem .8rem;
+  text-transform: uppercase;
+  font: 12px monospace;
+}
+.ayat-scene__status span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ayat-scene-dialog {
+  width: min(1200px, 96vw);
+  max-width: 96vw;
+  padding: 0;
+  margin: auto;
+  background: transparent;
+  border: 0;
+}
+.ayat-scene-dialog::backdrop { background: #030506eb; }
+.ayat-scene[data-motion="low"] .ayat-scene__traces,
+.ayat-scene[data-motion="off"] .ayat-scene__traces { animation: none; }
+.ayat-scene[data-state="idle"] .ayat-scene__traces,
+.ayat-scene[data-state="offline"] .ayat-scene__traces { animation-play-state: paused; }
+@keyframes ayat-scene-flow { to { stroke-dashoffset: -32; } }
+@media (prefers-reduced-motion: reduce) {
+  .ayat-scene__traces { animation: none; }
+}

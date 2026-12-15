@@ -443,7 +443,7 @@ export function MemoryCenterScreen({
   }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateMemory: (id: string, summary: string) => Promise<{ ok: boolean; error?: string }>;
   onSearchMemory: (query: string) => Promise<void>;
-  onExportMemories: () => Promise<void>;
+  onExportMemories: (format?: 'json' | 'md') => Promise<void>;
   onRequestDeleteMemory: (mem: MemoryRecord) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -565,6 +565,10 @@ export function MemoryCenterScreen({
         <Button variant="secondary" onClick={() => void onExportMemories()}>
           <Download className="h-3.5 w-3.5 text-gold-champagne" />
           <span>Export JSON</span>
+        </Button>
+        <Button variant="secondary" onClick={() => void onExportMemories('md')}>
+          <Download className="h-3.5 w-3.5 text-gold-champagne" />
+          <span>Export Markdown</span>
         </Button>
       </Panel>
 

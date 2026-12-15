@@ -86,6 +86,7 @@ import {
   verifyAllServerProviders,
   verifyLiveBackup,
 } from './lib/ayatClient.ts';
+import { formatMemoryMarkdown } from './lib/memoryMarkdown.ts';
 import type { DynamicAppConfig, EnvVariableReportRow } from './lib/providerEngine.ts';
 import { CommandCenterScreen } from './screens/CommandCenterScreen.tsx';
 import { ConversationScreen } from './screens/ConversationScreen.tsx';
@@ -976,6 +977,7 @@ export default function App() {
     setVoiceState('thinking');
 
     let accumulated = '';
+    let completedReply: ChatMessage | null = null;
     const reportChatError = (errMsg: string) => {
       setLiveMessages((prev) =>
         prev.map((m) =>
@@ -1036,6 +1038,7 @@ export default function App() {
               ),
             );
             if (!isCurrentRequest()) return;
+            completedReply = done.assistantMessage;
             if (done.languagePolicy?.ok === false) {
               setStatusBanner({
                 tone: 'warning',
@@ -1105,6 +1108,7 @@ export default function App() {
         setIsStreamingChat(false);
       }
     }
+    return completedReply;
   };
 
   const handleClearSession = async () => {
@@ -1271,16 +1275,23 @@ export default function App() {
     });
   };
 
-  const handleExportMemories = async () => {
-    const res = await exportMemoriesJson();
-    const payload = res.ok && res.export ? res.export : { records: liveMemories };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ayat-memory-export-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportMemories = async (format: 'json' | 'md' = 'json') => {
+    try {
+      const res = await exportMemoriesJson();
+      if (!res.ok || !Array.isArray(res.export?.records)) {
+        throw new Error('The runtime did not return a complete memory export.');
+      }
+      const contents = format === 'md' ? formatMemoryMarkdown(res.export.records) : JSON.stringify(res.export, null, 2);
+      const blob = new Blob([contents], { type: format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ayat-memory-export-${Date.now()}.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setStatusBanner({ tone: 'error', text: err instanceof Error ? err.message : 'Memory export failed.' });
+    }
   };
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
@@ -1375,7 +1386,7 @@ export default function App() {
                   onOpenConnectionModal={() => setConnectionModalOpen(true)}
                   onReviewApproval={(req) => setActiveApproval(req)}
                   onTriggerBargeIn={() => void handleTriggerBargeIn()}
-                  onSendMessage={(content, language) => void handleSendMessage(content, language)}
+                  onSendMessage={handleSendMessage}
                   isStreaming={isStreamingChat}
                   onCancelChatStream={handleCancelChatStream}
                 />
