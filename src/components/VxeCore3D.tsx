@@ -83,12 +83,13 @@ export function VxeCore3D({
     const host = containerRef.current;
     if (!host) return;
 
+    const lowPower = Boolean(appearance.lowPowerMode);
     let renderer: THREE.WebGLRenderer | null = null;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !lowPower,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: lowPower ? 'low-power' : 'high-performance',
       });
     } catch {
       setFallback2d(true);
@@ -115,7 +116,7 @@ export function VxeCore3D({
     const width = Math.max(host.clientWidth || 280, 200);
     const canvasHeight = height;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl || lowPower ? 1 : 1.5));
     renderer.setSize(width, canvasHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -330,11 +331,11 @@ export function VxeCore3D({
 
     const afterDraw = (cb: () => void) => {
       if (!canAnimate()) return;
-      if (isSoftwareGl) {
+      if (isSoftwareGl || lowPower) {
         timeoutId = setTimeout(() => {
           timeoutId = null;
           if (canAnimate()) rafId = requestAnimationFrame(() => { rafId = 0; cb(); });
-        }, 90);
+        }, isSoftwareGl ? 90 : 33);
       } else {
         rafId = requestAnimationFrame(() => { rafId = 0; cb(); });
       }
@@ -474,7 +475,7 @@ export function VxeCore3D({
       renderer?.dispose();
       host.innerHTML = '';
     };
-  }, [appearance.reducedMotion, height]);
+  }, [appearance.lowPowerMode, appearance.reducedMotion, height]);
 
   if (appearance.reducedMotion || fallback2d) {
     return (

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useAyatStore } from '../../store/useAyatStore.ts';
 import type { VoiceState } from '../../types/ayat.ts';
 
 interface HUDStageProps {
-  voiceState: VoiceState;
-  audioLevel: number;
-  companionMood?: string;
+  reducedMotion?: boolean;
+  lowPower?: boolean;
   className?: string;
 }
 
@@ -23,19 +23,15 @@ const STATE_COLOR: Record<VoiceState, string> = {
 };
 
 export function HUDStage({
-  voiceState,
-  audioLevel,
-  companionMood,
+  reducedMotion = false,
+  lowPower = false,
   className,
 }: HUDStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number>(0);
-  const [connected, setConnected] = useState(true);
   const phaseRef = useRef(0);
   const widthRef = useRef(0);
   const heightRef = useRef(0);
-
-  const color = STATE_COLOR[voiceState] ?? '#c5a46d';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -44,7 +40,7 @@ export function HUDStage({
     if (!ctx) return;
 
     let lastTs = performance.now();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, lowPower ? 1 : 1.5);
 
     const resize = () => {
       const w = canvas.parentElement?.clientWidth ?? window.innerWidth;
@@ -57,19 +53,31 @@ export function HUDStage({
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
-    const ro = new ResizeObserver(resize);
+    const onResize = () => {
+      resize();
+      if (reducedMotion && !document.hidden) draw(performance.now());
+    };
+    const ro = new ResizeObserver(onResize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', onResize);
 
     const draw = (now: number) => {
+      if (document.hidden) return;
+      const { audioLevel, voiceState } = useAyatStore.getState();
+      const active = voiceState === 'listening' || voiceState === 'speaking';
+      const frameInterval = 1000 / (lowPower ? 15 : active ? 30 : 20);
+      if (!reducedMotion && now - lastTs < frameInterval - 1) {
+        rafRef.current = requestAnimationFrame(draw);
+        return;
+      }
       const dt = Math.min((now - lastTs) / 1000, 0.05);
       lastTs = now;
-      if (!document.hidden) phaseRef.current += dt * 0.6;
+      if (!reducedMotion) phaseRef.current += dt * 0.6;
+      const [red, green, blue] = hexToRgb(STATE_COLOR[voiceState]);
 
       const cx = widthRef.current / 2;
       const cy = heightRef.current / 2;
-      const r = Math.min(widthRef.current, heightRef.current) * 0.42;
+      const r = Math.max(1, Math.min(widthRef.current, heightRef.current) * 0.42);
       const r2 = r * 0.62;
       const r3 = r * 0.34;
 
@@ -102,8 +110,8 @@ export function HUDStage({
       // Core glow
       const glow = ctx.createRadialGradient(cx, cy, coreR * 0.25, cx, cy, coreR * 2.4);
       glow.addColorStop(0, `rgba(247, 242, 231, 0.95)`);
-      glow.addColorStop(0.35, `rgba(${hexToRgb(color)[0]}, ${hexToRgb(color)[1]}, ${hexToRgb(color)[2]}, 0.75)`);
-      glow.addColorStop(0.72, `rgba(${hexToRgb(color)[0]}, ${hexToRgb(color)[1]}, ${hexToRgb(color)[2]}, 0.18)`);
+      glow.addColorStop(0.35, `rgba(${red}, ${green}, ${blue}, 0.75)`);
+      glow.addColorStop(0.72, `rgba(${red}, ${green}, ${blue}, 0.18)`);
       glow.addColorStop(1, 'rgba(10, 13, 15, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
@@ -116,7 +124,7 @@ export function HUDStage({
         cx, cy, coreR,
       );
       coreGrad.addColorStop(0, 'rgba(247, 242, 231, 0.92)');
-      coreGrad.addColorStop(0.42, `rgba(${hexToRgb(color)[0]}, ${hexToRgb(color)[1]}, ${hexToRgb(color)[2]}, 0.9)`);
+      coreGrad.addColorStop(0.42, `rgba(${red}, ${green}, ${blue}, 0.9)`);
       coreGrad.addColorStop(1, 'rgba(10, 13, 15, 0.96)');
       ctx.fillStyle = coreGrad;
       ctx.beginPath();
@@ -198,19 +206,17 @@ export function HUDStage({
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, widthRef.current, heightRef.current);
 
-      if (!document.hidden) {
-        rafRef.current = requestAnimationFrame(draw);
-      }
+      if (!reducedMotion) rafRef.current = requestAnimationFrame(draw);
     };
 
+    resize();
     draw(performance.now());
 
     const onVis = () => {
+      cancelAnimationFrame(rafRef.current);
       if (!document.hidden) {
         lastTs = performance.now();
-        rafRef.current = requestAnimationFrame(draw);
-      } else {
-        cancelAnimationFrame(rafRef.current);
+        draw(lastTs);
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -218,10 +224,10 @@ export function HUDStage({
     return () => {
       cancelAnimationFrame(rafRef.current);
       ro.disconnect();
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [voiceState, audioLevel]);
+  }, [lowPower, reducedMotion]);
 
   return (
     <div
