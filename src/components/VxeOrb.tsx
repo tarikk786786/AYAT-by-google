@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
+import { useAyatStore } from '../store/useAyatStore.ts';
 import type { AppearanceConfig, VoiceState } from '../types/ayat.ts';
 
 interface VxeOrbProps {
   voiceState: VoiceState;
-  audioLevel: number;
+  audioLevel?: number;
   appearance: AppearanceConfig;
   size?: number;
   companionMood?: string;
@@ -68,6 +69,8 @@ export function VxeOrb({
   telemetry,
 }: VxeOrbProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioLevelRef = useRef<number | undefined>(audioLevel);
+  audioLevelRef.current = audioLevel;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -75,7 +78,7 @@ export function VxeOrb({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, appearance.lowPowerMode ? 1 : 1.5);
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     ctx.scale(dpr, dpr);
@@ -92,16 +95,25 @@ export function VxeOrb({
     let lastTs = performance.now();
 
     const drawFrame = (now: number) => {
+      const active = voiceState === 'listening' || voiceState === 'speaking' || voiceState === 'interrupting';
+      const frameInterval = 1000 / (appearance.lowPowerMode ? 15 : active ? 30 : 20);
+      if (!appearance.reducedMotion && now - lastTs < frameInterval - 1) {
+        if (document.visibilityState === 'visible') {
+          rafId = requestAnimationFrame(drawFrame);
+        }
+        return;
+      }
       const dt = Math.min((now - lastTs) / 1000, 0.05);
       lastTs = now;
       if (!appearance.reducedMotion) {
         phase += dt * mod.speed;
       }
 
+      const liveLevel = audioLevelRef.current ?? useAyatStore.getState().audioLevel;
       ctx.clearRect(0, 0, size, size);
       const cx = size / 2;
       const cy = size / 2;
-      const reactive = appearance.audioReactive ? Math.min(audioLevel, 1) * 0.24 : 0;
+      const reactive = appearance.audioReactive ? Math.min(liveLevel, 1) * 0.24 : 0;
       const baseRadius = size * (appearance.orbLayout === 'compact_orb' ? 0.25 : 0.27);
       const dynamicRadius = baseRadius * (1 + Math.sin(phase * 2.2) * mod.pulse + reactive);
 
@@ -214,7 +226,7 @@ export function VxeOrb({
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [voiceState, audioLevel, appearance, size, companionMood, telemetry?.cpuPercent, telemetry?.ramPercent]);
+  }, [voiceState, appearance, size, companionMood, telemetry?.cpuPercent, telemetry?.ramPercent]);
 
   const meta = STATE_MODIFIERS[voiceState];
 
