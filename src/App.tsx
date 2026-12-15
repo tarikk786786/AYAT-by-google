@@ -9,6 +9,7 @@ import { CopilotDrawer } from './components/CopilotDrawer.tsx';
 import { DEFAULT_DESKTOP_LAYOUT, readDesktopLayout, resolveDesktopStartScreen, saveDesktopLayout } from './components/hud/desktopLayout.ts';
 import { ScreenErrorBoundary } from './components/hud/ScreenErrorBoundary.tsx';
 import { HUDNav } from './components/hud/HUDNav.tsx';
+import { CameraAwareness } from './components/CameraAwareness.tsx';
 import { HUDTelemetry } from './components/hud/HUDTelemetry.tsx';
 
 import { OwnerAuthModal } from './components/OwnerAuthModal.tsx';
@@ -382,6 +383,7 @@ export default function App() {
   } | null>(null);
   const [authStatus, setAuthStatus] = useState<OwnerAuthStatusPayload | null>(null);
   const [controlPlane, setControlPlane] = useState<ControlPlaneStatusPayload | null>(null);
+  const [cameraStopVersion, setCameraStopVersion] = useState(0);
   const [statusBanner, setStatusBanner] = useState<{
     tone: 'info' | 'warning' | 'error';
     text: string;
@@ -1236,6 +1238,7 @@ export default function App() {
     }
     if (target?.actionType === 'emergency_lock') {
       setVoiceState('offline');
+      setCameraStopVersion((value) => value + 1);
       await triggerEmergencyStopAll('Emergency lock approved via owner modal').catch((err) => {
         setStatusBanner({
           tone: 'error',
@@ -1353,11 +1356,13 @@ export default function App() {
           onEmergencyStop={() => {
             handleCancelChatStream();
             void handleTriggerBargeIn();
+            setCameraStopVersion((value) => value + 1);
             void triggerEmergencyStopAll('HUD Emergency Stop');
           }}
         />
 
         <main id="main-content" className="ayat-main relative flex-1 min-w-0 p-3 sm:p-5 z-10 overflow-x-hidden">
+          <CameraAwareness ready={controlPlane?.ok === true} locked={controlPlane?.emergencyLocked === true} stopVersion={cameraStopVersion} />
           <ScreenErrorBoundary key={activeScreen} onHome={() => navigate('command-center')}>
           <Suspense fallback={<div className="p-6 text-xs font-mono text-slate-400">Loading module...</div>}>
           {statusBanner && (
@@ -1937,6 +1942,7 @@ export default function App() {
                     return res;
                   }}
                   onTriggerEmergencyStop={async (reason) => {
+                    setCameraStopVersion((value) => value + 1);
                     const res = await triggerEmergencyStopAll(reason);
                     setVoiceState('offline');
                     const [cp, comp, tks] = await Promise.all([

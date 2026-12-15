@@ -317,17 +317,19 @@ def main() -> int:
     view = QWebEngineView(window)
 
     def request_web_permission(permission: QWebEnginePermission) -> None:
-        if (
-            permission.permissionType() != QWebEnginePermission.PermissionType.MediaAudioCapture
-            or not _is_local_studio_origin(studio_url, permission.origin().toString())
-        ):
+        capture_types = {
+            QWebEnginePermission.PermissionType.MediaAudioCapture: "microphone",
+            QWebEnginePermission.PermissionType.MediaVideoCapture: "camera",
+        }
+        device = capture_types.get(permission.permissionType())
+        if not device or not _is_local_studio_origin(studio_url, permission.origin().toString()):
             permission.deny()
             return
 
         answer = QMessageBox.question(
             window,
-            "AYAT microphone access",
-            "Allow this AYAT Studio session to use your microphone?",
+            f"AYAT {device} access",
+            f"Allow this AYAT Studio session to use your {device}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

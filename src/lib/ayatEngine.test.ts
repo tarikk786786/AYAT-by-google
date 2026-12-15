@@ -543,3 +543,14 @@ test('AYAT desktop routes Chat and Talk launch modes without replacing the saved
   assert.equal(resolveDesktopStartScreen('?ayatMode=unknown', 'memory-center'), 'memory-center');
   assert.equal(resolveDesktopStartScreen('', 'memory-center'), 'memory-center');
 });
+
+test('local camera scene analysis distinguishes motion from a global lighting change', async () => {
+  const { measureCameraFrame } = await import('./cameraAwareness.ts');
+  const dim = new Uint8ClampedArray(400).fill(20);
+  const evenlyLit = new Uint8ClampedArray(400).fill(100);
+  const changed = evenlyLit.slice();
+  changed.fill(185, 0, 100);
+  assert.deepEqual(measureCameraFrame(dim), { lighting: 'Low light', motion: undefined });
+  assert.equal(measureCameraFrame(evenlyLit, dim).motion, 'Scene steady');
+  assert.equal(measureCameraFrame(changed, evenlyLit).motion, 'Scene change detected');
+});
