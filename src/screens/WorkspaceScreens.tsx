@@ -17,8 +17,10 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { AyatTerminal } from '../components/AyatTerminal.tsx';
+import { lazy, Suspense, useMemo, useState } from 'react';
+const AyatTerminal = lazy(() =>
+  import('../components/AyatTerminal.tsx').then((m) => ({ default: m.AyatTerminal })),
+);
 import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
 import {
   Button,
@@ -682,7 +684,9 @@ export function TaskCenterScreen({
       </div>
 
       {tab === 'terminal' ? (
-        <AyatTerminal events={events} height={420} />
+        <Suspense fallback={<div className="h-[420px] flex items-center justify-center text-xs font-mono text-slate-400">Loading terminal...</div>}>
+          <AyatTerminal events={events} height={420} />
+        </Suspense>
       ) : tab === 'kanban' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {(

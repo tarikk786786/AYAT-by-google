@@ -128,3 +128,58 @@ jobs:
               taskkill /PID $proc.Id /T /F | Out-Null
             }
           }
+
+  performance:
+    name: Frontend (Lighthouse CI) and Backend (k6) performance checks
+    needs: [frontend, backend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install locked dependencies & build Studio bundle
+        run: |
+          bun install
+          bun run build
+
+      - name: Install Python runtime requirements
+        run: python -m pip install "numpy>=1.26.4" "langgraph==0.2.73" "langgraph-checkpoint-sqlite>=2,<3"
+
+      - name: Install pinned Lighthouse CI and k6 (outside shipped app)
+        run: |
+          npm install -g @lhci/cli@0.14.0
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v0.55.0/k6-v0.55.0-linux-amd64.tar.gz" -o /tmp/k6.tar.gz
+          tar -xzf /tmp/k6.tar.gz -C /tmp
+          mv /tmp/k6-v0.55.0-linux-amd64/k6 "$HOME/.local/bin/k6"
+          chmod +x "$HOME/.local/bin/k6"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run Lighthouse CI and k6 against real AYAT test instance
+        env:
+          AYAT_PYTHON: python3
+        run: node scripts/perf-runner.mjs all
+
+      - name: Upload performance reports (private CI artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayat-performance-reports
+          path: .perf-reports/
+          retention-days: 14

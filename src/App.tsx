@@ -92,19 +92,33 @@ import {
 } from './lib/ayatClient.ts';
 import type { DynamicAppConfig, EnvVariableReportRow } from './lib/providerEngine.ts';
 import { CommandCenterScreen } from './screens/CommandCenterScreen.tsx';
-import { ConversationScreen } from './screens/ConversationScreen.tsx';
-import {
-  AppearanceStudioScreen,
-  CompanionAvatarScreen,
-  HardwareSystemScreen,
-  MediaDisplayScreen,
-} from './screens/ExperienceScreens.tsx';
-import {
-  AuditLogsScreen,
-  BrowserAutomationScreen,
-  MultiDisplayScreen,
-  NotificationsSchedulerScreen,
-} from './screens/NewFeatureScreens.tsx';
+const ConversationScreen = lazy(() =>
+  import('./screens/ConversationScreen.tsx').then((m) => ({ default: m.ConversationScreen })),
+);
+const AppearanceStudioScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.AppearanceStudioScreen })),
+);
+const CompanionAvatarScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.CompanionAvatarScreen })),
+);
+const HardwareSystemScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.HardwareSystemScreen })),
+);
+const MediaDisplayScreen = lazy(() =>
+  import('./screens/ExperienceScreens.tsx').then((m) => ({ default: m.MediaDisplayScreen })),
+);
+const AuditLogsScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.AuditLogsScreen })),
+);
+const BrowserAutomationScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.BrowserAutomationScreen })),
+);
+const MultiDisplayScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.MultiDisplayScreen })),
+);
+const NotificationsSchedulerScreen = lazy(() =>
+  import('./screens/NewFeatureScreens.tsx').then((m) => ({ default: m.NotificationsSchedulerScreen })),
+);
 const BackupRecoveryScreen = lazy(() =>
   import('./screens/OperationsScreens.tsx').then((m) => ({ default: m.BackupRecoveryScreen })),
 );
@@ -129,20 +143,36 @@ const AgentsObservabilityScreen = lazy(() =>
 const AutomationWorkflowScreen = lazy(() =>
   import('./screens/AutomationWorkflowScreen.tsx').then((m) => ({ default: m.AutomationWorkflowScreen })),
 );
-import { ProviderHubScreen } from './screens/ProviderHubScreen.tsx';
-import {
-  IntegrationsScreen,
-  MemoryCenterScreen,
-  PermissionsSecurityScreen,
-  PhoneDevicesScreen,
-} from './screens/TrustAndDataScreens.tsx';
-import { VoiceLabScreen } from './screens/VoiceLabScreen.tsx';
-import {
-  DesktopControlScreen,
-  ResearchCenterScreen,
-  TaskCenterScreen,
-  ToolsMcpScreen,
-} from './screens/WorkspaceScreens.tsx';
+const ProviderHubScreen = lazy(() =>
+  import('./screens/ProviderHubScreen.tsx').then((m) => ({ default: m.ProviderHubScreen })),
+);
+const IntegrationsScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.IntegrationsScreen })),
+);
+const MemoryCenterScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.MemoryCenterScreen })),
+);
+const PermissionsSecurityScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.PermissionsSecurityScreen })),
+);
+const PhoneDevicesScreen = lazy(() =>
+  import('./screens/TrustAndDataScreens.tsx').then((m) => ({ default: m.PhoneDevicesScreen })),
+);
+const VoiceLabScreen = lazy(() =>
+  import('./screens/VoiceLabScreen.tsx').then((m) => ({ default: m.VoiceLabScreen })),
+);
+const DesktopControlScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.DesktopControlScreen })),
+);
+const ResearchCenterScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.ResearchCenterScreen })),
+);
+const TaskCenterScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.TaskCenterScreen })),
+);
+const ToolsMcpScreen = lazy(() =>
+  import('./screens/WorkspaceScreens.tsx').then((m) => ({ default: m.ToolsMcpScreen })),
+);
 import { useAyatStore } from './store/useAyatStore.ts';
 import type {
   AppearanceConfig,
@@ -366,80 +396,25 @@ export default function App() {
       const sessId = targetSessionId ?? activeSessionRef.current;
 
       const [
-        memRes,
-        taskRes,
-        schedRes,
-        backupRes,
-        toolRes,
-        toolHistRes,
-        mcpRes,
-        auditRes,
         histRes,
-        capRes,
-        metRes,
-        intRes,
         healthRes,
-        workerRes,
         voiceRes,
-        compRes,
-        ccRes,
-        winRes,
         aprRes,
         companionRes,
-        profilesRes,
         authRes,
         cpRes,
       ] = await Promise.allSettled([
-        fetchMemories(),
-        fetchTasks(),
-        fetchSchedules(),
-        fetchBackups(),
-        fetchRuntimeTools(),
-        fetchToolHistory(30),
-        fetchMcpServers(),
-        fetchAuditEvents(120),
         fetchConversationHistory(sessId),
-        fetchRuntimeCapabilities(),
-        fetchSystemMetrics(),
-        fetchLiveIntegrations(),
         fetchSystemHealth(),
-        fetchWorkerStatus(),
         fetchVoiceStatus(),
-        fetchComputerDiagnostics(),
-        fetchComputerControlDiagnostics(),
-        listComputerControlWindows(),
         fetchApprovals(),
         fetchCompanionState(),
-        fetchCompanionProfiles(),
         fetchAuthStatus(),
         fetchControlPlaneStatus(),
       ]);
 
-      if (memRes.status === 'fulfilled' && memRes.value.ok)
-        setLiveMemories(memRes.value.records ?? []);
-      if (taskRes.status === 'fulfilled' && taskRes.value.ok)
-        setLiveTasks(taskRes.value.tasks ?? []);
-      if (schedRes.status === 'fulfilled' && schedRes.value.ok)
-        setLiveSchedules(schedRes.value.schedules ?? []);
-      if (backupRes.status === 'fulfilled' && backupRes.value.ok)
-        setLiveBackups(backupRes.value.snapshots ?? []);
-      if (toolRes.status === 'fulfilled' && toolRes.value.ok)
-        setLiveRuntimeTools(toolRes.value.tools ?? []);
-      if (toolHistRes.status === 'fulfilled' && toolHistRes.value.ok)
-        setToolHistory(toolHistRes.value.history ?? []);
-      if (mcpRes.status === 'fulfilled' && mcpRes.value.ok)
-        setLiveMcpServers(mcpRes.value.servers ?? []);
-      if (auditRes.status === 'fulfilled' && auditRes.value.ok) {
-        setEvents((prev) => mergeCanonicalEvents(prev, auditRes.value.events ?? []));
-      }
       if (histRes.status === 'fulfilled' && histRes.value.ok)
         setLiveMessages(histRes.value.messages ?? []);
-      if (capRes.status === 'fulfilled' && capRes.value.ok)
-        setCapabilities(capRes.value.capabilities ?? []);
-      if (metRes.status === 'fulfilled' && metRes.value.ok)
-        setSystemMetrics(metRes.value);
-      if (intRes.status === 'fulfilled' && intRes.value.ok)
-        setLiveIntegrations(intRes.value.connectors ?? []);
       if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
         setSystemHealth(healthRes.value);
         updateEmbeddedConnection(
@@ -448,16 +423,8 @@ export default function App() {
       } else {
         updateEmbeddedConnection(false);
       }
-      if (workerRes.status === 'fulfilled' && workerRes.value.ok)
-        setWorkerStatus(workerRes.value);
       if (voiceRes.status === 'fulfilled' && voiceRes.value.ok)
         setVoiceStatus(voiceRes.value);
-      if (compRes.status === 'fulfilled' && compRes.value.ok)
-        setComputerDiag(compRes.value);
-      if (ccRes.status === 'fulfilled')
-        setComputerControlDiagnostics(ccRes.value ?? null);
-      if (winRes.status === 'fulfilled')
-        setComputerControlWindows(winRes.value ?? null);
       if (aprRes.status === 'fulfilled' && aprRes.value.ok)
         setApprovals(aprRes.value.approvals ?? []);
       if (companionRes.status === 'fulfilled' && companionRes.value.ok && companionRes.value.companion) {
@@ -472,17 +439,105 @@ export default function App() {
           proactiveCheckIns: (c.proactivity ?? 50) >= 50,
         }));
       }
-      if (profilesRes.status === 'fulfilled' && profilesRes.value.ok) {
-        setCompanionProfiles(profilesRes.value.profiles ?? []);
-        setEmotions20(profilesRes.value.emotions ?? []);
-      }
       if (authRes.status === 'fulfilled' && authRes.value.ok)
         setAuthStatus(authRes.value);
       if (cpRes.status === 'fulfilled' && cpRes.value.ok)
         setControlPlane(cpRes.value);
     },
-    [setCapabilities, setSystemMetrics, updateEmbeddedConnection],
+    [updateEmbeddedConnection],
   );
+
+  // Lazily hydrate non-essential screen state when the user opens a screen or Copilot drawer
+  const hydratedScopesRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const scopeMap: Partial<Record<ScreenId, string[]>> = {
+      'memory-center': ['memories'],
+      'task-center': ['tasks', 'worker', 'schedules'],
+      'automation-workflows': ['tasks', 'worker'],
+      'notifications-scheduler': ['schedules'],
+      'backup-recovery': ['backups'],
+      'tools-mcp': ['tools', 'toolHistory', 'mcpServers'],
+      'audit-logs': ['audit'],
+      'developer-workforce': ['audit', 'toolHistory'],
+      'updates-reliability': ['audit'],
+      'phase-tracker': ['capabilities'],
+      'agents-observability': ['capabilities', 'metrics', 'worker'],
+      'hardware-system': ['metrics', 'computerDiag'],
+      'integrations': ['integrations'],
+      'desktop-control': ['computerDiag', 'computerControl', 'windows'],
+      'companion-avatar': ['companionProfiles'],
+      'voice-lab': ['companionProfiles'],
+    };
+
+    const needed = new Set<string>(scopeMap[activeScreen] ?? []);
+    if (copilotOpen) {
+      needed.add('audit');
+      needed.add('capabilities');
+    }
+
+    const toFetch = Array.from(needed).filter((k) => !hydratedScopesRef.current.has(k));
+    if (toFetch.length === 0) return;
+
+    for (const k of toFetch) hydratedScopesRef.current.add(k);
+
+    if (toFetch.includes('memories')) {
+      void fetchMemories().then((r) => r.ok && setLiveMemories(r.records ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('tasks')) {
+      void fetchTasks().then((r) => r.ok && setLiveTasks(r.tasks ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('schedules')) {
+      void fetchSchedules().then((r) => r.ok && setLiveSchedules(r.schedules ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('backups')) {
+      void fetchBackups().then((r) => r.ok && setLiveBackups(r.snapshots ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('tools')) {
+      void fetchRuntimeTools().then((r) => r.ok && setLiveRuntimeTools(r.tools ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('toolHistory')) {
+      void fetchToolHistory(30).then((r) => r.ok && setToolHistory(r.history ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('mcpServers')) {
+      void fetchMcpServers().then((r) => r.ok && setLiveMcpServers(r.servers ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('audit')) {
+      void fetchAuditEvents(120)
+        .then((r) => r.ok && setEvents((prev) => mergeCanonicalEvents(prev, r.events ?? [])))
+        .catch(() => {});
+    }
+    if (toFetch.includes('capabilities')) {
+      void fetchRuntimeCapabilities().then((r) => r.ok && setCapabilities(r.capabilities ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('metrics')) {
+      void fetchSystemMetrics().then((r) => r.ok && setSystemMetrics(r)).catch(() => {});
+    }
+    if (toFetch.includes('integrations')) {
+      void fetchLiveIntegrations().then((r) => r.ok && setLiveIntegrations(r.connectors ?? [])).catch(() => {});
+    }
+    if (toFetch.includes('worker')) {
+      void fetchWorkerStatus().then((r) => r.ok && setWorkerStatus(r)).catch(() => {});
+    }
+    if (toFetch.includes('computerDiag')) {
+      void fetchComputerDiagnostics().then((r) => r.ok && setComputerDiag(r)).catch(() => {});
+    }
+    if (toFetch.includes('computerControl')) {
+      void fetchComputerControlDiagnostics().then((r) => setComputerControlDiagnostics(r ?? null)).catch(() => {});
+    }
+    if (toFetch.includes('windows')) {
+      void listComputerControlWindows().then((r) => setComputerControlWindows(r ?? null)).catch(() => {});
+    }
+    if (toFetch.includes('companionProfiles')) {
+      void fetchCompanionProfiles()
+        .then((r) => {
+          if (r.ok) {
+            setCompanionProfiles(r.profiles ?? []);
+            setEmotions20(r.emotions ?? []);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [activeScreen, copilotOpen, setCapabilities, setSystemMetrics]);
 
   // Persist lightweight UI appearance preferences and apply logical UI direction
   useEffect(() => {

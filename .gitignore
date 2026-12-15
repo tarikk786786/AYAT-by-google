@@ -30,3 +30,7 @@ tools_live.json
 
 # LangGraph checkpoint DB (runtime state, beside ayat.sqlite3)
 brain_checkpoints.sqlite3*
+
+# Local performance benchmark reports
+.perf-reports/
+.lighthouseci/
