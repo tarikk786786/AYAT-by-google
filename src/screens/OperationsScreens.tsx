@@ -14,8 +14,10 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { AyatTerminal } from '../components/AyatTerminal.tsx';
+import { lazy, Suspense, useEffect, useState } from 'react';
+const AyatTerminal = lazy(() =>
+  import('../components/AyatTerminal.tsx').then((m) => ({ default: m.AyatTerminal })),
+);
 import { MonacoCodePanel } from '../components/MonacoCodePanel.tsx';
 import {
   Button,
@@ -1925,7 +1927,11 @@ export function DeveloperWorkforceScreen({
         />
       )}
 
-      {tab === 'terminal' && <AyatTerminal events={events} height={420} />}
+      {tab === 'terminal' && (
+        <Suspense fallback={<div className="h-[420px] flex items-center justify-center text-xs font-mono text-slate-400">Loading terminal...</div>}>
+          <AyatTerminal events={events} height={420} />
+        </Suspense>
+      )}
     </div>
   );
 }
