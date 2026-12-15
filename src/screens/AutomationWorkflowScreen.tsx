@@ -1,20 +1,25 @@
-import {
-  addEdge,
-  Background,
-  Controls,
-  MiniMap,
-  ReactFlow,
-  useEdgesState,
-  useNodesState,
-  type Connection,
-  type Edge,
-  type Node,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import type { Connection, Edge, Node } from '@xyflow/react';
+import { useEdgesState, useNodesState } from '@xyflow/react';
+import type { ComponentType } from 'react';
 import { Play, Plus, Save } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { executeWorkflow, fetchWorkflows, saveWorkflow } from '../lib/ayatClient.ts';
 import type { WorkflowDefinition, WorkflowNodeSpec } from '../types/ayat.ts';
+
+// @xyflow/react is heavy (~200 KiB raw + workers): this entire screen is
+// route-lazy-loaded in App.tsx, so none of it joins the startup bundle.
+const ReactFlowLazy = lazy<ComponentType<any>>(() =>
+  import('@xyflow/react').then((m) => ({ default: m.ReactFlow as ComponentType<any> })),
+);
+const BackgroundLazy = lazy<ComponentType<any>>(() =>
+  import('@xyflow/react').then((m) => ({ default: m.Background as ComponentType<any> })),
+);
+const ControlsLazy = lazy<ComponentType<any>>(() =>
+  import('@xyflow/react').then((m) => ({ default: m.Controls as ComponentType<any> })),
+);
+const MiniMapLazy = lazy<ComponentType<any>>(() =>
+  import('@xyflow/react').then((m) => ({ default: m.MiniMap as ComponentType<any> })),
+);
 
 function toFlowNodes(specs: WorkflowNodeSpec[]): Node[] {
   return specs.map((n) => ({
@@ -68,7 +73,12 @@ export function AutomationWorkflowScreen() {
   }, [loadWorkflow]);
 
   const onConnect = useCallback(
-    (connection: Connection) => setEdges((eds) => addEdge({ ...connection, animated: true, style: { stroke: '#c5a46d' } }, eds)),
+    (connection: Connection) => {
+      // addEdge lives in the lazy @xyflow module; pull it in on first connect.
+      void import('@xyflow/react').then(({ addEdge }) => {
+        setEdges((eds) => addEdge({ ...connection, animated: true, style: { stroke: '#c5a46d' } }, eds));
+      });
+    },
     [setEdges],
   );
 
@@ -179,18 +189,20 @@ export function AutomationWorkflowScreen() {
       )}
 
       <div className="h-[520px] w-full rounded-2xl border border-ivory-warm/10 bg-[#080c0e] overflow-hidden">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          fitView
-        >
-          <Background color="#1d2b2e" gap={20} />
-          <Controls />
-          <MiniMap nodeColor="#c5a46d" maskColor="rgba(8, 12, 14, 0.75)" />
-        </ReactFlow>
+        <Suspense fallback={<div className="h-[520px] flex items-center justify-center text-xs text-slate-400">Loading graph…</div>}>
+          <ReactFlowLazy
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            fitView
+          >
+            <BackgroundLazy color="#1d2b2e" gap={20} />
+            <ControlsLazy />
+            <MiniMapLazy nodeColor="#c5a46d" maskColor="rgba(8, 12, 14, 0.75)" />
+          </ReactFlowLazy>
+        </Suspense>
       </div>
     </div>
   );

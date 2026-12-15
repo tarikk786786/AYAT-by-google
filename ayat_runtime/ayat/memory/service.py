@@ -172,17 +172,28 @@ class MemoryService:
         finally:
             conn.close()
 
-    def update_memory(self, mem_id: str, new_summary: str) -> Optional[Dict[str, object]]:
+    def update_memory(
+        self,
+        mem_id: str,
+        new_summary: str,
+        project_id: Optional[str] = None,
+    ) -> Optional[Dict[str, object]]:
         if contains_secret(new_summary):
             raise ValueError("Memory update rejected: secrets cannot be stored in memory.")
         clean = redact_secrets(new_summary.strip())
         now = datetime.now(timezone.utc).isoformat()
         conn = self.db.connect()
         try:
-            cur = conn.execute(
-                "UPDATE memories SET summary = ?, updated_at = ? WHERE id = ?",
-                (clean, now, mem_id),
-            )
+            if project_id is not None:
+                cur = conn.execute(
+                    "UPDATE memories SET summary = ?, updated_at = ? WHERE id = ? AND project_id = ?",
+                    (clean, now, mem_id, project_id),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE memories SET summary = ?, updated_at = ? WHERE id = ?",
+                    (clean, now, mem_id),
+                )
             if cur.rowcount == 0:
                 return None
             conn.execute("UPDATE memories_fts SET summary = ? WHERE id = ?", (clean, mem_id))
@@ -191,22 +202,28 @@ class MemoryService:
             conn.close()
         return self.get_memory(mem_id)
 
-    def delete_memory(self, mem_id: str) -> bool:
+    def delete_memory(self, mem_id: str, project_id: Optional[str] = None) -> bool:
         conn = self.db.connect()
         try:
-            cur = conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+            if project_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM memories WHERE id = ? AND project_id = ?",
+                    (mem_id, project_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
             conn.execute("DELETE FROM memories_fts WHERE id = ?", (mem_id,))
             conn.commit()
             return cur.rowcount > 0
         finally:
             conn.close()
 
-    def export_all(self) -> Dict[str, object]:
+    def export_all(self, project_id: Optional[str] = None) -> Dict[str, object]:
         return {
             "exportedAt": datetime.now(timezone.utc).isoformat(),
             "secretsExcluded": True,
-            "count": len(self.list_memories(limit=10000)),
-            "records": self.list_memories(limit=10000),
+            "count": len(self.list_memories(limit=10000, project_id=project_id)),
+            "records": self.list_memories(limit=10000, project_id=project_id),
         }
 
     @staticmethod

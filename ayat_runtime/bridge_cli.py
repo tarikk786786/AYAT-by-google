@@ -160,10 +160,12 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
     # --- MEMORIES (SQLite FTS5) ---
     if op == "memories.list":
         q = str(payload.get("query", "")).strip()
-        records = rt.memory.search(q) if q else rt.memory.list_memories(limit=200)
+        project_id = payload.get("projectId") or payload.get("project_id")
+        records = rt.memory.search(q) if q else rt.memory.list_memories(limit=200, project_id=project_id)
         return {"ok": True, "records": records}
 
     if op == "memories.add":
+        project_id = payload.get("projectId") or payload.get("project_id")
         rec = rt.memory.add_memory(
             category=str(payload.get("category", "fact")),
             summary=str(payload.get("summary", "")),
@@ -172,26 +174,32 @@ def _handle(rt: AyatRuntimeContainer, op: str, payload: Dict[str, Any]) -> Dict[
             scope=str(payload.get("scope", "personal")),
             sensitivity=str(payload.get("sensitivity", "standard")),
             retention_days=payload.get("retentionDays"),
+            project_id=project_id,
         )
-        _write_audit(rt, "ayat_runtime", "memory.stored", {"memoryId": rec["id"], "category": rec["category"]})
+        _write_audit(rt, "ayat_runtime", "memory.stored", {"memoryId": rec["id"], "category": rec["category"], "projectId": project_id})
         return {"ok": True, "record": rec}
 
     if op == "memories.update":
-        rec = rt.memory.update_memory(str(payload.get("id", "")), str(payload.get("summary", "")))
+        project_id = payload.get("projectId") or payload.get("project_id")
+        rec = rt.memory.update_memory(
+            str(payload.get("id", "")), str(payload.get("summary", "")), project_id=project_id
+        )
         if not rec:
             return {"ok": False, "error": "Memory not found."}
-        _write_audit(rt, "ayat_runtime", "memory.updated", {"memoryId": rec["id"]})
+        _write_audit(rt, "ayat_runtime", "memory.updated", {"memoryId": rec["id"], "projectId": project_id})
         return {"ok": True, "record": rec}
 
     if op == "memories.delete":
         mem_id = str(payload.get("id", ""))
-        deleted = rt.memory.delete_memory(mem_id)
+        project_id = payload.get("projectId") or payload.get("project_id")
+        deleted = rt.memory.delete_memory(mem_id, project_id=project_id)
         if deleted:
-            _write_audit(rt, "ayat_runtime", "memory.deleted", {"memoryId": mem_id})
+            _write_audit(rt, "ayat_runtime", "memory.deleted", {"memoryId": mem_id, "projectId": project_id})
         return {"ok": deleted, "deleted": deleted}
 
     if op == "memories.export":
-        return {"ok": True, "export": rt.memory.export_all()}
+        project_id = payload.get("projectId") or payload.get("project_id")
+        return {"ok": True, "export": rt.memory.export_all(project_id=project_id)}
 
     # --- TASKS ---
     if op == "tasks.list":

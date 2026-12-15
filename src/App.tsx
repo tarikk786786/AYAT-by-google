@@ -1724,15 +1724,15 @@ export default function App() {
                   onStoreMemory={async (payload) => {
                     const res = await storeMemoryRecord(payload);
                     if (res.ok) {
-                      const list = await fetchMemories();
+                      const list = await fetchMemories('', payload.projectId);
                       if (list.ok) setLiveMemories(list.records ?? []);
                     }
                     return res;
                   }}
-                  onUpdateMemory={async (id, summary) => {
-                    const res = await updateMemoryRecord(id, summary);
+                  onUpdateMemory={async (id, summary, projectId) => {
+                    const res = await updateMemoryRecord(id, summary, projectId);
                     if (res.ok) {
-                      const list = await fetchMemories();
+                      const list = await fetchMemories('', projectId);
                       if (list.ok) setLiveMemories(list.records ?? []);
                     }
                     return res;
